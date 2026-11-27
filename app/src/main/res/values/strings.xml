@@ -1,0 +1,32 @@
+<resources>
+    <string name="app_name">SONIX IPTV</string>
+    <string name="app_description">مشغل SONIX IPTV احترافي بتصميم الزجاج السائل لأجهزة Android TV والهواتف والأجهزة اللوحية</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">الرئيسية</string>
+    <string name="nav_live_tv">البث المباشر</string>
+    <string name="nav_movies">الأفلام</string>
+    <string name="nav_series">المسلسلات</string>
+    <string name="nav_categories">التصنيفات</string>
+    <string name="nav_favorites">المفضلة</string>
+    <string name="nav_search">بحث</string>
+    <string name="nav_settings">الإعدادات</string>
+
+    <!-- Common -->
+    <string name="action_back">رجوع</string>
+    <string name="action_retry">إعادة المحاولة</string>
+    <string name="action_refresh">تحديث</string>
+    <string name="action_play">تشغيل</string>
+    <string name="action_cancel">إلغاء</string>
+    <string name="action_confirm">تأكيد</string>
+    <string name="action_save">حفظ</string>
+    <string name="action_close">إغلاق</string>
+    <string name="action_ok">حسناً</string>
+    <string name="badge_live">مباشر</string>
+    <string name="badge_continue">متابعة</string>
+    <string name="badge_watched">تمت المشاهدة</string>
+    <string name="favorite_add">إضافة إلى المفضلة</string>
+    <string name="favorite_remove">إزالة من المفضلة</string>
+    <string name="all_items">الكل</string>
+    <string name="favorites_only">المفضلة فقط</string>
+</resources>
