@@ -22,8 +22,12 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.ResourceFont
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
 import androidx.test.core.app.ApplicationProvider
 import com.liquidtv.app.domain.model.Subscription
 import com.liquidtv.app.domain.model.SubscriptionStatus
@@ -31,6 +35,7 @@ import com.liquidtv.app.domain.model.SubscriptionType
 import com.liquidtv.app.ui.screens.home.HomeHeader
 import com.liquidtv.app.ui.screens.home.openWhatsAppChat
 import com.liquidtv.app.ui.theme.AppThemeCatalog
+import com.liquidtv.app.ui.theme.CairoFontFamily
 import com.liquidtv.app.ui.theme.LiquidTVTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -61,7 +66,23 @@ class HomeWhatsAppCardTest {
     )
 
     @Test
-    fun `HomeHeader places WhatsApp card centered between logo and status on TV RTL without overlap`() {
+    fun `HomeHeader places WhatsApp card centered inline with logo and status on TV RTL without overlap`() {
+        verifyInlineCenteredHeader(paddingH = 40)
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w640dp-h360dp-xhdpi")
+    fun `HomeHeader keeps WhatsApp card centered inline on scaled 640dp landscape screens without dropping below`() {
+        verifyInlineCenteredHeader(paddingH = 24)
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w800dp-h450dp-xhdpi")
+    fun `HomeHeader keeps WhatsApp card centered inline on 800dp landscape screens without dropping below`() {
+        verifyInlineCenteredHeader(paddingH = 24)
+    }
+
+    private fun verifyInlineCenteredHeader(paddingH: Int) {
         composeRule.setContent {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 LiquidTVTheme {
@@ -72,7 +93,7 @@ class HomeWhatsAppCardTest {
                         onSubscriptionsClick = {},
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 40.dp, vertical = 8.dp),
+                            .padding(horizontal = paddingH.dp),
                     )
                 }
             }
@@ -89,7 +110,7 @@ class HomeWhatsAppCardTest {
         composeRule.onNodeWithText("للاستفسار أو لتفعيل اشتراك IPTV").assertIsDisplayed()
         composeRule.onNodeWithText("+966548295936").assertIsDisplayed()
 
-        // In RTL on wide TV: Status+Clock is on the left, WhatsApp card is in the middle, Logo+Version is on the right
+        // In RTL on wide/landscape: Status+Clock is on the left, WhatsApp card is in the middle, Logo+Version is on the right
         assertTrue(
             "Status block (${statusBounds.right.value}) must be left of WhatsApp card (${whatsappBounds.left.value})",
             statusBounds.right.value <= whatsappBounds.left.value + 1f,
@@ -98,11 +119,29 @@ class HomeWhatsAppCardTest {
             "WhatsApp card (${whatsappBounds.right.value}) must be left of Logo block (${logoBounds.left.value})",
             whatsappBounds.right.value <= logoBounds.left.value + 1f,
         )
+        // Verify vertical alignment on the SAME horizontal row (card stays within logo vertical span, NOT dropped below!)
+        assertTrue(
+            "WhatsApp card top (${whatsappBounds.top.value}) must stay above logo bottom (${logoBounds.bottom.value})",
+            whatsappBounds.bottom.value <= logoBounds.bottom.value + 2f && whatsappBounds.top.value >= logoBounds.top.value - 2f,
+        )
+        // Compact card height check
+        assertTrue(
+            "WhatsApp card height (${whatsappBounds.height.value}dp) must remain slim and compact (<= 56dp)",
+            whatsappBounds.height.value <= 56f,
+        )
         // Inside WhatsApp row: LTR forced even when parent is RTL -> icon is left of number
         assertTrue(
             "WhatsApp icon (${iconBounds.right.value}) must be left of phone number (${numberBounds.left.value}) in LTR row",
             iconBounds.right.value <= numberBounds.left.value + 1f,
         )
+    }
+
+    @Test
+    fun `CairoFontFamily registers Cairo ExtraBold weight 800`() {
+        val fonts = (CairoFontFamily as? androidx.compose.ui.text.font.FontListFontFamily)?.fonts.orEmpty()
+        val extraBold = fonts.filterIsInstance<ResourceFont>().firstOrNull { it.weight == FontWeight.ExtraBold }
+        assertNotNull("CairoFontFamily must include FontWeight.ExtraBold (800)", extraBold)
+        assertEquals(R.font.cairo_extrabold, extraBold!!.resId)
     }
 
     @Test

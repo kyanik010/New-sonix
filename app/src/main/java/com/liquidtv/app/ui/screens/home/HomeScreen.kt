@@ -69,6 +69,7 @@ import com.liquidtv.app.ui.components.AppBackground
 import com.liquidtv.app.ui.components.LiquidGlassSurface
 import com.liquidtv.app.ui.components.LiveBadge
 import com.liquidtv.app.ui.theme.AppTheme
+import com.liquidtv.app.ui.theme.CairoFontFamily
 import com.liquidtv.app.ui.theme.LiquidColors
 import com.liquidtv.app.ui.theme.LiquidTypography
 import java.text.SimpleDateFormat
@@ -104,15 +105,19 @@ fun HomeScreen(
                 .windowInsetsPadding(WindowInsets.statusBars),
         ) {
             val isCompact = maxWidth < 600.dp
-            val hPad = if (isCompact) 16.dp else 40.dp
-            val topNavSpace = if (isCompact) 76.dp else 88.dp
+            val hPad = when {
+                isCompact -> 16.dp
+                maxWidth < 900.dp -> 24.dp
+                else -> 40.dp
+            }
+            val topNavSpace = if (isCompact) 72.dp else 74.dp
 
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(top = topNavSpace),
                 contentPadding = PaddingValues(bottom = if (isCompact) 96.dp else 32.dp),
-                verticalArrangement = Arrangement.spacedBy(if (isCompact) 18.dp else 24.dp),
+                verticalArrangement = Arrangement.spacedBy(if (isCompact) 14.dp else 16.dp),
             ) {
                 // Header
                 item {
@@ -123,8 +128,7 @@ fun HomeScreen(
                         onSubscriptionsClick = onSubscriptionsClick,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = hPad)
-                            .padding(top = 8.dp),
+                            .padding(horizontal = hPad),
                     )
                 }
 
@@ -335,32 +339,46 @@ internal fun HomeHeader(
     }
 
     BoxWithConstraints(modifier = modifier) {
-        val showInlineMiddleCard = maxWidth >= 780.dp && !isCompact
+        val showInlineMiddleCard = !isCompact && maxWidth >= 480.dp
+        val isTightInline = showInlineMiddleCard && maxWidth < 760.dp
         val logoBlock: @Composable () -> Unit = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (isTightInline) 6.dp else 10.dp),
                 modifier = Modifier.testTag("home_header_logo_block"),
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.liquid_logo_horizontal),
                     contentDescription = "SONIX IPTV",
                     modifier = Modifier
-                        .width(if (isCompact) 156.dp else 190.dp)
-                        .height(if (isCompact) 90.dp else 110.dp),
+                        .width(
+                            when {
+                                isCompact -> 138.dp
+                                isTightInline -> 134.dp
+                                else -> 168.dp
+                            },
+                        )
+                        .height(
+                            when {
+                                isCompact -> 74.dp
+                                isTightInline -> 72.dp
+                                else -> 86.dp
+                            },
+                        ),
                     contentScale = ContentScale.Fit,
                 )
                 Text(
                     text = "الإصدار ${BuildConfig.VERSION_NAME}",
                     style = LiquidTypography.LabelSmall,
                     color = colors.accentText.copy(alpha = 0.88f),
+                    maxLines = 1,
                 )
             }
         }
         val statusAndClockBlock: @Composable () -> Unit = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (isTightInline) 8.dp else 14.dp),
                 modifier = Modifier.testTag("home_header_status_block"),
             ) {
                 subscription?.let { sub ->
@@ -374,19 +392,22 @@ internal fun HomeHeader(
                     val subFocused by subInteraction.collectIsFocusedAsState()
                     LiquidGlassSurface(
                         modifier = Modifier
-                            .height(48.dp)
+                            .height(if (isTightInline) 40.dp else 44.dp)
                             .clickable(subInteraction, null, onClick = onSubscriptionsClick)
                             .focusable(interactionSource = subInteraction)
                             .testTag("home_subscription_pill"),
-                        cornerRadius = 24.dp,
+                        cornerRadius = 22.dp,
                         glassAlpha = if (subFocused) 0.34f else 0.20f,
                         borderAlpha = if (subFocused) 0.85f else 0.35f,
                         isFocused = subFocused,
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(
+                                horizontal = if (isTightInline) 10.dp else 14.dp,
+                                vertical = if (isTightInline) 7.dp else 9.dp,
+                            ),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(if (isTightInline) 6.dp else 8.dp),
                         ) {
                             Box(
                                 modifier = Modifier
@@ -399,7 +420,7 @@ internal fun HomeHeader(
                                 color = colors.text,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.widthIn(max = 150.dp),
+                                modifier = Modifier.widthIn(max = if (isTightInline) 96.dp else 140.dp),
                             )
                             Icon(
                                 imageVector = Icons.Filled.SwapHoriz,
@@ -413,8 +434,17 @@ internal fun HomeHeader(
 
                 if (clockVisible && !isCompact) {
                     Column(horizontalAlignment = Alignment.End) {
-                        Text(currentTime, style = LiquidTypography.HeadlineMedium, color = colors.text)
-                        Text(dateFormat.format(Calendar.getInstance().time), style = LiquidTypography.BodySmall, color = colors.textSecondary)
+                        Text(
+                            text = currentTime,
+                            style = if (isTightInline) LiquidTypography.HeadlineSmall else LiquidTypography.HeadlineMedium,
+                            color = colors.text,
+                        )
+                        Text(
+                            text = dateFormat.format(Calendar.getInstance().time),
+                            style = LiquidTypography.BodySmall.copy(fontSize = if (isTightInline) 10.sp else 12.sp),
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                        )
                     }
                 }
             }
@@ -424,7 +454,7 @@ internal fun HomeHeader(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (isTightInline) 8.dp else 16.dp),
             ) {
                 logoBlock()
                 Box(
@@ -433,8 +463,11 @@ internal fun HomeHeader(
                 ) {
                     WhatsAppContactCard(
                         onClick = handleWhatsAppClick,
-                        compact = false,
-                        modifier = Modifier.widthIn(min = 216.dp, max = 330.dp),
+                        compact = isTightInline,
+                        modifier = Modifier.widthIn(
+                            min = if (isTightInline) 168.dp else 206.dp,
+                            max = if (isTightInline) 256.dp else 296.dp,
+                        ),
                     )
                 }
                 statusAndClockBlock()
@@ -442,12 +475,12 @@ internal fun HomeHeader(
         } else {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     logoBlock()
                     statusAndClockBlock()
@@ -458,8 +491,8 @@ internal fun HomeHeader(
                 ) {
                     WhatsAppContactCard(
                         onClick = handleWhatsAppClick,
-                        compact = isCompact,
-                        modifier = Modifier.widthIn(min = 210.dp, max = 340.dp),
+                        compact = true,
+                        modifier = Modifier.widthIn(min = 196.dp, max = 290.dp),
                     )
                 }
             }
@@ -482,7 +515,7 @@ internal fun WhatsAppContactCard(
         modifier = modifier
             .focusable(interactionSource = interactionSource)
             .testTag("home_whatsapp_card"),
-        cornerRadius = 18.dp,
+        cornerRadius = 14.dp,
         glassAlpha = if (isFocused) 0.64f else 0.46f,
         borderAlpha = if (isFocused) 0.92f else 0.58f,
         highlightAlpha = 0.44f,
@@ -495,17 +528,19 @@ internal fun WhatsAppContactCard(
     ) {
         Column(
             modifier = Modifier.padding(
-                horizontal = if (compact) 14.dp else 18.dp,
-                vertical = if (compact) 8.dp else 10.dp,
+                horizontal = if (compact) 11.dp else 15.dp,
+                vertical = if (compact) 4.dp else 5.dp,
             ),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(
                 text = "للاستفسار أو لتفعيل اشتراك IPTV",
                 style = LiquidTypography.LabelMedium.copy(
+                    fontFamily = CairoFontFamily,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = if (compact) 11.sp else 12.sp,
+                    fontSize = if (compact) 10.sp else 11.5.sp,
+                    lineHeight = if (compact) 13.sp else 15.sp,
                 ),
                 color = colors.text,
                 textAlign = TextAlign.Center,
@@ -517,18 +552,20 @@ internal fun WhatsAppContactCard(
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     WhatsAppBrandIcon(
                         modifier = Modifier
-                            .size(if (compact) 20.dp else 22.dp)
+                            .size(if (compact) 16.dp else 18.dp)
                             .testTag("home_whatsapp_icon"),
                     )
                     Text(
                         text = WHATSAPP_DISPLAY_NUMBER,
                         style = LiquidTypography.TitleSmall.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontSize = if (compact) 14.sp else 15.sp,
+                            fontFamily = CairoFontFamily,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = if (compact) 13.sp else 14.5.sp,
+                            lineHeight = if (compact) 16.sp else 18.sp,
                             letterSpacing = 0.4.sp,
                         ),
                         color = Color.White,
