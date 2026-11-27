@@ -1060,7 +1060,7 @@ class RedesignUiAndLogicTest {
         if (!expectHorizontalRow) {
             composeRule.onNodeWithTag("login_brand_group").performScrollTo()
             composeRule.waitForIdle()
-            assertSnapshotMatches("after_scroll_reset", baselineSnapshot)
+            assertSnapshotMatches("after_scroll_reset", cycleBaseline)
         } else {
             assertSnapshotMatches("relative_to_initial_baseline", cycleBaseline)
         }
