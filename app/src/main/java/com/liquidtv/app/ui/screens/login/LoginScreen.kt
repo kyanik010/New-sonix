@@ -40,17 +40,15 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -60,16 +58,10 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntRect
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupPositionProvider
-import androidx.compose.ui.window.PopupProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.liquidtv.app.R
 import com.liquidtv.app.data.sonix.SonixAssignedServer
@@ -83,14 +75,21 @@ import com.liquidtv.app.ui.theme.AppTheme
 import com.liquidtv.app.ui.theme.LiquidTypography
 import kotlinx.coroutines.delay
 
+private enum class LoginDialogTrigger {
+    CUSTOM_SERVERS,
+    MANUAL_URL,
+}
+
 /**
- * Two completely independent side-by-side Liquid Glass cards:
- * 1. اختيار السيرفر (`server_selection_main_card`):
- *    - Compact toggle button «اختيار سيرفر» with anchored floating Popup dropdown (`server_selector_list`)
- *    - Selecting «افتراضي URL» or any dynamic server opens a floating Liquid Glass Dialog without stretching either card
- * 2. قوائم التشغيل (`playlists_main_card`):
- *    - Saved subscriptions (Connect/Activate, Sync, Edit, Delete) or empty state
- *    - Device ID card inside playlists card with Copy action
+ * Restructured Login & Subscription Setup screen:
+ * 1. Top bar: SONIX IPTV logo + ROYAL EXPERIENCE
+ * 2. Welcome section: WELCOME TO SONIX, Arabic heading & description, decorative accent line
+ * 3. Three independent adjacent horizontal cards (responsive stack on narrow portrait phones):
+ *    - Card 1: السيرفرات المخصصة -> «اختيار سيرفر» (opens standalone ServerCatalogDialog)
+ *    - Card 2: الإضافة اليدوية -> «إضافة اشتراك» (opens standalone Manual URL Login Dialog)
+ *    - Card 3: اشتراكاتي -> Saved playlists with Activate / Sync / Edit / Delete
+ * 4. Standalone Device ID bar below the cards with Copy button
+ * 5. Bottom footer
  */
 @Composable
 fun LoginScreen(
@@ -102,10 +101,13 @@ fun LoginScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val selectorToggleRequester = remember { FocusRequester() }
+    val manualAddRequester = remember { FocusRequester() }
     val primaryInputRequester = remember { FocusRequester() }
     val scrollState = rememberScrollState()
+    val clipboardManager = LocalClipboardManager.current
     var pendingDelete by remember { mutableStateOf<Subscription?>(null) }
     var wasOverlayOpen by remember { mutableStateOf(false) }
+    var lastTrigger by remember { mutableStateOf(LoginDialogTrigger.CUSTOM_SERVERS) }
 
     val sonix = state.sonixState
     val isPanelLockedEdit = state.editingOrigin == SubscriptionOrigin.PANEL_SERVER
@@ -132,6 +134,7 @@ fun LoginScreen(
     }
     val showNormalUrlOption = !isPanelLockedEdit &&
         (sonix.settings.allowNormalUrlLogin || !sonix.catalogError.isNullOrBlank() || catalogServers.isEmpty())
+    val showPanelServersOption = sonix.settings.allowPanelServers || isPanelLockedEdit
 
     val isNormalUrlOpen = !isPanelLockedEdit &&
         state.isServerFormDialogOpen &&
@@ -165,11 +168,15 @@ fun LoginScreen(
         }
     }
 
-    // Restore D-pad focus cleanly to «اختيار سيرفر» after dismissing dropdown or dialog overlays.
+    // Restore D-pad focus cleanly to the card button that opened the overlay.
     LaunchedEffect(state.isServerSelectorExpanded, isFormDialogVisible) {
         val currentlyOpen = state.isServerSelectorExpanded || isFormDialogVisible
         if (wasOverlayOpen && !currentlyOpen) {
-            runCatching { selectorToggleRequester.requestFocus() }
+            val target = when (lastTrigger) {
+                LoginDialogTrigger.MANUAL_URL -> manualAddRequester
+                LoginDialogTrigger.CUSTOM_SERVERS -> selectorToggleRequester
+            }
+            runCatching { target.requestFocus() }
         }
         wasOverlayOpen = currentlyOpen
     }
@@ -192,23 +199,32 @@ fun LoginScreen(
             val viewportHeight = maxHeight
             val isCompactHeight = viewportHeight < 480.dp
             val isCompactWidth = viewportWidth < 520.dp
-            val isCompactCards = viewportWidth < 600.dp
+            val useHorizontalThreeCards = viewportWidth >= 600.dp
+            val isCompactCards = viewportWidth < 760.dp || isCompactHeight
             val maxContainerWidth = when {
-                maxWidth < 680.dp -> maxWidth
-                maxWidth < 1100.dp -> minOf(maxWidth * 0.96f, 760.dp)
-                else -> minOf(maxWidth * 0.88f, 920.dp)
+                viewportWidth < 680.dp -> viewportWidth
+                viewportWidth < 1100.dp -> minOf(viewportWidth * 0.96f, 980.dp)
+                else -> minOf(viewportWidth * 0.90f, 1140.dp)
             }
             val fieldInputHeight = when {
                 isCompactHeight -> 36.dp
                 isCompactWidth -> 38.dp
                 else -> 42.dp
             }
-            val cardsGap = if (isCompactWidth) 6.dp else 12.dp
-            val outerHorizontalPadding = if (isCompactWidth) 6.dp else 16.dp
-            val outerVerticalPadding = if (isCompactHeight) 8.dp else 16.dp
-            val effectiveContainerWidth = minOf(maxWidth - outerHorizontalPadding * 2, maxContainerWidth)
-            val singleCardWidth = (effectiveContainerWidth - cardsGap) / 2f
-            val stackDeviceIdVertically = singleCardWidth < 235.dp
+            val cardsGap = when {
+                isCompactWidth -> 8.dp
+                viewportWidth < 900.dp -> 10.dp
+                else -> 14.dp
+            }
+            val outerHorizontalPadding = if (isCompactWidth) 10.dp else 20.dp
+            val outerVerticalPadding = if (isCompactHeight) 8.dp else 14.dp
+            val sectionSpacing = if (isCompactHeight) 8.dp else 12.dp
+            val stackDeviceIdVertically = viewportWidth < 340.dp
+            val playlistsMaxListHeight = when {
+                isCompactHeight -> 150.dp
+                viewportHeight < 760.dp -> 210.dp
+                else -> 260.dp
+            }
 
             Box(
                 modifier = Modifier
@@ -223,95 +239,183 @@ fun LoginScreen(
                         .widthIn(max = maxContainerWidth)
                         .fillMaxWidth()
                         .testTag("login_card"),
-                    verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 8.dp else 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(sectionSpacing),
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        if (allowBack) {
-                            IconButton(
-                                onClick = { if (!state.isConnecting) onBack() },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.surface.copy(alpha = 0.82f))
-                                    .border(1.dp, colors.border.copy(alpha = 0.55f), CircleShape),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = "رجوع",
-                                    tint = colors.text,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-                        Image(
-                            painter = painterResource(id = R.drawable.liquid_logo_icon),
-                            contentDescription = "SONIX IPTV",
-                            modifier = Modifier.size(if (isCompactWidth) 36.dp else 42.dp),
-                            contentScale = ContentScale.Fit,
-                        )
-                        Text(
-                            text = if (state.editingSubscriptionId != null) "تعديل قائمة التشغيل" else "SONIX IPTV",
-                            style = LiquidTypography.TitleMedium.copy(
-                                brush = Brush.linearGradient(
-                                    listOf(colors.text, colors.accentText),
-                                ),
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
+                    // 1. Top Bar: SONIX IPTV logo + ROYAL EXPERIENCE
+                    LoginTopBar(
+                        allowBack = allowBack,
+                        isConnecting = state.isConnecting,
+                        isEditing = state.editingSubscriptionId != null,
+                        isCompactWidth = isCompactWidth,
+                        onBack = onBack,
+                    )
+
+                    // 2. Welcome Section: WELCOME TO SONIX + Title + Description + Decorative Line
+                    LoginWelcomeSection(
+                        isCompactHeight = isCompactHeight,
+                        isCompactWidth = isCompactWidth,
+                    )
 
                     if (!isFormDialogVisible && !state.isServerSelectorExpanded && !state.errorMessage.isNullOrBlank()) {
                         LoginErrorBanner(message = state.errorMessage.orEmpty())
                     }
 
-                    // Two completely independent equal-width, equal-height Liquid Glass cards side by side.
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(IntrinsicSize.Min)
-                            .testTag("login_two_cards_row"),
-                        horizontalArrangement = Arrangement.spacedBy(cardsGap),
-                        verticalAlignment = Alignment.Top,
-                    ) {
-                        ServerSelectionSection(
-                            state = state,
-                            displayServers = displayServers,
-                            showNormalUrlOption = showNormalUrlOption,
-                            isPanelLockedEdit = isPanelLockedEdit,
-                            isFormDialogVisible = isFormDialogVisible,
-                            isNormalUrlOpen = isNormalUrlOpen,
-                            activePanelServer = activePanelServer,
-                            screenWidth = viewportWidth,
-                            screenHeight = viewportHeight,
-                            isCompactHeight = isCompactHeight,
-                            isCompactCards = isCompactCards,
-                            selectorToggleRequester = selectorToggleRequester,
-                            viewModel = viewModel,
+                    // 3. Three independent adjacent cards
+                    if (useHorizontalThreeCards) {
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight(),
-                        )
-                        PlaylistsSection(
-                            state = state,
-                            isCompactHeight = isCompactHeight,
-                            isCompactCards = isCompactCards,
-                            stackDeviceIdVertically = stackDeviceIdVertically,
-                            viewModel = viewModel,
-                            onRequestDelete = { pendingDelete = it },
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Min)
+                                .testTag("login_three_cards_row"),
+                            horizontalArrangement = Arrangement.spacedBy(cardsGap),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            CustomServersMainCard(
+                                state = state,
+                                serversCount = displayServers.size,
+                                enabled = showPanelServersOption && !state.isConnecting,
+                                selectedSummary = if (activePanelServer != null) activePanelServer.name else null,
+                                isCompactHeight = isCompactHeight,
+                                isCompactCards = isCompactCards,
+                                buttonFocusRequester = selectorToggleRequester,
+                                onOpenServerCatalog = {
+                                    lastTrigger = LoginDialogTrigger.CUSTOM_SERVERS
+                                    viewModel.toggleServerSelector()
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight(),
+                            )
+
+                            ManualAdditionMainCard(
+                                enabled = showNormalUrlOption && !state.isConnecting,
+                                policyBlocked = !showNormalUrlOption && !isPanelLockedEdit,
+                                isCompactHeight = isCompactHeight,
+                                isCompactCards = isCompactCards,
+                                buttonFocusRequester = manualAddRequester,
+                                onOpenManualDialog = {
+                                    lastTrigger = LoginDialogTrigger.MANUAL_URL
+                                    viewModel.toggleNormalUrlSection()
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight(),
+                            )
+
+                            PlaylistsSection(
+                                state = state,
+                                isCompactHeight = isCompactHeight,
+                                isCompactCards = isCompactCards,
+                                maxListHeight = playlistsMaxListHeight,
+                                viewModel = viewModel,
+                                onRequestDelete = { pendingDelete = it },
+                                modifier = Modifier
+                                    .weight(1.15f)
+                                    .fillMaxHeight(),
+                            )
+                        }
+                    } else {
+                        Column(
                             modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight(),
-                        )
+                                .fillMaxWidth()
+                                .testTag("login_three_cards_row"),
+                            verticalArrangement = Arrangement.spacedBy(cardsGap),
+                        ) {
+                            CustomServersMainCard(
+                                state = state,
+                                serversCount = displayServers.size,
+                                enabled = showPanelServersOption && !state.isConnecting,
+                                selectedSummary = if (activePanelServer != null) activePanelServer.name else null,
+                                isCompactHeight = isCompactHeight,
+                                isCompactCards = isCompactCards,
+                                buttonFocusRequester = selectorToggleRequester,
+                                onOpenServerCatalog = {
+                                    lastTrigger = LoginDialogTrigger.CUSTOM_SERVERS
+                                    viewModel.toggleServerSelector()
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+
+                            ManualAdditionMainCard(
+                                enabled = showNormalUrlOption && !state.isConnecting,
+                                policyBlocked = !showNormalUrlOption && !isPanelLockedEdit,
+                                isCompactHeight = isCompactHeight,
+                                isCompactCards = isCompactCards,
+                                buttonFocusRequester = manualAddRequester,
+                                onOpenManualDialog = {
+                                    lastTrigger = LoginDialogTrigger.MANUAL_URL
+                                    viewModel.toggleNormalUrlSection()
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+
+                            PlaylistsSection(
+                                state = state,
+                                isCompactHeight = isCompactHeight,
+                                isCompactCards = isCompactCards,
+                                maxListHeight = playlistsMaxListHeight,
+                                viewModel = viewModel,
+                                onRequestDelete = { pendingDelete = it },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
                     }
+
+                    // Feedback banner for playlist actions and Device ID copy
+                    state.playlistMessage?.let { msg ->
+                        LiquidGlassSurface(
+                            modifier = Modifier.testTag("playlist_feedback_banner"),
+                            cornerRadius = 12.dp,
+                            glassAlpha = 0.22f,
+                            borderAlpha = 0.45f,
+                            glassColor = colors.success,
+                            borderColor = colors.success,
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = msg,
+                                    style = LiquidTypography.LabelSmall,
+                                    color = colors.text,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(onClick = viewModel::clearError) {
+                                    Text("إغلاق", style = LiquidTypography.LabelSmall, color = colors.accentText)
+                                }
+                            }
+                        }
+                    }
+
+                    // 4. Standalone Device ID bar below the 3 cards with Copy button
+                    DeviceIdCompactCard(
+                        deviceCode = state.sonixState.deviceCode,
+                        deviceUid = state.sonixState.deviceUid,
+                        stackVertically = stackDeviceIdVertically,
+                        onCopy = { code ->
+                            clipboardManager.setText(AnnotatedString(code))
+                            viewModel.notifyDeviceIdCopied(code)
+                        },
+                    )
+
+                    // 5. Bottom Footer
+                    LoginFooter(isCompactHeight = isCompactHeight)
                 }
+            }
+
+            if (state.isServerSelectorExpanded) {
+                ServerCatalogDialog(
+                    state = state,
+                    displayServers = displayServers,
+                    isPanelLockedEdit = isPanelLockedEdit,
+                    isCompactHeight = isCompactHeight,
+                    isCompactCards = isCompactCards,
+                    viewModel = viewModel,
+                )
             }
 
             if (isFormDialogVisible) {
@@ -361,48 +465,165 @@ fun LoginScreen(
 }
 
 @Composable
-private fun ServerSelectionSection(
+private fun LoginTopBar(
+    allowBack: Boolean,
+    isConnecting: Boolean,
+    isEditing: Boolean,
+    isCompactWidth: Boolean,
+    onBack: () -> Unit,
+) {
+    val colors = AppTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp)
+            .testTag("login_top_bar"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.weight(1f),
+        ) {
+            if (allowBack) {
+                IconButton(
+                    onClick = { if (!isConnecting) onBack() },
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(colors.surface.copy(alpha = 0.82f))
+                        .border(1.dp, colors.border.copy(alpha = 0.55f), CircleShape),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "رجوع",
+                        tint = colors.text,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            Image(
+                painter = painterResource(id = R.drawable.liquid_logo_icon),
+                contentDescription = "SONIX IPTV",
+                modifier = Modifier.size(if (isCompactWidth) 34.dp else 40.dp),
+                contentScale = ContentScale.Fit,
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = if (isEditing) "تعديل الاشتراك — SONIX IPTV" else "SONIX IPTV",
+                    style = LiquidTypography.TitleMedium.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        brush = Brush.linearGradient(
+                            listOf(colors.text, colors.accentText),
+                        ),
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "ROYAL EXPERIENCE",
+                    style = LiquidTypography.LabelSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 2.sp,
+                    ),
+                    color = colors.accentText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LoginWelcomeSection(
+    isCompactHeight: Boolean,
+    isCompactWidth: Boolean,
+) {
+    val colors = AppTheme.colors
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp)
+            .testTag("login_welcome_section"),
+        verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 3.dp else 5.dp),
+    ) {
+        Text(
+            text = "WELCOME TO SONIX",
+            style = LiquidTypography.LabelSmall.copy(
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 2.4.sp,
+            ),
+            color = colors.accentText,
+            maxLines = 1,
+        )
+        Text(
+            text = "بوابة تسجيل الدخول وإعداد الاشتراك",
+            style = (if (isCompactWidth || isCompactHeight) LiquidTypography.TitleLarge else LiquidTypography.HeadlineSmall)
+                .copy(fontWeight = FontWeight.Bold),
+            color = colors.text,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = "اختر أحد السيرفرات المخصصة، أو أضف اشتراكك يدوياً عبر الرابط، أو تحكّم في اشتراكاتك المحفوظة.",
+            style = if (isCompactWidth || isCompactHeight) LiquidTypography.LabelMedium else LiquidTypography.BodyMedium,
+            color = colors.textSecondary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(modifier = Modifier.height(if (isCompactHeight) 2.dp else 4.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(if (isCompactWidth) 0.55f else 0.36f)
+                .height(2.dp)
+                .clip(RoundedCornerShape(50))
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            colors.accent,
+                            colors.accentSecondary.copy(alpha = 0.75f),
+                            Color.Transparent,
+                        ),
+                    ),
+                )
+                .testTag("login_welcome_divider"),
+        )
+    }
+}
+
+@Composable
+private fun CustomServersMainCard(
     state: LoginUiState,
-    displayServers: List<SonixAssignedServer>,
-    showNormalUrlOption: Boolean,
-    isPanelLockedEdit: Boolean,
-    isFormDialogVisible: Boolean,
-    isNormalUrlOpen: Boolean,
-    activePanelServer: SonixAssignedServer?,
-    screenWidth: Dp,
-    screenHeight: Dp,
+    serversCount: Int,
+    enabled: Boolean,
+    selectedSummary: String?,
     isCompactHeight: Boolean,
     isCompactCards: Boolean,
-    selectorToggleRequester: FocusRequester,
-    viewModel: LoginViewModel,
+    buttonFocusRequester: FocusRequester,
+    onOpenServerCatalog: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = AppTheme.colors
-    val density = LocalDensity.current
-    var anchorWidthPx by remember { mutableIntStateOf(0) }
-    val anchorWidthDp = with(density) { anchorWidthPx.toDp() }
-    val popupWidth = maxOf(anchorWidthDp, if (isCompactCards) 248.dp else 280.dp)
-        .coerceAtMost((screenWidth - 20.dp).coerceAtLeast(220.dp))
-    val popupMaxHeight = (screenHeight * 0.56f).coerceIn(190.dp, 360.dp)
-    val positionProvider = remember(density) {
-        with(density) {
-            AnchoredServerDropdownPositionProvider(
-                verticalGapPx = 6.dp.roundToPx(),
-                horizontalMarginPx = 10.dp.roundToPx(),
-                verticalMarginPx = 12.dp.roundToPx(),
-            )
-        }
+    val sonix = state.sonixState
+    val statusText = when {
+        sonix.isBlockedOrRevoked -> "الجهاز موقوف حالياً"
+        sonix.isPanelExpired -> "انتهت صلاحية الجهاز"
+        !sonix.settings.allowPanelServers && state.editingOrigin != SubscriptionOrigin.PANEL_SERVER -> "معطّل من لوحة التحكم"
+        !selectedSummary.isNullOrBlank() -> "المحدد: $selectedSummary"
+        sonix.isCatalogLoading && serversCount == 0 -> "جارٍ تحميل السيرفرات..."
+        serversCount > 0 -> "$serversCount سيرفر متاح من لوحة التحكم"
+        else -> "تصفّح السيرفرات المتاحة من لوحة التحكم"
     }
 
-    // Card height stays strictly compact and never expands when dropdown or form dialogs open.
     LiquidGlassSurface(
         modifier = modifier
             .fillMaxWidth()
-            .fillMaxHeight()
-            .testTag("server_selection_main_card"),
+            .testTag("custom_servers_card"),
         cornerRadius = 18.dp,
         glassColor = colors.panel,
-        glassAlpha = 0.50f,
+        glassAlpha = 0.54f,
         borderColor = colors.border,
         borderAlpha = 0.45f,
     ) {
@@ -410,210 +631,639 @@ private fun ServerSelectionSection(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(
-                    horizontal = if (isCompactCards) 8.dp else 14.dp,
+                    horizontal = if (isCompactCards) 10.dp else 14.dp,
                     vertical = if (isCompactHeight) 10.dp else 14.dp,
                 ),
-            verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 8.dp else 10.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 6.dp else 8.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(if (isCompactCards) 6.dp else 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Filled.Dns,
-                    contentDescription = null,
-                    tint = colors.accentText,
-                    modifier = Modifier.size(if (isCompactCards) 16.dp else 18.dp),
-                )
-                Text(
-                    text = "اختيار السيرفر",
-                    style = (if (isCompactCards) LiquidTypography.LabelLarge else LiquidTypography.TitleSmall)
-                        .copy(fontWeight = FontWeight.Bold),
-                    color = colors.text,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Box(
+                    modifier = Modifier
+                        .size(if (isCompactCards) 32.dp else 36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colors.accent.copy(alpha = 0.16f))
+                        .border(1.dp, colors.accent.copy(alpha = 0.42f), RoundedCornerShape(10.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Dns,
+                        contentDescription = null,
+                        tint = colors.accentText,
+                        modifier = Modifier.size(if (isCompactCards) 16.dp else 18.dp),
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "السيرفرات المخصصة",
+                        style = (if (isCompactCards) LiquidTypography.LabelLarge else LiquidTypography.TitleSmall)
+                            .copy(fontWeight = FontWeight.Bold),
+                        color = colors.text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = statusText,
+                        style = LiquidTypography.LabelSmall,
+                        color = colors.accentText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
 
             Text(
-                text = "اختر السيرفر أو افتراضي URL لإدخال بيانات الاشتراك في نافذة مستقلة.",
+                text = "اختر سيرفراً مخصصاً من قائمة لوحة التحكم وسجّل الدخول باسم المستخدم وكلمة المرور.",
                 style = if (isCompactCards) LiquidTypography.LabelSmall else LiquidTypography.BodySmall,
                 color = colors.textSecondary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .onSizeChanged { anchorWidthPx = it.width },
-            ) {
-                ServerSelectorToggleButton(
-                    expanded = state.isServerSelectorExpanded,
-                    enabled = !state.isConnecting,
-                    isCompactCards = isCompactCards,
-                    selectedSummary = when {
-                        isFormDialogVisible && isNormalUrlOpen -> "افتراضي URL"
-                        isFormDialogVisible && activePanelServer != null -> activePanelServer.name
-                        else -> null
-                    },
-                    focusRequester = selectorToggleRequester,
-                    onClick = viewModel::toggleServerSelector,
-                )
+            Spacer(modifier = Modifier.weight(1f, fill = false))
 
-                if (state.isServerSelectorExpanded) {
-                    Popup(
-                        popupPositionProvider = positionProvider,
-                        onDismissRequest = {
-                            if (!state.isConnecting) {
-                                viewModel.collapseServerSelector()
-                            }
-                        },
-                        properties = PopupProperties(
-                            focusable = true,
-                            dismissOnBackPress = !state.isConnecting,
-                            dismissOnClickOutside = !state.isConnecting,
-                        ),
-                    ) {
-                        ServerSelectorDropdownOverlay(
-                            state = state,
-                            displayServers = displayServers,
-                            showNormalUrlOption = showNormalUrlOption,
-                            isPanelLockedEdit = isPanelLockedEdit,
-                            popupWidth = popupWidth,
-                            popupMaxHeight = popupMaxHeight,
-                            isCompactCards = isCompactCards,
-                            viewModel = viewModel,
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.weight(1f))
+            CardActionButton(
+                text = "اختيار سيرفر",
+                icon = Icons.Filled.Tune,
+                isPrimary = true,
+                enabled = enabled,
+                isCompactCards = isCompactCards,
+                focusRequester = buttonFocusRequester,
+                onClick = onOpenServerCatalog,
+                modifier = Modifier.testTag("server_selector_toggle"),
+            )
         }
-    }
-}
-
-private class AnchoredServerDropdownPositionProvider(
-    private val verticalGapPx: Int,
-    private val horizontalMarginPx: Int,
-    private val verticalMarginPx: Int,
-) : PopupPositionProvider {
-    override fun calculatePosition(
-        anchorBounds: IntRect,
-        windowSize: IntSize,
-        layoutDirection: LayoutDirection,
-        popupContentSize: IntSize,
-    ): IntOffset {
-        val maxX = (windowSize.width - popupContentSize.width - horizontalMarginPx)
-            .coerceAtLeast(horizontalMarginPx)
-        val rawX = if (layoutDirection == LayoutDirection.Rtl) {
-            anchorBounds.right - popupContentSize.width
-        } else {
-            anchorBounds.left
-        }
-        val x = rawX.coerceIn(horizontalMarginPx, maxX)
-
-        val spaceBelow = windowSize.height - anchorBounds.bottom - verticalGapPx - verticalMarginPx
-        val spaceAbove = anchorBounds.top - verticalGapPx - verticalMarginPx
-        val y = if (popupContentSize.height <= spaceBelow || spaceBelow >= spaceAbove) {
-            (anchorBounds.bottom + verticalGapPx)
-                .coerceAtMost(
-                    (windowSize.height - popupContentSize.height - verticalMarginPx)
-                        .coerceAtLeast(verticalMarginPx),
-                )
-        } else {
-            (anchorBounds.top - verticalGapPx - popupContentSize.height)
-                .coerceAtLeast(verticalMarginPx)
-        }
-        return IntOffset(x, y)
     }
 }
 
 @Composable
-private fun ServerSelectorDropdownOverlay(
+private fun ManualAdditionMainCard(
+    enabled: Boolean,
+    policyBlocked: Boolean,
+    isCompactHeight: Boolean,
+    isCompactCards: Boolean,
+    buttonFocusRequester: FocusRequester,
+    onOpenManualDialog: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = AppTheme.colors
+    LiquidGlassSurface(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("manual_url_card"),
+        cornerRadius = 18.dp,
+        glassColor = colors.panel,
+        glassAlpha = 0.54f,
+        borderColor = colors.border,
+        borderAlpha = 0.45f,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(
+                    horizontal = if (isCompactCards) 10.dp else 14.dp,
+                    vertical = if (isCompactHeight) 10.dp else 14.dp,
+                ),
+            verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 6.dp else 8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(if (isCompactCards) 32.dp else 36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colors.accentSecondary.copy(alpha = 0.16f))
+                        .border(1.dp, colors.accentSecondary.copy(alpha = 0.42f), RoundedCornerShape(10.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Language,
+                        contentDescription = null,
+                        tint = colors.accentText,
+                        modifier = Modifier.size(if (isCompactCards) 16.dp else 18.dp),
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "الإضافة اليدوية",
+                        style = (if (isCompactCards) LiquidTypography.LabelLarge else LiquidTypography.TitleSmall)
+                            .copy(fontWeight = FontWeight.Bold),
+                        color = colors.text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = if (policyBlocked) "غير متاح وفق سياسة اللوحة" else "إدخال بيانات الاشتراك يدوياً",
+                        style = LiquidTypography.LabelSmall,
+                        color = if (policyBlocked) colors.muted else colors.accentText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            Text(
+                text = "أضف اشتراكك يدوياً بإدخال اسم القائمة واسم المستخدم وكلمة المرور ورابط الخادم.",
+                style = if (isCompactCards) LiquidTypography.LabelSmall else LiquidTypography.BodySmall,
+                color = colors.textSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+
+            Spacer(modifier = Modifier.weight(1f, fill = false))
+
+            CardActionButton(
+                text = "إضافة اشتراك",
+                icon = Icons.Filled.AddCircleOutline,
+                isPrimary = false,
+                enabled = enabled,
+                isCompactCards = isCompactCards,
+                focusRequester = buttonFocusRequester,
+                onClick = onOpenManualDialog,
+                modifier = Modifier.testTag("tab_normal_url"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun CardActionButton(
+    text: String,
+    icon: ImageVector,
+    isPrimary: Boolean,
+    enabled: Boolean,
+    isCompactCards: Boolean,
+    focusRequester: FocusRequester,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = AppTheme.colors
+    val interactionSource = remember { MutableInteractionSource() }
+    val isFocused by interactionSource.collectIsFocusedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isFocused) 1.02f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 450f),
+        label = "card_btn_scale",
+    )
+    val bgColor = when {
+        !enabled -> colors.surface.copy(alpha = 0.45f)
+        isPrimary -> colors.accent
+        isFocused -> colors.selected
+        else -> colors.surface.copy(alpha = 0.85f)
+    }
+    val contentColor = when {
+        !enabled -> colors.muted
+        isPrimary -> colors.onAccent
+        else -> colors.text
+    }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .scale(scale)
+            .clip(RoundedCornerShape(12.dp))
+            .background(bgColor)
+            .border(
+                width = if (isFocused) 2.dp else 1.dp,
+                color = when {
+                    isFocused -> colors.focus
+                    isPrimary && enabled -> colors.accent
+                    else -> colors.border.copy(alpha = 0.55f)
+                },
+                shape = RoundedCornerShape(12.dp),
+            )
+            .focusRequester(focusRequester)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled,
+                onClick = onClick,
+            )
+            .focusable(interactionSource = interactionSource)
+            .padding(horizontal = if (isCompactCards) 10.dp else 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (isPrimary || !enabled) contentColor else colors.accentText,
+            modifier = Modifier.size(if (isCompactCards) 16.dp else 18.dp),
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = text,
+            style = (if (isCompactCards) LiquidTypography.LabelLarge else LiquidTypography.TitleSmall)
+                .copy(fontWeight = FontWeight.Bold),
+            color = contentColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun ServerCatalogDialog(
     state: LoginUiState,
     displayServers: List<SonixAssignedServer>,
-    showNormalUrlOption: Boolean,
     isPanelLockedEdit: Boolean,
-    popupWidth: Dp,
-    popupMaxHeight: Dp,
+    isCompactHeight: Boolean,
     isCompactCards: Boolean,
     viewModel: LoginViewModel,
 ) {
     val colors = AppTheme.colors
+    val sonix = state.sonixState
+    val isRefreshing = sonix.isSyncing || sonix.isCatalogLoading
     val firstOptionRequester = remember { FocusRequester() }
-    val popupScroll = rememberScrollState()
+    val closeFooterRequester = remember { FocusRequester() }
+    val dialogScroll = rememberScrollState()
 
-    LaunchedEffect(Unit) {
-        runCatching { firstOptionRequester.requestFocus() }
+    LaunchedEffect(displayServers.firstOrNull()?.id, sonix.isBlockedOrRevoked, sonix.isPanelExpired) {
+        if (!sonix.isBlockedOrRevoked && !sonix.isPanelExpired && displayServers.isNotEmpty()) {
+            runCatching { firstOptionRequester.requestFocus() }
+        } else {
+            runCatching { closeFooterRequester.requestFocus() }
+        }
     }
 
-    LiquidGlassSurface(
-        modifier = Modifier
-            .width(popupWidth)
-            .heightIn(max = popupMaxHeight)
-            .testTag("server_selector_list"),
-        cornerRadius = 16.dp,
-        glassColor = colors.panel,
-        glassAlpha = 0.96f,
-        borderColor = colors.accent,
-        borderAlpha = 0.65f,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(if (isCompactCards) 8.dp else 10.dp),
-            verticalArrangement = Arrangement.spacedBy(if (isCompactCards) 6.dp else 8.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "قائمة السيرفرات",
-                    style = (if (isCompactCards) LiquidTypography.LabelLarge else LiquidTypography.TitleSmall)
-                        .copy(fontWeight = FontWeight.Bold),
-                    color = colors.text,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                OverlayCloseIconButton(
-                    contentDescription = "إغلاق قائمة السيرفرات",
-                    testTag = "close_server_selector_button",
-                    enabled = !state.isConnecting,
-                    onClick = viewModel::collapseServerSelector,
-                )
+    Dialog(
+        onDismissRequest = {
+            if (!state.isConnecting) {
+                viewModel.collapseServerSelector()
             }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f, fill = false)
-                    .verticalScroll(popupScroll),
-                verticalArrangement = Arrangement.spacedBy(if (isCompactCards) 6.dp else 8.dp),
-            ) {
-                if (showNormalUrlOption) {
-                    NormalUrlAccordionHeader(
-                        expanded = false,
-                        enabled = !state.isConnecting,
-                        isCompactCards = isCompactCards,
-                        focusRequester = firstOptionRequester,
-                        onClick = viewModel::toggleNormalUrlSection,
-                    )
+        },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = !state.isConnecting,
+            dismissOnClickOutside = !state.isConnecting,
+        ),
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.62f))
+                .pointerInput(state.isConnecting) {
+                    detectTapGestures {
+                        if (!state.isConnecting) {
+                            viewModel.collapseServerSelector()
+                        }
+                    }
                 }
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            val dialogMaxWidth = if (maxWidth < 520.dp) {
+                minOf(maxWidth, 430.dp)
+            } else {
+                minOf(maxWidth * 0.62f, 520.dp)
+            }
+            val dialogMaxHeight = (maxHeight - 12.dp).coerceAtLeast(220.dp).coerceAtMost(540.dp)
 
-                if (state.sonixState.settings.allowPanelServers || isPanelLockedEdit) {
-                    PanelServersAccordionSection(
-                        state = state,
-                        displayServers = displayServers,
-                        isPanelLockedEdit = isPanelLockedEdit,
-                        isCompactCards = isCompactCards,
-                        firstServerFocusRequester = if (!showNormalUrlOption) firstOptionRequester else null,
-                        viewModel = viewModel,
+            LiquidGlassSurface(
+                modifier = Modifier
+                    .widthIn(max = dialogMaxWidth)
+                    .fillMaxWidth()
+                    .heightIn(max = dialogMaxHeight)
+                    .pointerInput(Unit) {
+                        detectTapGestures { /* Consume taps inside the dialog card */ }
+                    }
+                    .testTag("server_selector_list"),
+                cornerRadius = 20.dp,
+                glassColor = colors.panel,
+                glassAlpha = 0.96f,
+                borderColor = colors.accent,
+                borderAlpha = 0.68f,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            horizontal = if (isCompactCards) 12.dp else 18.dp,
+                            vertical = if (isCompactHeight) 12.dp else 16.dp,
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 8.dp else 10.dp),
+                ) {
+                    // Header
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Dns,
+                            contentDescription = null,
+                            tint = colors.accentText,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "اختيار السيرفر",
+                                style = LiquidTypography.TitleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = colors.text,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "اختر السيرفر المطلوب للمتابعة إلى تسجيل الدخول",
+                                style = LiquidTypography.LabelSmall,
+                                color = colors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        val refreshInteraction = remember { MutableInteractionSource() }
+                        val refreshFocused by refreshInteraction.collectIsFocusedAsState()
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .heightIn(min = 38.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(if (refreshFocused) colors.selected else colors.surface.copy(alpha = 0.80f))
+                                .border(
+                                    width = if (refreshFocused) 2.dp else 1.dp,
+                                    color = if (refreshFocused) colors.focus else colors.border.copy(alpha = 0.55f),
+                                    shape = RoundedCornerShape(50),
+                                )
+                                .clickable(
+                                    interactionSource = refreshInteraction,
+                                    indication = null,
+                                    enabled = !isRefreshing && !state.isConnecting,
+                                    onClick = viewModel::refreshPanelServers,
+                                )
+                                .focusable(interactionSource = refreshInteraction)
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .testTag("refresh_panel_servers_button"),
+                        ) {
+                            if (isRefreshing) {
+                                CircularProgressIndicator(
+                                    color = colors.accent,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = "تحديث السيرفرات",
+                                    tint = colors.accentText,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                            Text(
+                                text = if (isRefreshing) "تحديث..." else "تحديث",
+                                style = LiquidTypography.LabelSmall,
+                                color = colors.text,
+                                maxLines = 1,
+                            )
+                        }
+
+                        OverlayCloseIconButton(
+                            contentDescription = "إغلاق نافذة السيرفرات",
+                            testTag = "close_server_selector_button",
+                            enabled = !state.isConnecting,
+                            onClick = viewModel::collapseServerSelector,
+                        )
+                    }
+
+                    // Server list & states
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .verticalScroll(dialogScroll)
+                            .testTag("panel_servers_container"),
+                        verticalArrangement = Arrangement.spacedBy(if (isCompactCards) 6.dp else 8.dp),
+                    ) {
+                        when {
+                            sonix.isBlockedOrRevoked -> {
+                                LiquidGlassSurface(
+                                    cornerRadius = 12.dp,
+                                    glassColor = colors.danger,
+                                    glassAlpha = 0.22f,
+                                    borderColor = colors.danger,
+                                    modifier = Modifier.testTag("panel_servers_blocked"),
+                                ) {
+                                    Text(
+                                        text = "تم إيقاف هذا الجهاز حالياً. لا يمكن استخدام السيرفرات المخصصة.",
+                                        style = LiquidTypography.BodySmall,
+                                        color = colors.text,
+                                        modifier = Modifier.padding(12.dp),
+                                    )
+                                }
+                            }
+
+                            sonix.isPanelExpired -> {
+                                LiquidGlassSurface(
+                                    cornerRadius = 12.dp,
+                                    glassColor = colors.warning,
+                                    glassAlpha = 0.22f,
+                                    borderColor = colors.warning,
+                                    modifier = Modifier.testTag("panel_servers_expired"),
+                                ) {
+                                    Text(
+                                        text = "انتهت صلاحية اشتراك الجهاز (${sonix.deviceCode ?: ""}). يمكنك استخدام الإضافة اليدوية.",
+                                        style = LiquidTypography.BodySmall,
+                                        color = colors.text,
+                                        modifier = Modifier.padding(12.dp),
+                                    )
+                                }
+                            }
+
+                            sonix.isCatalogLoading && displayServers.isEmpty() -> {
+                                LiquidGlassSurface(
+                                    cornerRadius = 12.dp,
+                                    glassColor = colors.surface,
+                                    glassAlpha = 0.68f,
+                                    borderColor = colors.border,
+                                    modifier = Modifier.testTag("panel_servers_loading"),
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        CircularProgressIndicator(
+                                            color = colors.accent,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Text(
+                                            text = "جارٍ تحميل السيرفرات المتاحة...",
+                                            style = LiquidTypography.BodySmall,
+                                            color = colors.textSecondary,
+                                        )
+                                    }
+                                }
+                            }
+
+                            !sonix.catalogError.isNullOrBlank() -> {
+                                LiquidGlassSurface(
+                                    cornerRadius = 12.dp,
+                                    glassColor = colors.warning,
+                                    glassAlpha = 0.20f,
+                                    borderColor = colors.warning,
+                                    modifier = Modifier.testTag("panel_servers_error"),
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text(
+                                            text = sonix.catalogError,
+                                            style = LiquidTypography.BodySmall,
+                                            color = colors.text,
+                                        )
+                                        Text(
+                                            text = "يمكنك إعادة التحديث أو الرجوع لاستخدام الإضافة اليدوية.",
+                                            style = LiquidTypography.LabelSmall,
+                                            color = colors.textSecondary,
+                                        )
+                                    }
+                                }
+                            }
+
+                            displayServers.isEmpty() -> {
+                                LiquidGlassSurface(
+                                    cornerRadius = 12.dp,
+                                    glassColor = colors.surface,
+                                    glassAlpha = 0.65f,
+                                    borderColor = colors.border,
+                                    modifier = Modifier.testTag("panel_servers_empty"),
+                                ) {
+                                    Text(
+                                        text = "لا توجد سيرفرات متاحة لهذا الجهاز حالياً (${sonix.deviceCode ?: "—"}).",
+                                        style = LiquidTypography.BodySmall,
+                                        color = colors.textSecondary,
+                                        modifier = Modifier.padding(12.dp),
+                                    )
+                                }
+                            }
+                        }
+
+                        if (!sonix.isBlockedOrRevoked && !sonix.isPanelExpired && displayServers.isNotEmpty()) {
+                            displayServers.forEachIndexed { index, server ->
+                                val isSelectedServer = state.selectedPanelServerId == server.id && !state.isNormalUrlSelected
+                                val isItemEnabled = !state.isConnecting && (!isPanelLockedEdit || isSelectedServer)
+                                val interaction = remember { MutableInteractionSource() }
+                                val focused by interaction.collectIsFocusedAsState()
+                                val firstServerMod = if (index == 0) {
+                                    Modifier.focusRequester(firstOptionRequester)
+                                } else {
+                                    Modifier
+                                }
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 52.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(
+                                            if (isSelectedServer) colors.selected.copy(alpha = 0.72f) else colors.surface.copy(alpha = 0.78f),
+                                        )
+                                        .border(
+                                            width = if (focused) 2.dp else if (isSelectedServer) 1.5.dp else 1.dp,
+                                            color = when {
+                                                focused -> colors.focus
+                                                isSelectedServer -> colors.accent
+                                                else -> colors.border.copy(alpha = 0.45f)
+                                            },
+                                            shape = RoundedCornerShape(12.dp),
+                                        )
+                                        .then(firstServerMod)
+                                        .clickable(
+                                            interactionSource = interaction,
+                                            indication = null,
+                                            enabled = isItemEnabled,
+                                            onClick = { viewModel.selectPanelServer(server.id, server.name) },
+                                        )
+                                        .focusable(interactionSource = interaction)
+                                        .padding(
+                                            horizontal = if (isCompactCards) 10.dp else 14.dp,
+                                            vertical = if (isCompactCards) 8.dp else 10.dp,
+                                        )
+                                        .testTag("panel_server_item_${server.id}"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(if (isCompactCards) 8.dp else 10.dp),
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isSelectedServer) Icons.Filled.CheckCircle else Icons.Filled.Dns,
+                                            contentDescription = null,
+                                            tint = if (isSelectedServer) colors.accent else colors.accentText,
+                                            modifier = Modifier.size(if (isCompactCards) 18.dp else 20.dp),
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = server.name,
+                                                style = (if (isCompactCards) LiquidTypography.LabelLarge else LiquidTypography.TitleSmall)
+                                                    .copy(fontWeight = FontWeight.SemiBold),
+                                                color = colors.text,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            server.region?.takeIf { it.isNotBlank() }?.let { region ->
+                                                Text(
+                                                    text = "المنطقة: $region",
+                                                    style = LiquidTypography.LabelSmall,
+                                                    color = colors.muted,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        when {
+                                            isSelectedServer -> {
+                                                PlaylistBadgeChip(text = "محدد", color = colors.accentText, compactMode = true)
+                                            }
+                                            !isItemEnabled -> {
+                                                PlaylistBadgeChip(text = "مقفل", color = colors.muted, compactMode = true)
+                                            }
+                                            else -> {
+                                                PlaylistBadgeChip(text = "متاح", color = colors.success, compactMode = true)
+                                            }
+                                        }
+                                        Icon(
+                                            imageVector = Icons.Filled.ChevronLeft,
+                                            contentDescription = "فتح ${server.name}",
+                                            tint = colors.accentText,
+                                            modifier = Modifier.size(if (isCompactCards) 18.dp else 20.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Bottom cancel / back button
+                    DialogSecondaryButton(
+                        text = "إلغاء",
+                        enabled = !state.isConnecting,
+                        focusRequester = closeFooterRequester,
+                        onClick = viewModel::collapseServerSelector,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("server_catalog_cancel_button"),
                     )
                 }
             }
@@ -655,7 +1305,7 @@ private fun ServerLoginFormDialog(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.58f))
+                .background(Color.Black.copy(alpha = 0.62f))
                 .pointerInput(state.isConnecting) {
                     detectTapGestures {
                         if (!state.isConnecting) {
@@ -669,9 +1319,9 @@ private fun ServerLoginFormDialog(
             val dialogMaxWidth = if (maxWidth < 520.dp) {
                 minOf(maxWidth, 430.dp)
             } else {
-                minOf(maxWidth * 0.65f, 480.dp)
+                minOf(maxWidth * 0.65f, 490.dp)
             }
-            val dialogMaxHeight = (maxHeight - 8.dp).coerceAtLeast(240.dp).coerceAtMost(580.dp)
+            val dialogMaxHeight = (maxHeight - 8.dp).coerceAtLeast(240.dp).coerceAtMost(590.dp)
 
             LiquidGlassSurface(
                 modifier = Modifier
@@ -710,9 +1360,9 @@ private fun ServerLoginFormDialog(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             val titleText = when {
-                                state.editingSubscriptionId != null && isNormalUrlOpen -> "تعديل قائمة التشغيل"
+                                state.editingSubscriptionId != null && isNormalUrlOpen -> "تعديل الاشتراك اليدوي"
                                 state.editingSubscriptionId != null && activePanelServer != null -> "تعديل: ${activePanelServer.name}"
-                                isNormalUrlOpen -> "افتراضي URL"
+                                isNormalUrlOpen -> "إضافة اشتراك يدوي"
                                 else -> activePanelServer?.name ?: "تسجيل الدخول"
                             }
                             Text(
@@ -722,25 +1372,28 @@ private fun ServerLoginFormDialog(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            activePanelServer?.region?.takeIf { it.isNotBlank() }?.let { region ->
-                                Text(
-                                    text = "المنطقة: $region",
-                                    style = LiquidTypography.LabelSmall,
-                                    color = colors.muted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                            val subtitleText = when {
+                                isNormalUrlOpen -> "أدخل بيانات الاشتراك ورابط الخادم يدوياً"
+                                !activePanelServer?.region.isNullOrBlank() -> "المنطقة: ${activePanelServer?.region}"
+                                else -> "تسجيل الدخول عبر السيرفر المخصص"
                             }
+                            Text(
+                                text = subtitleText,
+                                style = LiquidTypography.LabelSmall,
+                                color = colors.muted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
 
-                        if (!isPanelLockedEdit) {
+                        if (!isNormalUrlOpen && !isPanelLockedEdit) {
                             val switchInteraction = remember { MutableInteractionSource() }
                             val switchFocused by switchInteraction.collectIsFocusedAsState()
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 modifier = Modifier
-                                    .heightIn(min = 48.dp)
+                                    .heightIn(min = 44.dp)
                                     .clip(RoundedCornerShape(50))
                                     .background(if (switchFocused) colors.selected else colors.surface.copy(alpha = 0.80f))
                                     .border(
@@ -856,6 +1509,7 @@ private fun ServerLoginFormDialog(
                                     isCompactHeight = isCompactHeight,
                                     isCompactCards = isCompactCards,
                                     onConnect = viewModel::connect,
+                                    onCancel = viewModel::dismissServerFormDialog,
                                 )
                             }
                         } else if (activePanelServer != null) {
@@ -911,6 +1565,7 @@ private fun ServerLoginFormDialog(
                                     isCompactHeight = isCompactHeight,
                                     isCompactCards = isCompactCards,
                                     onConnect = viewModel::connect,
+                                    onCancel = viewModel::dismissServerFormDialog,
                                 )
                             }
                         }
@@ -934,7 +1589,7 @@ private fun OverlayCloseIconButton(
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(48.dp)
+            .size(44.dp)
             .clip(CircleShape)
             .background(if (focused) colors.selected else colors.surface.copy(alpha = 0.78f))
             .border(
@@ -961,429 +1616,46 @@ private fun OverlayCloseIconButton(
 }
 
 @Composable
-private fun ServerSelectorToggleButton(
-    expanded: Boolean,
+private fun DialogSecondaryButton(
+    text: String,
     enabled: Boolean,
-    isCompactCards: Boolean,
-    selectedSummary: String?,
-    focusRequester: FocusRequester,
-    onClick: () -> Unit,
-) {
-    val colors = AppTheme.colors
-    val interactionSource = remember { MutableInteractionSource() }
-    val isFocused by interactionSource.collectIsFocusedAsState()
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(48.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (expanded) colors.selected else colors.surface.copy(alpha = 0.80f))
-            .border(
-                width = if (isFocused) 2.dp else 1.dp,
-                color = when {
-                    isFocused -> colors.focus
-                    expanded -> colors.accent
-                    else -> colors.border.copy(alpha = 0.55f)
-                },
-                shape = RoundedCornerShape(12.dp),
-            )
-            .focusRequester(focusRequester)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                enabled = enabled,
-                onClick = onClick,
-            )
-            .focusable(interactionSource = interactionSource)
-            .padding(horizontal = if (isCompactCards) 8.dp else 12.dp)
-            .testTag("server_selector_toggle"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (isCompactCards) 6.dp else 8.dp),
-            modifier = Modifier.weight(1f),
-        ) {
-            Icon(
-                imageVector = Icons.Filled.Tune,
-                contentDescription = null,
-                tint = if (expanded) colors.accentText else colors.textSecondary,
-                modifier = Modifier.size(if (isCompactCards) 16.dp else 18.dp),
-            )
-            Text(
-                text = "اختيار سيرفر",
-                style = (if (isCompactCards) LiquidTypography.LabelLarge else LiquidTypography.TitleSmall)
-                    .copy(fontWeight = FontWeight.SemiBold),
-                color = colors.text,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-            if (!expanded && !selectedSummary.isNullOrBlank() && !isCompactCards) {
-                PlaylistBadgeChip(text = selectedSummary, color = colors.accentText, compactMode = true)
-            }
-        }
-        Icon(
-            imageVector = if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
-            contentDescription = if (expanded) "طي قائمة السيرفرات" else "فتح قائمة السيرفرات",
-            tint = colors.accentText,
-            modifier = Modifier.size(if (isCompactCards) 18.dp else 20.dp),
-        )
-    }
-}
-
-@Composable
-private fun NormalUrlAccordionHeader(
-    expanded: Boolean,
-    enabled: Boolean,
-    isCompactCards: Boolean,
     focusRequester: FocusRequester? = null,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val colors = AppTheme.colors
-    val interactionSource = remember { MutableInteractionSource() }
-    val isFocused by interactionSource.collectIsFocusedAsState()
-    val focusReqModifier = if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (expanded) colors.selected.copy(alpha = 0.72f) else colors.panel.copy(alpha = 0.58f))
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val focusModifier = if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .height(44.dp)
+            .clip(RoundedCornerShape(50))
+            .background(if (focused) colors.selected else colors.surface.copy(alpha = 0.80f))
             .border(
-                width = if (isFocused) 2.dp else 1.dp,
-                color = if (isFocused) colors.focus else if (expanded) colors.accent else colors.border.copy(alpha = 0.45f),
-                shape = RoundedCornerShape(12.dp),
+                width = if (focused) 2.dp else 1.dp,
+                color = if (focused) colors.focus else colors.border.copy(alpha = 0.55f),
+                shape = RoundedCornerShape(50),
             )
-            .then(focusReqModifier)
+            .then(focusModifier)
             .clickable(
-                interactionSource = interactionSource,
+                interactionSource = interaction,
                 indication = null,
                 enabled = enabled,
                 onClick = onClick,
             )
-            .focusable(interactionSource = interactionSource)
-            .padding(
-                horizontal = if (isCompactCards) 8.dp else 12.dp,
-                vertical = if (isCompactCards) 8.dp else 10.dp,
-            )
-            .testTag("tab_normal_url"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+            .focusable(interactionSource = interaction)
+            .padding(horizontal = 12.dp),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (isCompactCards) 6.dp else 8.dp),
-            modifier = Modifier.weight(1f),
-        ) {
-            Icon(
-                imageVector = Icons.Filled.Language,
-                contentDescription = null,
-                tint = if (expanded) colors.accentText else colors.textSecondary,
-                modifier = Modifier.size(if (isCompactCards) 16.dp else 18.dp),
-            )
-            Text(
-                text = "افتراضي URL",
-                style = (if (isCompactCards) LiquidTypography.LabelLarge else LiquidTypography.TitleSmall)
-                    .copy(fontWeight = FontWeight.SemiBold),
-                color = colors.text,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Icon(
-            imageVector = Icons.Filled.ChevronLeft,
-            contentDescription = "فتح افتراضي URL",
-            tint = colors.accentText,
-            modifier = Modifier.size(if (isCompactCards) 18.dp else 20.dp),
+        Text(
+            text = text,
+            style = LiquidTypography.LabelLarge.copy(fontWeight = FontWeight.SemiBold),
+            color = if (enabled) colors.text else colors.muted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
-    }
-}
-
-@Composable
-private fun PanelServersAccordionSection(
-    state: LoginUiState,
-    displayServers: List<SonixAssignedServer>,
-    isPanelLockedEdit: Boolean,
-    isCompactCards: Boolean,
-    firstServerFocusRequester: FocusRequester?,
-    viewModel: LoginViewModel,
-) {
-    val colors = AppTheme.colors
-    val sonix = state.sonixState
-    val isRefreshing = sonix.isSyncing || sonix.isCatalogLoading
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("panel_servers_container"),
-        verticalArrangement = Arrangement.spacedBy(if (isCompactCards) 6.dp else 8.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = if (isCompactCards) "السيرفرات المتاحة" else "السيرفرات المخصصة",
-                style = if (isCompactCards) LiquidTypography.LabelMedium else LiquidTypography.LabelLarge,
-                color = colors.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-
-            val refreshInteraction = remember { MutableInteractionSource() }
-            val refreshFocused by refreshInteraction.collectIsFocusedAsState()
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier
-                    .heightIn(min = 36.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(if (refreshFocused) colors.selected else colors.panel.copy(alpha = 0.78f))
-                    .border(
-                        width = if (refreshFocused) 2.dp else 1.dp,
-                        color = if (refreshFocused) colors.focus else colors.border.copy(alpha = 0.5f),
-                        shape = RoundedCornerShape(50),
-                    )
-                    .clickable(
-                        interactionSource = refreshInteraction,
-                        indication = null,
-                        enabled = !isRefreshing && !state.isConnecting,
-                        onClick = viewModel::refreshPanelServers,
-                    )
-                    .focusable(interactionSource = refreshInteraction)
-                    .padding(horizontal = if (isCompactCards) 8.dp else 10.dp, vertical = 5.dp)
-                    .testTag("refresh_panel_servers_button"),
-            ) {
-                if (isRefreshing) {
-                    CircularProgressIndicator(
-                        color = colors.accent,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(13.dp),
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Filled.Refresh,
-                        contentDescription = "تحديث السيرفرات",
-                        tint = colors.accentText,
-                        modifier = Modifier.size(14.dp),
-                    )
-                }
-                Text(
-                    text = if (isRefreshing) "جارٍ التحديث..." else "تحديث",
-                    style = LiquidTypography.LabelSmall,
-                    color = colors.text,
-                    maxLines = 1,
-                )
-            }
-        }
-
-        when {
-            sonix.isBlockedOrRevoked -> {
-                LiquidGlassSurface(
-                    cornerRadius = 12.dp,
-                    glassColor = colors.danger,
-                    glassAlpha = 0.22f,
-                    borderColor = colors.danger,
-                    modifier = Modifier.testTag("panel_servers_blocked"),
-                ) {
-                    Text(
-                        text = "تم إيقاف هذا الجهاز حالياً. لا يمكن استخدام السيرفرات المخصصة.",
-                        style = LiquidTypography.BodySmall,
-                        color = colors.text,
-                        modifier = Modifier.padding(10.dp),
-                    )
-                }
-            }
-
-            sonix.isPanelExpired -> {
-                LiquidGlassSurface(
-                    cornerRadius = 12.dp,
-                    glassColor = colors.warning,
-                    glassAlpha = 0.22f,
-                    borderColor = colors.warning,
-                    modifier = Modifier.testTag("panel_servers_expired"),
-                ) {
-                    Text(
-                        text = "انتهت صلاحية اشتراك الجهاز (${sonix.deviceCode ?: ""}). يمكنك استخدام افتراضي URL.",
-                        style = LiquidTypography.BodySmall,
-                        color = colors.text,
-                        modifier = Modifier.padding(10.dp),
-                    )
-                }
-            }
-
-            sonix.isCatalogLoading && displayServers.isEmpty() -> {
-                LiquidGlassSurface(
-                    cornerRadius = 12.dp,
-                    glassColor = colors.surface,
-                    glassAlpha = 0.68f,
-                    borderColor = colors.border,
-                    modifier = Modifier.testTag("panel_servers_loading"),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        CircularProgressIndicator(
-                            color = colors.accent,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = "جارٍ تحميل السيرفرات المتاحة...",
-                            style = LiquidTypography.BodySmall,
-                            color = colors.textSecondary,
-                        )
-                    }
-                }
-            }
-
-            !sonix.catalogError.isNullOrBlank() -> {
-                LiquidGlassSurface(
-                    cornerRadius = 12.dp,
-                    glassColor = colors.warning,
-                    glassAlpha = 0.20f,
-                    borderColor = colors.warning,
-                    modifier = Modifier.testTag("panel_servers_error"),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = sonix.catalogError,
-                            style = LiquidTypography.BodySmall,
-                            color = colors.text,
-                        )
-                        Text(
-                            text = "يمكنك استخدام «افتراضي URL» أعلاه أو إعادة المحاولة.",
-                            style = LiquidTypography.LabelSmall,
-                            color = colors.textSecondary,
-                        )
-                    }
-                }
-            }
-
-            displayServers.isEmpty() -> {
-                LiquidGlassSurface(
-                    cornerRadius = 12.dp,
-                    glassColor = colors.surface,
-                    glassAlpha = 0.65f,
-                    borderColor = colors.border,
-                    modifier = Modifier.testTag("panel_servers_empty"),
-                ) {
-                    Text(
-                        text = "لا توجد سيرفرات متاحة لهذا الجهاز حالياً (${sonix.deviceCode ?: "—"}).",
-                        style = LiquidTypography.BodySmall,
-                        color = colors.textSecondary,
-                        modifier = Modifier.padding(10.dp),
-                    )
-                }
-            }
-        }
-
-        if (!sonix.isBlockedOrRevoked && !sonix.isPanelExpired && displayServers.isNotEmpty()) {
-            displayServers.forEachIndexed { index, server ->
-                val isSelectedServer = state.selectedPanelServerId == server.id && !state.isNormalUrlSelected
-                val isItemEnabled = !state.isConnecting && (!isPanelLockedEdit || isSelectedServer)
-                val interaction = remember { MutableInteractionSource() }
-                val focused by interaction.collectIsFocusedAsState()
-                val firstServerMod = if (index == 0 && firstServerFocusRequester != null) {
-                    Modifier.focusRequester(firstServerFocusRequester)
-                } else {
-                    Modifier
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(
-                            if (isSelectedServer) colors.selected.copy(alpha = 0.72f) else colors.surface.copy(alpha = 0.78f),
-                        )
-                        .border(
-                            width = if (focused) 2.dp else if (isSelectedServer) 1.5.dp else 1.dp,
-                            color = when {
-                                focused -> colors.focus
-                                isSelectedServer -> colors.accent
-                                else -> colors.border.copy(alpha = 0.45f)
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                        )
-                        .then(firstServerMod)
-                        .clickable(
-                            interactionSource = interaction,
-                            indication = null,
-                            enabled = isItemEnabled,
-                            onClick = { viewModel.selectPanelServer(server.id, server.name) },
-                        )
-                        .focusable(interactionSource = interaction)
-                        .padding(
-                            horizontal = if (isCompactCards) 8.dp else 12.dp,
-                            vertical = if (isCompactCards) 8.dp else 10.dp,
-                        )
-                        .testTag("panel_server_item_${server.id}"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(if (isCompactCards) 6.dp else 10.dp),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Icon(
-                            imageVector = if (isSelectedServer) Icons.Filled.CheckCircle else Icons.Filled.Dns,
-                            contentDescription = null,
-                            tint = if (isSelectedServer) colors.accent else colors.accentText,
-                            modifier = Modifier.size(if (isCompactCards) 16.dp else 18.dp),
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = server.name,
-                                style = (if (isCompactCards) LiquidTypography.LabelLarge else LiquidTypography.TitleSmall)
-                                    .copy(fontWeight = FontWeight.SemiBold),
-                                color = colors.text,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            server.region?.takeIf { it.isNotBlank() }?.let { region ->
-                                Text(
-                                    text = "المنطقة: $region",
-                                    style = LiquidTypography.LabelSmall,
-                                    color = colors.muted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        if (isSelectedServer && !isCompactCards) {
-                            PlaylistBadgeChip(text = "محدد", color = colors.accentText, compactMode = true)
-                        }
-                        Icon(
-                            imageVector = Icons.Filled.ChevronLeft,
-                            contentDescription = "فتح ${server.name}",
-                            tint = colors.accentText,
-                            modifier = Modifier.size(if (isCompactCards) 18.dp else 20.dp),
-                        )
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -1438,6 +1710,7 @@ private fun LoginStatusAndSubmitBlock(
     isCompactHeight: Boolean,
     isCompactCards: Boolean,
     onConnect: () -> Unit,
+    onCancel: () -> Unit,
 ) {
     val colors = AppTheme.colors
 
@@ -1497,43 +1770,60 @@ private fun LoginStatusAndSubmitBlock(
         animationSpec = spring(dampingRatio = 0.7f, stiffness = 450f),
         label = "connect_btn_scale",
     )
+    val btnHeight = if (isCompactHeight) 42.dp else 46.dp
 
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(if (isCompactHeight) 44.dp else 48.dp)
-            .scale(connectScale)
-            .clip(RoundedCornerShape(50))
-            .background(
-                if (state.isConnecting) colors.accent.copy(alpha = 0.55f) else colors.accent,
-            )
-            .border(
-                width = if (connectFocused) 2.5.dp else 1.dp,
-                color = if (connectFocused) colors.focus else colors.border.copy(alpha = 0.55f),
-                shape = RoundedCornerShape(50),
-            )
-            .clickable(
-                interactionSource = connectInteraction,
-                indication = null,
-                enabled = !state.isConnecting,
-                onClick = onConnect,
-            )
-            .focusable(interactionSource = connectInteraction)
-            .padding(horizontal = 10.dp)
-            .testTag("connect_button"),
-        contentAlignment = Alignment.Center,
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = when {
-                state.isConnecting -> "جارٍ الاتصال..."
-                state.editingSubscriptionId != null -> "حفظ وإعادة الاتصال"
-                else -> "تسجيل الدخول"
-            },
-            style = (if (isCompactCards) LiquidTypography.LabelLarge else LiquidTypography.TitleSmall)
-                .copy(fontWeight = FontWeight.Bold),
-            color = colors.onAccent,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+        Box(
+            modifier = Modifier
+                .weight(1.45f)
+                .height(btnHeight)
+                .scale(connectScale)
+                .clip(RoundedCornerShape(50))
+                .background(
+                    if (state.isConnecting) colors.accent.copy(alpha = 0.55f) else colors.accent,
+                )
+                .border(
+                    width = if (connectFocused) 2.5.dp else 1.dp,
+                    color = if (connectFocused) colors.focus else colors.border.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(50),
+                )
+                .clickable(
+                    interactionSource = connectInteraction,
+                    indication = null,
+                    enabled = !state.isConnecting,
+                    onClick = onConnect,
+                )
+                .focusable(interactionSource = connectInteraction)
+                .padding(horizontal = 10.dp)
+                .testTag("connect_button"),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = when {
+                    state.isConnecting -> "جارٍ الاتصال..."
+                    state.editingSubscriptionId != null -> "حفظ وإعادة الاتصال"
+                    else -> "تسجيل الدخول"
+                },
+                style = (if (isCompactCards) LiquidTypography.LabelLarge else LiquidTypography.TitleSmall)
+                    .copy(fontWeight = FontWeight.Bold),
+                color = colors.onAccent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        DialogSecondaryButton(
+            text = "إلغاء",
+            enabled = !state.isConnecting,
+            onClick = onCancel,
+            modifier = Modifier
+                .weight(0.85f)
+                .height(btnHeight)
+                .testTag("dialog_cancel_button"),
         )
     }
 }
@@ -1580,7 +1870,6 @@ private fun DeviceIdCompactCard(
     onCopy: (String) -> Unit,
 ) {
     val colors = AppTheme.colors
-    // Show the locally generated stable installation ID immediately; replace it with the panel code after registration.
     val validCode = deviceCode?.takeIf { it.isNotBlank() } ?: deviceUid.takeIf { it.isNotBlank() }
     var copiedFeedback by remember(validCode) { mutableStateOf(false) }
 
@@ -1597,14 +1886,14 @@ private fun DeviceIdCompactCard(
             .testTag("device_id_compact_card"),
         cornerRadius = 14.dp,
         glassColor = colors.surface,
-        glassAlpha = 0.72f,
+        glassAlpha = 0.68f,
         borderColor = colors.border,
-        borderAlpha = 0.55f,
+        borderAlpha = 0.52f,
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .padding(horizontal = 14.dp, vertical = 8.dp),
         ) {
             if (stackVertically) {
                 Column(
@@ -1618,14 +1907,14 @@ private fun DeviceIdCompactCard(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.weight(1f),
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Devices,
                                 contentDescription = "Device ID",
                                 tint = colors.accentText,
-                                modifier = Modifier.size(15.dp),
+                                modifier = Modifier.size(16.dp),
                             )
                             Text(
                                 text = "Device ID",
@@ -1661,7 +1950,7 @@ private fun DeviceIdCompactCard(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Devices,
@@ -1669,20 +1958,22 @@ private fun DeviceIdCompactCard(
                         tint = colors.accentText,
                         modifier = Modifier.size(18.dp),
                     )
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text("Device ID", style = LiquidTypography.LabelSmall, color = colors.muted)
-                        Text(
-                            text = validCode ?: "جارٍ تسجيل الجهاز...",
-                            style = LiquidTypography.LabelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = colors.text,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.testTag("device_id_value"),
-                        )
-                    }
+                    Text(
+                        text = "Device ID",
+                        style = LiquidTypography.LabelMedium,
+                        color = colors.muted,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = validCode ?: "جارٍ تسجيل الجهاز...",
+                        style = LiquidTypography.TitleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = colors.text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("device_id_value"),
+                    )
                     DeviceIdCopyButton(
                         enabled = validCode != null,
                         copiedFeedback = copiedFeedback,
@@ -1737,7 +2028,7 @@ private fun DeviceIdCopyButton(
                 onClick = onClick,
             )
             .focusable(interactionSource = copyInteraction)
-            .padding(horizontal = 8.dp)
+            .padding(horizontal = 12.dp)
             .testTag("copy_device_id_button"),
     ) {
         Icon(
@@ -1760,23 +2051,21 @@ private fun PlaylistsSection(
     state: LoginUiState,
     isCompactHeight: Boolean,
     isCompactCards: Boolean,
-    stackDeviceIdVertically: Boolean,
+    maxListHeight: Dp,
     viewModel: LoginViewModel,
     onRequestDelete: (Subscription) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = AppTheme.colors
-    val clipboardManager = LocalClipboardManager.current
+    val listScrollState = rememberScrollState()
 
-    // Completely independent card aligned tightly to server_selection_main_card.
     LiquidGlassSurface(
         modifier = modifier
             .fillMaxWidth()
-            .fillMaxHeight()
             .testTag("playlists_main_card"),
         cornerRadius = 18.dp,
         glassColor = colors.panel,
-        glassAlpha = 0.50f,
+        glassAlpha = 0.54f,
         borderColor = colors.border,
         borderAlpha = 0.45f,
     ) {
@@ -1784,59 +2073,48 @@ private fun PlaylistsSection(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(
-                    horizontal = if (isCompactCards) 8.dp else 14.dp,
+                    horizontal = if (isCompactCards) 10.dp else 14.dp,
                     vertical = if (isCompactHeight) 10.dp else 14.dp,
                 )
                 .testTag("login_playlists_section"),
-            verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 8.dp else 10.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 6.dp else 8.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(if (isCompactCards) 6.dp else 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.PlaylistPlay,
-                    contentDescription = null,
-                    tint = colors.accentText,
-                    modifier = Modifier.size(if (isCompactCards) 16.dp else 18.dp),
-                )
-                Text(
-                    text = "قوائم التشغيل (${state.savedPlaylists.size})",
-                    style = (if (isCompactCards) LiquidTypography.LabelLarge else LiquidTypography.TitleSmall)
-                        .copy(fontWeight = FontWeight.Bold),
-                    color = colors.text,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            state.playlistMessage?.let { msg ->
-                LiquidGlassSurface(
-                    modifier = Modifier.testTag("playlist_feedback_banner"),
-                    cornerRadius = 12.dp,
-                    glassAlpha = 0.22f,
-                    borderAlpha = 0.45f,
-                    glassColor = colors.success,
-                    borderColor = colors.success,
+                Box(
+                    modifier = Modifier
+                        .size(if (isCompactCards) 32.dp else 36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colors.accent.copy(alpha = 0.16f))
+                        .border(1.dp, colors.accent.copy(alpha = 0.42f), RoundedCornerShape(10.dp)),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = msg,
-                            style = LiquidTypography.LabelSmall,
-                            color = colors.text,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(onClick = viewModel::clearError) {
-                            Text("إغلاق", style = LiquidTypography.LabelSmall, color = colors.accentText)
-                        }
-                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.PlaylistPlay,
+                        contentDescription = null,
+                        tint = colors.accentText,
+                        modifier = Modifier.size(if (isCompactCards) 16.dp else 18.dp),
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "اشتراكاتي (${state.savedPlaylists.size})",
+                        style = (if (isCompactCards) LiquidTypography.LabelLarge else LiquidTypography.TitleSmall)
+                            .copy(fontWeight = FontWeight.Bold),
+                        color = colors.text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = if (state.savedPlaylists.isEmpty()) "لا توجد اشتراكات محفوظة" else "الاشتراكات وقوائم التشغيل المحفوظة",
+                        style = LiquidTypography.LabelSmall,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
 
@@ -1844,28 +2122,21 @@ private fun PlaylistsSection(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f)
-                        .padding(horizontal = 4.dp, vertical = 8.dp)
+                        .padding(horizontal = 4.dp, vertical = 6.dp)
                         .testTag("playlists_empty_state"),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+                    verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.PlaylistPlay,
-                        contentDescription = null,
-                        tint = colors.accentText,
-                        modifier = Modifier.size(if (isCompactCards) 24.dp else 28.dp),
-                    )
                     Text(
                         text = "لا توجد قوائم تشغيل محفوظة",
-                        style = if (isCompactCards) LiquidTypography.LabelLarge else LiquidTypography.TitleSmall,
+                        style = if (isCompactCards) LiquidTypography.LabelMedium else LiquidTypography.TitleSmall,
                         color = colors.text,
                         textAlign = TextAlign.Center,
                         maxLines = 2,
                     )
                     Text(
-                        text = "اضغط «اختيار سيرفر» لإضافة قائمة عبر افتراضي URL أو السيرفرات المخصصة.",
-                        style = if (isCompactCards) LiquidTypography.LabelSmall else LiquidTypography.BodySmall,
+                        text = "استخدم بطاقة السيرفرات المخصصة أو الإضافة اليدوية لإضافة اشتراكك الأول.",
+                        style = LiquidTypography.LabelSmall,
                         color = colors.textSecondary,
                         textAlign = TextAlign.Center,
                     )
@@ -1874,8 +2145,10 @@ private fun PlaylistsSection(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(max = maxListHeight)
+                        .verticalScroll(listScrollState)
                         .testTag("playlists_list_container"),
-                    verticalArrangement = Arrangement.spacedBy(if (isCompactCards) 8.dp else 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (isCompactCards) 6.dp else 8.dp),
                 ) {
                     state.savedPlaylists.forEach { sub ->
                         PlaylistSubscriptionCard(
@@ -1886,24 +2159,40 @@ private fun PlaylistsSection(
                             onSync = { viewModel.syncPlaylist(sub.id) },
                             onEdit = { viewModel.startEditingPlaylist(sub) },
                             onDelete = { onRequestDelete(sub) },
-                            compactMode = isCompactCards,
+                            compactMode = true,
                         )
                     }
                 }
-                Spacer(modifier = Modifier.weight(1f))
             }
-
-            // Device ID remains strictly inside the playlists card (Card 2).
-            DeviceIdCompactCard(
-                deviceCode = state.sonixState.deviceCode,
-                deviceUid = state.sonixState.deviceUid,
-                stackVertically = stackDeviceIdVertically,
-                onCopy = { code ->
-                    clipboardManager.setText(AnnotatedString(code))
-                    viewModel.notifyDeviceIdCopied(code)
-                },
-            )
         }
+    }
+}
+
+@Composable
+private fun LoginFooter(isCompactHeight: Boolean) {
+    val colors = AppTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 6.dp, vertical = if (isCompactHeight) 0.dp else 2.dp)
+            .testTag("login_footer"),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "SONIX IPTV • ROYAL EXPERIENCE",
+            style = LiquidTypography.LabelSmall,
+            color = colors.muted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = "إدارة الاشتراكات والبث المباشر بأعلى جودة",
+            style = LiquidTypography.LabelSmall,
+            color = colors.muted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

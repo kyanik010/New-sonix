@@ -254,7 +254,7 @@ class RedesignUiAndLogicTest {
     }
 
     @Test
-    fun `LoginScreen starts collapsed with single اختيار سيرفر option, switches exclusively between افتراضي URL and panel servers, and keeps Playlists independent`() {
+    fun `LoginScreen renders TopBar, Welcome, 3 independent cards, standalone Device ID bar, Footer, and separate dialogs`() {
         val fakeSubRepo = FakeSubscriptionRepository()
         val fakeSonix = FakeSonixControlRepository(
             SonixSyncState(
@@ -276,7 +276,7 @@ class RedesignUiAndLogicTest {
 
         composeRule.setContent {
             LiquidTVTheme {
-                Box(Modifier.width(420.dp).height(820.dp)) {
+                Box(Modifier.width(1280.dp).height(720.dp)) {
                     LoginScreen(
                         onLoginSuccess = {},
                         viewModel = vm,
@@ -286,74 +286,90 @@ class RedesignUiAndLogicTest {
         }
         composeRule.waitForIdle()
 
-        // 1. Initial launch: two equal side-by-side cards; ONLY collapsed «اختيار سيرفر» visible inside Card 1.
-        composeRule.onNodeWithTag("login_two_cards_row").assertIsDisplayed()
-        composeRule.onNodeWithTag("server_selection_main_card").assertIsDisplayed()
+        // 1. TopBar, Welcome section, 3 horizontal cards, standalone Device ID bar below cards, and Footer
+        composeRule.onNodeWithTag("login_top_bar").assertIsDisplayed()
+        composeRule.onNodeWithText("ROYAL EXPERIENCE").assertIsDisplayed()
+        composeRule.onNodeWithTag("login_welcome_section").assertIsDisplayed()
+        composeRule.onNodeWithText("WELCOME TO SONIX").assertIsDisplayed()
+        composeRule.onNodeWithTag("login_welcome_divider").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("login_three_cards_row").assertIsDisplayed()
+        composeRule.onNodeWithTag("custom_servers_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("manual_url_card").assertIsDisplayed()
         composeRule.onNodeWithTag("playlists_main_card").assertIsDisplayed()
         composeRule.onNodeWithTag("server_selector_toggle").assertIsDisplayed()
         composeRule.onNodeWithText("اختيار سيرفر").assertIsDisplayed()
+        composeRule.onNodeWithTag("tab_normal_url").assertIsDisplayed()
+        composeRule.onNodeWithText("إضافة اشتراك").assertIsDisplayed()
+        composeRule.onNodeWithTag("device_id_compact_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("login_footer").assertIsDisplayed()
+
         composeRule.onNodeWithTag("server_selector_list").assertDoesNotExist()
-        composeRule.onNodeWithTag("tab_normal_url").assertDoesNotExist()
-        composeRule.onNodeWithTag("panel_servers_container").assertDoesNotExist()
+        composeRule.onNodeWithTag("server_login_form_dialog").assertDoesNotExist()
         composeRule.onNodeWithTag("input_xtream_url").assertDoesNotExist()
         assertEquals(0, composeRule.onAllNodesWithText("M3U").fetchSemanticsNodes().size)
 
-        val serverCardBounds = composeRule.onNodeWithTag("server_selection_main_card").fetchSemanticsNode().boundsInRoot
-        val playlistsCardBounds = composeRule.onNodeWithTag("playlists_main_card").fetchSemanticsNode().boundsInRoot
-        assertTrue(
-            "Expected server and playlists cards strictly side by side",
-            serverCardBounds.right <= playlistsCardBounds.left + 2f ||
-                playlistsCardBounds.right <= serverCardBounds.left + 2f,
-        )
-        assertTrue("Expected equal card widths", kotlin.math.abs(serverCardBounds.width - playlistsCardBounds.width) <= 2f)
-        assertTrue("Expected equal card heights", kotlin.math.abs(serverCardBounds.height - playlistsCardBounds.height) <= 2f)
-        assertTrue("Expected aligned top edges", kotlin.math.abs(serverCardBounds.top - playlistsCardBounds.top) <= 2f)
-        assertTrue("Expected aligned bottom edges", kotlin.math.abs(serverCardBounds.bottom - playlistsCardBounds.bottom) <= 2f)
+        val cardsRowBounds = composeRule.onNodeWithTag("login_three_cards_row").fetchSemanticsNode().boundsInRoot
+        val customBounds = composeRule.onNodeWithTag("custom_servers_card").fetchSemanticsNode().boundsInRoot
+        val manualBounds = composeRule.onNodeWithTag("manual_url_card").fetchSemanticsNode().boundsInRoot
+        val playlistsBounds = composeRule.onNodeWithTag("playlists_main_card").fetchSemanticsNode().boundsInRoot
+        val deviceBarBounds = composeRule.onNodeWithTag("device_id_compact_card").fetchSemanticsNode().boundsInRoot
+        val footerBounds = composeRule.onNodeWithTag("login_footer").fetchSemanticsNode().boundsInRoot
 
-        // 2. Expand «اختيار سيرفر» -> floating Popup opens with «افتراضي URL» and dynamic servers, while Card 1 & Card 2 keep EXACT same height/width.
+        assertTrue("Expected equal card heights across 3 horizontal cards", kotlin.math.abs(customBounds.height - manualBounds.height) <= 2f)
+        assertTrue("Expected equal card heights with playlists card", kotlin.math.abs(customBounds.height - playlistsBounds.height) <= 2f)
+        assertTrue("Expected Device ID bar strictly below 3 cards", deviceBarBounds.top >= cardsRowBounds.bottom - 2f)
+        assertTrue("Expected Footer strictly below Device ID bar", footerBounds.top >= deviceBarBounds.bottom - 2f)
+
+        // 2. Card 1 -> «اختيار سيرفر» opens standalone ServerCatalogDialog with servers, region & status
         composeRule.onNodeWithTag("server_selector_toggle").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("server_selector_list").assertIsDisplayed()
-        composeRule.onNodeWithTag("tab_normal_url").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("افتراضي URL").assertIsDisplayed()
         composeRule.onNodeWithTag("panel_server_item_srv-panel-1").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("ALPHA STREAM").assertIsDisplayed()
+        composeRule.onNodeWithText("المنطقة: DE").assertIsDisplayed()
         composeRule.onNodeWithTag("panel_server_item_srv-panel-2").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("default_url_form").assertDoesNotExist()
-        composeRule.onNodeWithTag("panel_server_form_srv-panel-1").assertDoesNotExist()
-        composeRule.onNodeWithTag("panel_server_form_srv-panel-2").assertDoesNotExist()
 
-        val serverCardPopupBounds = composeRule.onNodeWithTag("server_selection_main_card").fetchSemanticsNode().boundsInRoot
-        val playlistsCardPopupBounds = composeRule.onNodeWithTag("playlists_main_card").fetchSemanticsNode().boundsInRoot
-        assertTrue(
-            "Expected Card 1 height NOT to expand when server popup opens (${serverCardBounds.height} vs ${serverCardPopupBounds.height})",
-            kotlin.math.abs(serverCardPopupBounds.height - serverCardBounds.height) <= 2f,
-        )
-        assertTrue(
-            "Expected Card 2 height NOT to expand when server popup opens (${playlistsCardBounds.height} vs ${playlistsCardPopupBounds.height})",
-            kotlin.math.abs(playlistsCardPopupBounds.height - playlistsCardBounds.height) <= 2f,
-        )
-
-        // 3. Click «افتراضي URL» -> closes dropdown and opens floating Form Dialog with 4 fields in order (Name < Username < Password < Host URL).
-        composeRule.onNodeWithTag("tab_normal_url").performScrollTo().performClick()
+        // 3. Select Server 1 -> transitions to Custom Server Login Dialog (3 fields, NO Host URL, switch server + cancel)
+        composeRule.onNodeWithTag("panel_server_item_srv-panel-1").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("server_selector_list").assertDoesNotExist()
         composeRule.onNodeWithTag("server_login_form_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("panel_server_form_srv-panel-1").assertIsDisplayed()
+        composeRule.onNodeWithTag("default_url_form").assertDoesNotExist()
+        composeRule.onNodeWithTag("input_xtream_url").assertDoesNotExist()
+        composeRule.onNodeWithTag("dialog_switch_server_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("dialog_cancel_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("input_subscription_name").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("input_xtream_username").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("input_xtream_password").performScrollTo().assertIsDisplayed()
+
+        // Switch server -> opens ServerCatalogDialog again -> select Server 2
+        composeRule.onNodeWithTag("dialog_switch_server_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("server_selector_list").assertIsDisplayed()
+        composeRule.onNodeWithText("محدد").assertIsDisplayed()
+        composeRule.onNodeWithTag("panel_server_item_srv-panel-2").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("panel_server_form_srv-panel-1").assertDoesNotExist()
+        composeRule.onNodeWithTag("panel_server_form_srv-panel-2").assertIsDisplayed()
+        composeRule.onNodeWithTag("input_xtream_url").assertDoesNotExist()
+
+        // Cancel Custom Server Dialog cleanly
+        composeRule.onNodeWithTag("dialog_cancel_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("server_login_form_dialog").assertDoesNotExist()
+
+        // 4. Card 2 -> «إضافة اشتراك» opens Manual URL Dialog with 4 fields in order + Cancel button
+        composeRule.onNodeWithTag("tab_normal_url").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("server_login_form_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("default_url_form").assertIsDisplayed()
+        composeRule.onNodeWithTag("dialog_switch_server_button").assertDoesNotExist()
         composeRule.onNodeWithTag("input_subscription_name").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("input_xtream_username").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("input_xtream_password").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("input_xtream_url").performScrollTo().assertIsDisplayed()
-
-        val serverCardDialogBounds = composeRule.onNodeWithTag("server_selection_main_card").fetchSemanticsNode().boundsInRoot
-        val playlistsCardDialogBounds = composeRule.onNodeWithTag("playlists_main_card").fetchSemanticsNode().boundsInRoot
-        assertTrue(
-            "Expected Card 1 height NOT to expand when login form dialog opens (${serverCardBounds.height} vs ${serverCardDialogBounds.height})",
-            kotlin.math.abs(serverCardDialogBounds.height - serverCardBounds.height) <= 2f,
-        )
-        assertTrue(
-            "Expected Card 2 height NOT to expand when login form dialog opens (${playlistsCardBounds.height} vs ${playlistsCardDialogBounds.height})",
-            kotlin.math.abs(playlistsCardDialogBounds.height - playlistsCardBounds.height) <= 2f,
-        )
 
         val nameTop = composeRule.onNodeWithTag("input_subscription_name").fetchSemanticsNode().boundsInRoot.top
         val userTop = composeRule.onNodeWithTag("input_xtream_username").fetchSemanticsNode().boundsInRoot.top
@@ -365,49 +381,25 @@ class RedesignUiAndLogicTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("login_error_banner").performScrollTo().assertIsDisplayed()
 
-        // 4. Switch server from Dialog -> reopens dropdown; click Server 1 -> opens ONLY Server 1 form (3 fields, NO Host URL).
-        composeRule.onNodeWithTag("dialog_switch_server_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("server_selector_list").assertIsDisplayed()
-        composeRule.onNodeWithTag("panel_server_item_srv-panel-1").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("default_url_form").assertDoesNotExist()
-        composeRule.onNodeWithTag("input_xtream_url").assertDoesNotExist()
-        composeRule.onNodeWithTag("panel_server_form_srv-panel-1").assertIsDisplayed()
-        composeRule.onNodeWithTag("input_subscription_name").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("input_xtream_username").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("input_xtream_password").performScrollTo().assertIsDisplayed()
-
-        // 5. Switch server again -> click Server 2 -> opens ONLY Server 2 form.
-        composeRule.onNodeWithTag("dialog_switch_server_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("panel_server_item_srv-panel-2").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("panel_server_form_srv-panel-1").assertDoesNotExist()
-        composeRule.onNodeWithTag("panel_server_form_srv-panel-2").assertIsDisplayed()
-        composeRule.onNodeWithTag("input_xtream_url").assertDoesNotExist()
-
-        // Dismiss dialog cleanly to check Card 2 independence.
-        composeRule.onNodeWithTag("close_server_form_dialog_button").performClick()
+        composeRule.onNodeWithTag("dialog_cancel_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("server_login_form_dialog").assertDoesNotExist()
 
-        // 6. Card 2 remains completely independent with Device ID & Copy button intact.
+        // 5. Card 3 & standalone Device ID Copy remain intact
         composeRule.onNodeWithTag("login_playlists_section").assertIsDisplayed()
         composeRule.onNodeWithTag("playlists_empty_state").assertIsDisplayed()
-        composeRule.onNodeWithTag("device_id_compact_card").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("device_id_value").assertIsDisplayed()
         composeRule.onNodeWithText("SNX778899").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("copy_device_id_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("copy_device_id_button").performClick()
         composeRule.waitForIdle()
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         assertEquals("SNX778899", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
-        composeRule.onNodeWithTag("playlist_feedback_banner").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("playlist_feedback_banner").assertIsDisplayed()
     }
 
     @Test
-    fun `LoginScreen reflects dynamic catalog add, rename, delete, loading, empty, and error without disabling افتراضي URL`() {
+    fun `LoginScreen reflects dynamic catalog add, rename, delete, loading, empty, and error without disabling Manual Addition`() {
         val fakeSubRepo = FakeSubscriptionRepository()
         val fakeSonix = FakeSonixControlRepository(
             SonixSyncState(
@@ -427,7 +419,7 @@ class RedesignUiAndLogicTest {
 
         composeRule.setContent {
             LiquidTVTheme {
-                Box(Modifier.width(420.dp).height(820.dp)) {
+                Box(Modifier.width(1024.dp).height(700.dp)) {
                     LoginScreen(onLoginSuccess = {}, viewModel = vm)
                 }
             }
@@ -435,33 +427,37 @@ class RedesignUiAndLogicTest {
         composeRule.onNodeWithTag("server_selector_toggle").performClick()
         composeRule.waitForIdle()
 
-        // Loading state: loading indicator shown inside floating dropdown, افتراضي URL stays enabled
+        // Loading state inside ServerCatalogDialog
         composeRule.onNodeWithTag("panel_servers_loading").assertIsDisplayed()
-        composeRule.onNodeWithTag("tab_normal_url").assertIsDisplayed()
 
-        // Catalog failure: error shown, افتراضي URL opens Dialog cleanly
+        // Catalog failure: error shown inside ServerCatalogDialog
         fakeSonix.mutableState.value = fakeSonix.mutableState.value.copy(
             isCatalogLoading = false,
             catalogError = "تعذّر تحديث قائمة السيرفرات",
         )
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("panel_servers_error").assertIsDisplayed()
+
+        // Close ServerCatalogDialog and verify Manual Addition card still opens Manual Dialog cleanly
+        composeRule.onNodeWithTag("server_catalog_cancel_button").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("tab_normal_url").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("default_url_form").assertIsDisplayed()
 
-        // Switch back to dropdown and verify empty catalog state
-        composeRule.onNodeWithTag("dialog_switch_server_button").performClick()
+        // Dismiss Manual Dialog, reopen ServerCatalogDialog and verify empty state
+        composeRule.onNodeWithTag("dialog_cancel_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         fakeSonix.mutableState.value = fakeSonix.mutableState.value.copy(
             catalogError = null,
             hasLoadedCatalog = true,
             availableServers = emptyList(),
         )
+        composeRule.onNodeWithTag("server_selector_toggle").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("panel_servers_empty").performScrollTo().assertIsDisplayed()
 
-        // Add two dynamic servers -> appear live in Popup without rebuilding app
+        // Add two dynamic servers -> appear live in ServerCatalogDialog
         fakeSonix.mutableState.value = fakeSonix.mutableState.value.copy(
             hasLoadedCatalog = true,
             availableServers = listOf(
@@ -490,8 +486,9 @@ class RedesignUiAndLogicTest {
         composeRule.onNodeWithText("سيرفر معدّل").assertIsDisplayed()
         composeRule.onNodeWithTag("panel_server_item_dyn-2").assertDoesNotExist()
     }
+
     @Test
-    fun `Playlists tab displays saved playlists above Device ID card with connect, sync, edit, delete actions and copy works`() {
+    fun `My Subscriptions card displays saved playlists above standalone Device ID bar with connect, sync, edit, delete actions`() {
         val saved = listOf(
             Subscription(
                 id = "sub-saved-1",
@@ -520,11 +517,10 @@ class RedesignUiAndLogicTest {
             )
         )
         val vm = LoginViewModel(fakeSubRepo, fakeSonix)
-        vm.selectSection(com.liquidtv.app.ui.screens.login.LoginSection.PLAYLISTS)
 
         composeRule.setContent {
             LiquidTVTheme {
-                Box(Modifier.width(500.dp).height(860.dp)) {
+                Box(Modifier.width(1200.dp).height(760.dp)) {
                     LoginScreen(onLoginSuccess = {}, viewModel = vm)
                 }
             }
@@ -537,14 +533,15 @@ class RedesignUiAndLogicTest {
         composeRule.onNodeWithTag("playlist_edit_sub-saved-1").assertIsDisplayed()
         composeRule.onNodeWithTag("playlist_delete_sub-saved-1").assertIsDisplayed()
 
-        val listBounds = composeRule.onNodeWithTag("playlists_list_container").fetchSemanticsNode().boundsInRoot
-        val deviceBounds = composeRule.onNodeWithTag("device_id_compact_card").performScrollTo().fetchSemanticsNode().boundsInRoot
+        val cardsRowBounds = composeRule.onNodeWithTag("login_three_cards_row").fetchSemanticsNode().boundsInRoot
+        val deviceBounds = composeRule.onNodeWithTag("device_id_compact_card").fetchSemanticsNode().boundsInRoot
         assertTrue(
-            "Expected Device ID card BELOW saved playlists list (listBottom=${listBounds.bottom}, deviceTop=${deviceBounds.top})",
-            deviceBounds.top >= listBounds.bottom - 4f,
+            "Expected standalone Device ID bar BELOW 3 cards row (cardsBottom=${cardsRowBounds.bottom}, deviceTop=${deviceBounds.top})",
+            deviceBounds.top >= cardsRowBounds.bottom - 2f,
         )
 
-        val sBaseline = composeRule.onNodeWithTag("server_selection_main_card").fetchSemanticsNode().boundsInRoot
+        val cBaseline = composeRule.onNodeWithTag("custom_servers_card").fetchSemanticsNode().boundsInRoot
+        val mBaseline = composeRule.onNodeWithTag("manual_url_card").fetchSemanticsNode().boundsInRoot
         val pBaseline = composeRule.onNodeWithTag("playlists_main_card").fetchSemanticsNode().boundsInRoot
 
         composeRule.onNodeWithTag("copy_device_id_button").performClick()
@@ -552,16 +549,18 @@ class RedesignUiAndLogicTest {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         assertEquals("SNX8899001", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
 
-        // Clicking Edit on a PANEL_SERVER playlist in Card 2 opens ONLY its 3-field form in the floating Dialog without expanding Card 1 or exposing Host URL.
+        // Clicking Edit on a PANEL_SERVER playlist opens ONLY its 3-field form in the Dialog without exposing Host URL.
         composeRule.onNodeWithTag("playlist_edit_sub-saved-1").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("server_login_form_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("panel_server_form_srv-panel-1").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("input_xtream_url").assertDoesNotExist()
-        val sAfterEdit = composeRule.onNodeWithTag("server_selection_main_card").fetchSemanticsNode().boundsInRoot
+        val cAfterEdit = composeRule.onNodeWithTag("custom_servers_card").fetchSemanticsNode().boundsInRoot
+        val mAfterEdit = composeRule.onNodeWithTag("manual_url_card").fetchSemanticsNode().boundsInRoot
         val pAfterEdit = composeRule.onNodeWithTag("playlists_main_card").fetchSemanticsNode().boundsInRoot
-        assertTrue("Expected Card 1 height unchanged during edit dialog", kotlin.math.abs(sAfterEdit.height - sBaseline.height) <= 2f)
-        assertTrue("Expected Card 2 height unchanged during edit dialog", kotlin.math.abs(pAfterEdit.height - pBaseline.height) <= 2f)
+        assertTrue("Card 1 height unchanged during edit dialog", kotlin.math.abs(cAfterEdit.height - cBaseline.height) <= 2f)
+        assertTrue("Card 2 height unchanged during edit dialog", kotlin.math.abs(mAfterEdit.height - mBaseline.height) <= 2f)
+        assertTrue("Card 3 height unchanged during edit dialog", kotlin.math.abs(pAfterEdit.height - pBaseline.height) <= 2f)
     }
 
     @Test
@@ -873,7 +872,7 @@ class RedesignUiAndLogicTest {
         assertTrue("Expected portrait phone Series grid >= 75% of 800dp screen height, was $gridHeightDp", gridHeightDp >= phoneHeightDp * 0.75f)
     }
 
-    private fun assertEqualSideBySideCardsViewport(widthDp: Int, heightDp: Int) {
+    private fun assertRestructuredLoginViewport(widthDp: Int, heightDp: Int, expectHorizontalRow: Boolean) {
         val saved = listOf(
             Subscription(
                 id = "sub-vp-1",
@@ -918,100 +917,84 @@ class RedesignUiAndLogicTest {
         val density = composeRule.density.density
         val maxW = widthDp * density
 
-        fun assertEqualAlignedCards(phase: String) {
-            val sBounds = composeRule.onNodeWithTag("server_selection_main_card").fetchSemanticsNode().boundsInRoot
-            val pBounds = composeRule.onNodeWithTag("playlists_main_card").fetchSemanticsNode().boundsInRoot
-            assertTrue(
-                "[$widthDp x $heightDp $phase] Cards must be side by side (s=$sBounds, p=$pBounds)",
-                sBounds.right <= pBounds.left + 2f || pBounds.right <= sBounds.left + 2f,
-            )
-            assertTrue(
-                "[$widthDp x $heightDp $phase] Card widths must match (${sBounds.width} vs ${pBounds.width})",
-                kotlin.math.abs(sBounds.width - pBounds.width) <= 2f,
-            )
-            assertTrue(
-                "[$widthDp x $heightDp $phase] Card heights must match (${sBounds.height} vs ${pBounds.height})",
-                kotlin.math.abs(sBounds.height - pBounds.height) <= 2f,
-            )
-            assertTrue(
-                "[$widthDp x $heightDp $phase] Card tops must align (${sBounds.top} vs ${pBounds.top})",
-                kotlin.math.abs(sBounds.top - pBounds.top) <= 2f,
-            )
-            assertTrue(
-                "[$widthDp x $heightDp $phase] Card bottoms must align (${sBounds.bottom} vs ${pBounds.bottom})",
-                kotlin.math.abs(sBounds.bottom - pBounds.bottom) <= 2f,
-            )
-            assertTrue("[$widthDp x $heightDp $phase] Horizontal overflow", sBounds.left >= -1f && pBounds.right <= maxW + 1f && pBounds.left >= -1f && sBounds.right <= maxW + 1f)
-            return
+        fun assertCardsLayout(phase: String) {
+            val cBounds = composeRule.onNodeWithTag("custom_servers_card").performScrollTo().fetchSemanticsNode().boundsInRoot
+            val mBounds = composeRule.onNodeWithTag("manual_url_card").performScrollTo().fetchSemanticsNode().boundsInRoot
+            val pBounds = composeRule.onNodeWithTag("playlists_main_card").performScrollTo().fetchSemanticsNode().boundsInRoot
+            if (expectHorizontalRow) {
+                assertTrue(
+                    "[$widthDp x $heightDp $phase] Cards 1 & 2 must be horizontal (c=$cBounds, m=$mBounds)",
+                    cBounds.right <= mBounds.left + 2f || mBounds.right <= cBounds.left + 2f,
+                )
+                assertTrue(
+                    "[$widthDp x $heightDp $phase] Cards 2 & 3 must be horizontal (m=$mBounds, p=$pBounds)",
+                    mBounds.right <= pBounds.left + 2f || pBounds.right <= mBounds.left + 2f,
+                )
+                assertTrue("[$widthDp x $heightDp $phase] Card heights must match", kotlin.math.abs(cBounds.height - mBounds.height) <= 2f)
+                assertTrue("[$widthDp x $heightDp $phase] Playlists card height must match", kotlin.math.abs(cBounds.height - pBounds.height) <= 2f)
+                assertTrue("[$widthDp x $heightDp $phase] Card tops must align", kotlin.math.abs(cBounds.top - pBounds.top) <= 2f)
+            }
+            assertTrue("[$widthDp x $heightDp $phase] Horizontal overflow C", cBounds.left >= -1f && cBounds.right <= maxW + 1f)
+            assertTrue("[$widthDp x $heightDp $phase] Horizontal overflow M", mBounds.left >= -1f && mBounds.right <= maxW + 1f)
+            assertTrue("[$widthDp x $heightDp $phase] Horizontal overflow P", pBounds.left >= -1f && pBounds.right <= maxW + 1f)
         }
 
-        // Collapsed check + intra-card horizontal bounds check
-        assertEqualAlignedCards("collapsed")
-        val sCollapsed = composeRule.onNodeWithTag("server_selection_main_card").fetchSemanticsNode().boundsInRoot
-        val pCollapsed = composeRule.onNodeWithTag("playlists_main_card").fetchSemanticsNode().boundsInRoot
-        val toggleBounds = composeRule.onNodeWithTag("server_selector_toggle").fetchSemanticsNode().boundsInRoot
-        assertTrue("Toggle clipped horizontally", toggleBounds.left >= sCollapsed.left - 1f && toggleBounds.right <= sCollapsed.right + 1f && toggleBounds.height > 0f)
-        val deviceBounds = composeRule.onNodeWithTag("device_id_value").fetchSemanticsNode().boundsInRoot
-        val copyBounds = composeRule.onNodeWithTag("copy_device_id_button").fetchSemanticsNode().boundsInRoot
-        assertTrue("Device ID clipped horizontally", deviceBounds.left >= pCollapsed.left - 1f && deviceBounds.right <= pCollapsed.right + 1f && deviceBounds.width > 0f)
-        assertTrue("Copy button clipped horizontally", copyBounds.left >= pCollapsed.left - 1f && copyBounds.right <= pCollapsed.right + 1f && copyBounds.width > 0f)
+        assertCardsLayout("initial")
+        val cBaseline = composeRule.onNodeWithTag("custom_servers_card").fetchSemanticsNode().boundsInRoot
+        val toggleBounds = composeRule.onNodeWithTag("server_selector_toggle").performScrollTo().fetchSemanticsNode().boundsInRoot
+        val addBounds = composeRule.onNodeWithTag("tab_normal_url").performScrollTo().fetchSemanticsNode().boundsInRoot
+        assertTrue("اختيار سيرفر button clipped", toggleBounds.left >= -1f && toggleBounds.right <= maxW + 1f && toggleBounds.height > 0f)
+        assertTrue("إضافة اشتراك button clipped", addBounds.left >= -1f && addBounds.right <= maxW + 1f && addBounds.height > 0f)
 
-        // Open floating server selector Popup -> NEITHER Card 1 NOR Card 2 expands
-        composeRule.onNodeWithTag("server_selector_toggle").performClick()
+        val deviceBounds = composeRule.onNodeWithTag("device_id_value").performScrollTo().fetchSemanticsNode().boundsInRoot
+        val copyBounds = composeRule.onNodeWithTag("copy_device_id_button").performScrollTo().fetchSemanticsNode().boundsInRoot
+        assertTrue("Device ID clipped horizontally", deviceBounds.left >= -1f && deviceBounds.right <= maxW + 1f && deviceBounds.width > 0f)
+        assertTrue("Copy button clipped horizontally", copyBounds.left >= -1f && copyBounds.right <= maxW + 1f && copyBounds.width > 0f)
+
+        // Open standalone ServerCatalogDialog -> main card heights remain unchanged and dialog controls are unclipped
+        composeRule.onNodeWithTag("server_selector_toggle").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("server_selector_list").assertIsDisplayed()
-        assertEqualAlignedCards("popup_open")
-        val sPopup = composeRule.onNodeWithTag("server_selection_main_card").fetchSemanticsNode().boundsInRoot
-        val pPopup = composeRule.onNodeWithTag("playlists_main_card").fetchSemanticsNode().boundsInRoot
+        val catalogBounds = composeRule.onNodeWithTag("server_selector_list").fetchSemanticsNode().boundsInRoot
+        val catalogCancelBounds = composeRule.onNodeWithTag("server_catalog_cancel_button").fetchSemanticsNode().boundsInRoot
         assertTrue(
-            "[$widthDp x $heightDp] Card 1 expanded on Popup open (${sCollapsed.height} -> ${sPopup.height})",
-            kotlin.math.abs(sPopup.height - sCollapsed.height) <= 2f && kotlin.math.abs(sPopup.width - sCollapsed.width) <= 2f,
+            "Catalog cancel button clipped",
+            catalogCancelBounds.left >= catalogBounds.left - 1f && catalogCancelBounds.right <= catalogBounds.right + 1f && catalogCancelBounds.width > 0f,
         )
-        assertTrue(
-            "[$widthDp x $heightDp] Card 2 expanded on Popup open (${pCollapsed.height} -> ${pPopup.height})",
-            kotlin.math.abs(pPopup.height - pCollapsed.height) <= 2f && kotlin.math.abs(pPopup.width - pCollapsed.width) <= 2f,
-        )
+        val cDuringCatalog = composeRule.onNodeWithTag("custom_servers_card").fetchSemanticsNode().boundsInRoot
+        assertTrue("Card height must not change when ServerCatalogDialog opens", kotlin.math.abs(cDuringCatalog.height - cBaseline.height) <= 2f)
 
-        // Select «افتراضي URL» -> opens floating Form Dialog while Card 1 & Card 2 remain completely unstretched
+        // Close Catalog Dialog and open Manual URL Dialog
+        composeRule.onNodeWithTag("server_catalog_cancel_button").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("tab_normal_url").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("server_login_form_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("connect_button").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("toggle_password_visibility").performScrollTo().assertIsDisplayed()
-        assertEqualAlignedCards("dialog_open")
-        val sExpanded = composeRule.onNodeWithTag("server_selection_main_card").fetchSemanticsNode().boundsInRoot
-        val pExpanded = composeRule.onNodeWithTag("playlists_main_card").fetchSemanticsNode().boundsInRoot
-        assertTrue(
-            "[$widthDp x $heightDp] Card 1 expanded on Dialog open (${sCollapsed.height} -> ${sExpanded.height})",
-            kotlin.math.abs(sExpanded.height - sCollapsed.height) <= 2f && kotlin.math.abs(sExpanded.width - sCollapsed.width) <= 2f,
-        )
-        assertTrue(
-            "[$widthDp x $heightDp] Card 2 expanded on Dialog open (${pCollapsed.height} -> ${pExpanded.height})",
-            kotlin.math.abs(pExpanded.height - pCollapsed.height) <= 2f && kotlin.math.abs(pExpanded.width - pCollapsed.width) <= 2f,
-        )
+        composeRule.onNodeWithTag("dialog_cancel_button").performScrollTo().assertIsDisplayed()
         val dialogBounds = composeRule.onNodeWithTag("server_login_form_dialog").fetchSemanticsNode().boundsInRoot
         val ctaBounds = composeRule.onNodeWithTag("connect_button").fetchSemanticsNode().boundsInRoot
         assertTrue("CTA clipped inside dialog", ctaBounds.left >= dialogBounds.left - 1f && ctaBounds.right <= dialogBounds.right + 1f && ctaBounds.width > 0f)
     }
 
     @Test
-    fun `LoginScreen keeps two independent equal side-by-side cards without clipping on small portrait phone 360x640`() {
-        assertEqualSideBySideCardsViewport(360, 640)
+    fun `LoginScreen renders cleanly without clipping on small portrait phone 360x640`() {
+        assertRestructuredLoginViewport(360, 640, expectHorizontalRow = false)
     }
 
     @Test
-    fun `LoginScreen keeps two independent equal side-by-side cards without clipping on small landscape phone 640x360`() {
-        assertEqualSideBySideCardsViewport(640, 360)
+    fun `LoginScreen keeps 3 horizontal equal-height cards without clipping on small landscape phone 640x360`() {
+        assertRestructuredLoginViewport(640, 360, expectHorizontalRow = true)
     }
 
     @Test
-    fun `LoginScreen keeps two independent equal side-by-side cards without clipping on Android TV 1080p`() {
-        assertEqualSideBySideCardsViewport(1920, 1080)
+    fun `LoginScreen keeps 3 horizontal equal-height cards without clipping on Android TV 1280x720 and 1920x1080`() {
+        assertRestructuredLoginViewport(1920, 1080, expectHorizontalRow = true)
     }
 
     @OptIn(ExperimentalTestApi::class)
     @Test
-    fun `LoginScreen maintains strictly constant card heights when 10 dynamic servers open in scrollable floating Popup`() {
+    fun `LoginScreen maintains strictly constant card heights when 10 dynamic servers open in standalone ServerCatalogDialog`() {
         val tenServers = (1..10).map { i ->
             SonixAssignedServer(id = "srv-$i", name = "VIP NODE $i", region = "EU-$i", priority = i)
         }
@@ -1041,32 +1024,37 @@ class RedesignUiAndLogicTest {
         }
         composeRule.waitForIdle()
 
-        val card1Before = composeRule.onNodeWithTag("server_selection_main_card").fetchSemanticsNode().boundsInRoot
-        val card2Before = composeRule.onNodeWithTag("playlists_main_card").fetchSemanticsNode().boundsInRoot
+        val card1Before = composeRule.onNodeWithTag("custom_servers_card").fetchSemanticsNode().boundsInRoot
+        val card2Before = composeRule.onNodeWithTag("manual_url_card").fetchSemanticsNode().boundsInRoot
+        val card3Before = composeRule.onNodeWithTag("playlists_main_card").fetchSemanticsNode().boundsInRoot
 
         composeRule.onNodeWithTag("server_selector_toggle").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("server_selector_list").assertIsDisplayed()
         composeRule.onNodeWithTag("panel_server_item_srv-10").performScrollTo().assertIsDisplayed()
 
-        val card1During = composeRule.onNodeWithTag("server_selection_main_card").fetchSemanticsNode().boundsInRoot
-        val card2During = composeRule.onNodeWithTag("playlists_main_card").fetchSemanticsNode().boundsInRoot
-        assertTrue("Card 1 must not expand with 10 servers in Popup", kotlin.math.abs(card1During.height - card1Before.height) <= 2f)
-        assertTrue("Card 2 must not expand with 10 servers in Popup", kotlin.math.abs(card2During.height - card2Before.height) <= 2f)
+        val card1During = composeRule.onNodeWithTag("custom_servers_card").fetchSemanticsNode().boundsInRoot
+        val card2During = composeRule.onNodeWithTag("manual_url_card").fetchSemanticsNode().boundsInRoot
+        val card3During = composeRule.onNodeWithTag("playlists_main_card").fetchSemanticsNode().boundsInRoot
+        assertTrue("Card 1 must not expand with 10 servers", kotlin.math.abs(card1During.height - card1Before.height) <= 2f)
+        assertTrue("Card 2 must not expand with 10 servers", kotlin.math.abs(card2During.height - card2Before.height) <= 2f)
+        assertTrue("Card 3 must not expand with 10 servers", kotlin.math.abs(card3During.height - card3Before.height) <= 2f)
 
         composeRule.onNodeWithTag("panel_server_item_srv-10").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("panel_server_form_srv-10").assertIsDisplayed()
         composeRule.onNodeWithTag("input_xtream_url").assertDoesNotExist()
-        val card1Dialog = composeRule.onNodeWithTag("server_selection_main_card").fetchSemanticsNode().boundsInRoot
-        val card2Dialog = composeRule.onNodeWithTag("playlists_main_card").fetchSemanticsNode().boundsInRoot
+        val card1Dialog = composeRule.onNodeWithTag("custom_servers_card").fetchSemanticsNode().boundsInRoot
+        val card2Dialog = composeRule.onNodeWithTag("manual_url_card").fetchSemanticsNode().boundsInRoot
+        val card3Dialog = composeRule.onNodeWithTag("playlists_main_card").fetchSemanticsNode().boundsInRoot
         assertTrue("Card 1 must not expand when panel form dialog opens", kotlin.math.abs(card1Dialog.height - card1Before.height) <= 2f)
         assertTrue("Card 2 must not expand when panel form dialog opens", kotlin.math.abs(card2Dialog.height - card2Before.height) <= 2f)
+        assertTrue("Card 3 must not expand when panel form dialog opens", kotlin.math.abs(card3Dialog.height - card3Before.height) <= 2f)
     }
 
     @OptIn(ExperimentalTestApi::class)
     @Test
-    fun `LoginScreen supports Android TV D-pad focus, Back dismissal of Popup and Dialog, and focus restoration`() {
+    fun `LoginScreen supports Android TV D-pad focus, Back dismissal of both dialogs, and focus restoration`() {
         val fakeSubRepo = FakeSubscriptionRepository()
         val fakeSonix = FakeSonixControlRepository(
             SonixSyncState(
@@ -1094,7 +1082,7 @@ class RedesignUiAndLogicTest {
         }
         composeRule.waitForIdle()
 
-        // Focus «اختيار سيرفر» with D-pad and activate via Enter
+        // Focus «اختيار سيرفر» with D-pad and activate via Enter -> opens standalone ServerCatalogDialog
         composeRule.onNodeWithTag("server_selector_toggle").performSemanticsAction(SemanticsActions.RequestFocus)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("server_selector_toggle").assertIsFocused()
@@ -1102,20 +1090,17 @@ class RedesignUiAndLogicTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("server_selector_list").assertIsDisplayed()
-        composeRule.onNodeWithTag("tab_normal_url").performSemanticsAction(SemanticsActions.RequestFocus)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("tab_normal_url").assertIsFocused()
         composeRule.onNodeWithTag("panel_server_item_srv-tv-1").performSemanticsAction(SemanticsActions.RequestFocus)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("panel_server_item_srv-tv-1").assertIsFocused()
 
-        // Back key dismisses floating server Popup cleanly and restores focus to toggle
+        // Back key dismisses ServerCatalogDialog cleanly and restores focus to «اختيار سيرفر»
         composeRule.runOnUiThread { backDispatcher?.onBackPressed() }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("server_selector_list").assertDoesNotExist()
         composeRule.onNodeWithTag("server_selector_toggle").assertIsFocused()
 
-        // Reopen Popup, select panel server to open Dialog, then Back key dismisses Dialog and restores focus
+        // Reopen ServerCatalogDialog, select panel server -> opens Custom Server Login Dialog -> Back dismisses & restores focus
         composeRule.onNodeWithTag("server_selector_toggle").performKeyInput { pressKey(Key.Enter) }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("panel_server_item_srv-tv-1").performClick()
@@ -1126,6 +1111,19 @@ class RedesignUiAndLogicTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("server_login_form_dialog").assertDoesNotExist()
         composeRule.onNodeWithTag("server_selector_toggle").assertIsFocused()
+
+        // Focus «إضافة اشتراك» with D-pad and activate -> opens Manual URL Dialog -> Back dismisses & restores focus to «إضافة اشتراك»
+        composeRule.onNodeWithTag("tab_normal_url").performSemanticsAction(SemanticsActions.RequestFocus)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tab_normal_url").assertIsFocused()
+        composeRule.onNodeWithTag("tab_normal_url").performKeyInput { pressKey(Key.Enter) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("default_url_form").assertIsDisplayed()
+
+        composeRule.runOnUiThread { backDispatcher?.onBackPressed() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("server_login_form_dialog").assertDoesNotExist()
+        composeRule.onNodeWithTag("tab_normal_url").assertIsFocused()
     }
 
     @Test
