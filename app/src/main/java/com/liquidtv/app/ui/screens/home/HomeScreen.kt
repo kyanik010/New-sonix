@@ -529,18 +529,18 @@ internal fun WhatsAppContactCard(
         Column(
             modifier = Modifier.padding(
                 horizontal = if (compact) 11.dp else 15.dp,
-                vertical = if (compact) 4.dp else 5.dp,
+                vertical = if (compact) 2.dp else 3.dp,
             ),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            verticalArrangement = Arrangement.spacedBy(1.dp),
         ) {
             Text(
                 text = "للاستفسار أو لتفعيل اشتراك IPTV",
                 style = LiquidTypography.LabelMedium.copy(
                     fontFamily = CairoFontFamily,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = if (compact) 10.sp else 11.5.sp,
-                    lineHeight = if (compact) 13.sp else 15.sp,
+                    fontSize = if (compact) 9.5.sp else 11.sp,
+                    lineHeight = if (compact) 12.sp else 13.5.sp,
                 ),
                 color = colors.text,
                 textAlign = TextAlign.Center,
@@ -552,11 +552,11 @@ internal fun WhatsAppContactCard(
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     WhatsAppBrandIcon(
                         modifier = Modifier
-                            .size(if (compact) 16.dp else 18.dp)
+                            .size(if (compact) 14.dp else 16.dp)
                             .testTag("home_whatsapp_icon"),
                     )
                     Text(
@@ -564,8 +564,8 @@ internal fun WhatsAppContactCard(
                         style = LiquidTypography.TitleSmall.copy(
                             fontFamily = CairoFontFamily,
                             fontWeight = FontWeight.ExtraBold,
-                            fontSize = if (compact) 13.sp else 14.5.sp,
-                            lineHeight = if (compact) 16.sp else 18.sp,
+                            fontSize = if (compact) 11.5.sp else 12.5.sp,
+                            lineHeight = if (compact) 14.sp else 15.sp,
                             letterSpacing = 0.4.sp,
                         ),
                         color = Color.White,

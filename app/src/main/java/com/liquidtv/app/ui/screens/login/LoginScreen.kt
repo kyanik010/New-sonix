@@ -2,9 +2,7 @@ package com.liquidtv.app.ui.screens.login
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -36,19 +34,22 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.imageResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -58,6 +59,9 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -74,22 +78,23 @@ import com.liquidtv.app.ui.components.PlaylistSubscriptionCard
 import com.liquidtv.app.ui.theme.AppTheme
 import com.liquidtv.app.ui.theme.LiquidTypography
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
 private enum class LoginDialogTrigger {
     CUSTOM_SERVERS,
     MANUAL_URL,
+    PLAYLIST_EDIT,
 }
 
 /**
- * Restructured Login & Subscription Setup screen:
- * 1. Top bar: SONIX IPTV logo + ROYAL EXPERIENCE
- * 2. Welcome section: WELCOME TO SONIX, Arabic heading & description, decorative accent line
+ * Login & Subscription Setup screen:
+ * 1. Centered brand identity: prominent SONIX logo + "SONIX IPTV"
+ * 2. Centered "WELCOME TO SONIX" directly below the brand group
  * 3. Three independent adjacent horizontal cards (responsive stack on narrow portrait phones):
  *    - Card 1: السيرفرات المخصصة -> «اختيار سيرفر» (opens standalone ServerCatalogDialog)
  *    - Card 2: الإضافة اليدوية -> «إضافة اشتراك» (opens standalone Manual URL Login Dialog)
  *    - Card 3: اشتراكاتي -> Saved playlists with Activate / Sync / Edit / Delete
  * 4. Standalone Device ID bar below the cards with Copy button
- * 5. Bottom footer
  */
 @Composable
 fun LoginScreen(
@@ -102,11 +107,13 @@ fun LoginScreen(
     val state by viewModel.uiState.collectAsState()
     val selectorToggleRequester = remember { FocusRequester() }
     val manualAddRequester = remember { FocusRequester() }
+    val playlistsSectionRequester = remember { FocusRequester() }
     val primaryInputRequester = remember { FocusRequester() }
     val scrollState = rememberScrollState()
     val clipboardManager = LocalClipboardManager.current
     var pendingDelete by remember { mutableStateOf<Subscription?>(null) }
     var wasOverlayOpen by remember { mutableStateOf(false) }
+    var savedScrollBeforeOverlay by remember { mutableIntStateOf(0) }
     var lastTrigger by remember { mutableStateOf(LoginDialogTrigger.CUSTOM_SERVERS) }
 
     val sonix = state.sonixState
@@ -168,15 +175,23 @@ fun LoginScreen(
         }
     }
 
-    // Restore D-pad focus cleanly to the card button that opened the overlay.
+    // Snapshot scroll position before overlay opens and restore D-pad focus cleanly on close
+    // without letting BringIntoView relocate or shift the main screen container.
     LaunchedEffect(state.isServerSelectorExpanded, isFormDialogVisible) {
         val currentlyOpen = state.isServerSelectorExpanded || isFormDialogVisible
-        if (wasOverlayOpen && !currentlyOpen) {
+        if (!wasOverlayOpen && currentlyOpen) {
+            savedScrollBeforeOverlay = scrollState.value
+        } else if (wasOverlayOpen && !currentlyOpen) {
             val target = when (lastTrigger) {
                 LoginDialogTrigger.MANUAL_URL -> manualAddRequester
                 LoginDialogTrigger.CUSTOM_SERVERS -> selectorToggleRequester
+                LoginDialogTrigger.PLAYLIST_EDIT -> playlistsSectionRequester
             }
             runCatching { target.requestFocus() }
+            withFrameNanos { }
+            if (scrollState.value != savedScrollBeforeOverlay) {
+                scrollState.scrollTo(savedScrollBeforeOverlay)
+            }
         }
         wasOverlayOpen = currentlyOpen
     }
@@ -193,12 +208,14 @@ fun LoginScreen(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing),
+                // Exclude IME insets so soft keyboard opening inside dialogs never shifts the main screen layout.
+                .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout)),
         ) {
             val viewportWidth = maxWidth
             val viewportHeight = maxHeight
             val isCompactHeight = viewportHeight < 480.dp
             val isCompactWidth = viewportWidth < 520.dp
+            val isLargeScreen = viewportWidth >= 1400.dp && viewportHeight >= 800.dp
             val useHorizontalThreeCards = viewportWidth >= 600.dp
             val isCompactCards = viewportWidth < 760.dp || isCompactHeight
             val maxContainerWidth = when {
@@ -218,7 +235,7 @@ fun LoginScreen(
             }
             val outerHorizontalPadding = if (isCompactWidth) 10.dp else 20.dp
             val outerVerticalPadding = if (isCompactHeight) 8.dp else 14.dp
-            val sectionSpacing = if (isCompactHeight) 8.dp else 12.dp
+            val sectionSpacing = if (isCompactHeight) 8.dp else 14.dp
             val stackDeviceIdVertically = viewportWidth < 340.dp
             val playlistsMaxListHeight = when {
                 isCompactHeight -> 150.dp
@@ -241,20 +258,27 @@ fun LoginScreen(
                         .testTag("login_card"),
                     verticalArrangement = Arrangement.spacedBy(sectionSpacing),
                 ) {
-                    // 1. Top Bar: SONIX IPTV logo + ROYAL EXPERIENCE
-                    LoginTopBar(
-                        allowBack = allowBack,
-                        isConnecting = state.isConnecting,
-                        isEditing = state.editingSubscriptionId != null,
-                        isCompactWidth = isCompactWidth,
-                        onBack = onBack,
-                    )
+                    // 1 & 2. Centered brand header (Logo + SONIX IPTV) + centered WELCOME TO SONIX directly underneath
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 4.dp else 6.dp),
+                    ) {
+                        LoginTopBar(
+                            allowBack = allowBack,
+                            isConnecting = state.isConnecting,
+                            isCompactWidth = isCompactWidth,
+                            isCompactHeight = isCompactHeight,
+                            isLargeScreen = isLargeScreen,
+                            onBack = onBack,
+                        )
 
-                    // 2. Welcome Section: WELCOME TO SONIX + Title + Description + Decorative Line
-                    LoginWelcomeSection(
-                        isCompactHeight = isCompactHeight,
-                        isCompactWidth = isCompactWidth,
-                    )
+                        LoginWelcomeSection(
+                            isCompactHeight = isCompactHeight,
+                            isCompactWidth = isCompactWidth,
+                            isLargeScreen = isLargeScreen,
+                        )
+                    }
 
                     if (!isFormDialogVisible && !state.isServerSelectorExpanded && !state.errorMessage.isNullOrBlank()) {
                         LoginErrorBanner(message = state.errorMessage.orEmpty())
@@ -308,6 +332,8 @@ fun LoginScreen(
                                 isCompactCards = isCompactCards,
                                 maxListHeight = playlistsMaxListHeight,
                                 viewModel = viewModel,
+                                focusRequester = playlistsSectionRequester,
+                                onBeforeEdit = { lastTrigger = LoginDialogTrigger.PLAYLIST_EDIT },
                                 onRequestDelete = { pendingDelete = it },
                                 modifier = Modifier
                                     .weight(1.15f)
@@ -355,6 +381,8 @@ fun LoginScreen(
                                 isCompactCards = isCompactCards,
                                 maxListHeight = playlistsMaxListHeight,
                                 viewModel = viewModel,
+                                focusRequester = playlistsSectionRequester,
+                                onBeforeEdit = { lastTrigger = LoginDialogTrigger.PLAYLIST_EDIT },
                                 onRequestDelete = { pendingDelete = it },
                                 modifier = Modifier.fillMaxWidth(),
                             )
@@ -401,9 +429,6 @@ fun LoginScreen(
                             viewModel.notifyDeviceIdCopied(code)
                         },
                     )
-
-                    // 5. Bottom Footer
-                    LoginFooter(isCompactHeight = isCompactHeight)
                 }
             }
 
@@ -465,71 +490,130 @@ fun LoginScreen(
 }
 
 @Composable
+private fun SonixEmblemLogo(
+    height: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val emblemBitmap = remember(context) {
+        runCatching {
+            ImageBitmap.imageResource(context.resources, R.drawable.ic_launcher_foreground)
+        }.getOrNull()
+    }
+    // Crop the pure Hexagon + Waves emblem from the official transparent adaptive foreground asset
+    // (1024x1024) above the stacked text gap (y = 622..662), keeping exact proportions without repeating text.
+    val emblemAspectRatio = 520f / 440f
+
+    Canvas(
+        modifier = modifier
+            .height(height)
+            .aspectRatio(emblemAspectRatio)
+            .semantics { contentDescription = "شعار SONIX" },
+    ) {
+        val bmp = emblemBitmap ?: return@Canvas
+        val scaleX = bmp.width / 1024f
+        val scaleY = bmp.height / 1024f
+        val srcOffset = IntOffset(
+            x = (248f * scaleX).roundToInt().coerceIn(0, bmp.width - 1),
+            y = (184f * scaleY).roundToInt().coerceIn(0, bmp.height - 1),
+        )
+        val srcSize = IntSize(
+            width = (520f * scaleX).roundToInt().coerceIn(1, bmp.width - srcOffset.x),
+            height = (440f * scaleY).roundToInt().coerceIn(1, bmp.height - srcOffset.y),
+        )
+        drawImage(
+            image = bmp,
+            srcOffset = srcOffset,
+            srcSize = srcSize,
+            dstOffset = IntOffset.Zero,
+            dstSize = IntSize(
+                width = size.width.roundToInt().coerceAtLeast(1),
+                height = size.height.roundToInt().coerceAtLeast(1),
+            ),
+        )
+    }
+}
+
+@Composable
 private fun LoginTopBar(
     allowBack: Boolean,
     isConnecting: Boolean,
-    isEditing: Boolean,
     isCompactWidth: Boolean,
+    isCompactHeight: Boolean,
+    isLargeScreen: Boolean,
     onBack: () -> Unit,
 ) {
     val colors = AppTheme.colors
-    Row(
+    val logoHeight = when {
+        isCompactHeight -> 46.dp
+        isCompactWidth -> 50.dp
+        isLargeScreen -> 72.dp
+        else -> 62.dp
+    }
+    val brandTextSize = when {
+        isCompactHeight -> 22.sp
+        isCompactWidth -> 23.sp
+        isLargeScreen -> 30.sp
+        else -> 28.sp
+    }
+    val brandGap = when {
+        isCompactHeight || isCompactWidth -> 10.dp
+        else -> 14.dp
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp)
             .testTag("login_top_bar"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.weight(1f),
-        ) {
-            if (allowBack) {
-                IconButton(
-                    onClick = { if (!isConnecting) onBack() },
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(colors.surface.copy(alpha = 0.82f))
-                        .border(1.dp, colors.border.copy(alpha = 0.55f), CircleShape),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "رجوع",
-                        tint = colors.text,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
+        if (allowBack) {
+            IconButton(
+                onClick = { if (!isConnecting) onBack() },
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(colors.surface.copy(alpha = 0.82f))
+                    .border(1.dp, colors.border.copy(alpha = 0.55f), CircleShape)
+                    .testTag("login_back_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "رجوع",
+                    tint = colors.text,
+                    modifier = Modifier.size(18.dp),
+                )
             }
-            Image(
-                painter = painterResource(id = R.drawable.liquid_logo_icon),
-                contentDescription = "SONIX IPTV",
-                modifier = Modifier.size(if (isCompactWidth) 34.dp else 40.dp),
-                contentScale = ContentScale.Fit,
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+        }
+
+        // Keep Logo + "SONIX IPTV" strictly centered at the horizontal middle of the screen.
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(brandGap),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = if (allowBack) 52.dp else 0.dp)
+                    .testTag("login_brand_group"),
+            ) {
+                SonixEmblemLogo(
+                    height = logoHeight,
+                    modifier = Modifier.testTag("login_brand_logo"),
+                )
                 Text(
-                    text = if (isEditing) "تعديل الاشتراك — SONIX IPTV" else "SONIX IPTV",
-                    style = LiquidTypography.TitleMedium.copy(
+                    text = "SONIX IPTV",
+                    style = LiquidTypography.HeadlineMedium.copy(
+                        fontSize = brandTextSize,
+                        lineHeight = (brandTextSize.value + 4f).sp,
                         fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 1.sp,
                         brush = Brush.linearGradient(
                             listOf(colors.text, colors.accentText),
                         ),
                     ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = "ROYAL EXPERIENCE",
-                    style = LiquidTypography.LabelSmall.copy(
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 2.sp,
-                    ),
-                    color = colors.accentText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("login_brand_title"),
                 )
             }
         }
@@ -540,55 +624,33 @@ private fun LoginTopBar(
 private fun LoginWelcomeSection(
     isCompactHeight: Boolean,
     isCompactWidth: Boolean,
+    isLargeScreen: Boolean,
 ) {
     val colors = AppTheme.colors
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 4.dp)
             .testTag("login_welcome_section"),
-        verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 3.dp else 5.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Text(
             text = "WELCOME TO SONIX",
-            style = LiquidTypography.LabelSmall.copy(
+            style = LiquidTypography.LabelMedium.copy(
+                fontSize = when {
+                    isCompactHeight -> 11.5.sp
+                    isCompactWidth -> 12.sp
+                    isLargeScreen -> 13.5.sp
+                    else -> 13.sp
+                },
                 fontWeight = FontWeight.Bold,
-                letterSpacing = 2.4.sp,
+                letterSpacing = 2.6.sp,
             ),
             color = colors.accentText,
+            textAlign = TextAlign.Center,
             maxLines = 1,
-        )
-        Text(
-            text = "بوابة تسجيل الدخول وإعداد الاشتراك",
-            style = (if (isCompactWidth || isCompactHeight) LiquidTypography.TitleLarge else LiquidTypography.HeadlineSmall)
-                .copy(fontWeight = FontWeight.Bold),
-            color = colors.text,
-            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            text = "اختر أحد السيرفرات المخصصة، أو أضف اشتراكك يدوياً عبر الرابط، أو تحكّم في اشتراكاتك المحفوظة.",
-            style = if (isCompactWidth || isCompactHeight) LiquidTypography.LabelMedium else LiquidTypography.BodyMedium,
-            color = colors.textSecondary,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Spacer(modifier = Modifier.height(if (isCompactHeight) 2.dp else 4.dp))
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(if (isCompactWidth) 0.55f else 0.36f)
-                .height(2.dp)
-                .clip(RoundedCornerShape(50))
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(
-                            colors.accent,
-                            colors.accentSecondary.copy(alpha = 0.75f),
-                            Color.Transparent,
-                        ),
-                    ),
-                )
-                .testTag("login_welcome_divider"),
+            modifier = Modifier.testTag("login_welcome_text"),
         )
     }
 }
@@ -806,11 +868,6 @@ private fun CardActionButton(
     val colors = AppTheme.colors
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isFocused) 1.02f else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 450f),
-        label = "card_btn_scale",
-    )
     val bgColor = when {
         !enabled -> colors.surface.copy(alpha = 0.45f)
         isPrimary -> colors.accent
@@ -827,7 +884,6 @@ private fun CardActionButton(
         modifier = modifier
             .fillMaxWidth()
             .height(44.dp)
-            .scale(scale)
             .clip(RoundedCornerShape(12.dp))
             .background(bgColor)
             .border(
@@ -1765,11 +1821,6 @@ private fun LoginStatusAndSubmitBlock(
 
     val connectInteraction = remember { MutableInteractionSource() }
     val connectFocused by connectInteraction.collectIsFocusedAsState()
-    val connectScale by animateFloatAsState(
-        targetValue = if (connectFocused) 1.03f else 1f,
-        animationSpec = spring(dampingRatio = 0.7f, stiffness = 450f),
-        label = "connect_btn_scale",
-    )
     val btnHeight = if (isCompactHeight) 42.dp else 46.dp
 
     Row(
@@ -1781,7 +1832,6 @@ private fun LoginStatusAndSubmitBlock(
             modifier = Modifier
                 .weight(1.45f)
                 .height(btnHeight)
-                .scale(connectScale)
                 .clip(RoundedCornerShape(50))
                 .background(
                     if (state.isConnecting) colors.accent.copy(alpha = 0.55f) else colors.accent,
@@ -2053,6 +2103,8 @@ private fun PlaylistsSection(
     isCompactCards: Boolean,
     maxListHeight: Dp,
     viewModel: LoginViewModel,
+    focusRequester: FocusRequester,
+    onBeforeEdit: () -> Unit,
     onRequestDelete: (Subscription) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -2062,6 +2114,8 @@ private fun PlaylistsSection(
     LiquidGlassSurface(
         modifier = modifier
             .fillMaxWidth()
+            .focusRequester(focusRequester)
+            .focusable()
             .testTag("playlists_main_card"),
         cornerRadius = 18.dp,
         glassColor = colors.panel,
@@ -2157,7 +2211,10 @@ private fun PlaylistsSection(
                             isBusy = state.busyPlaylistId == sub.id,
                             onConnectOrActivate = { viewModel.activatePlaylist(sub.id) },
                             onSync = { viewModel.syncPlaylist(sub.id) },
-                            onEdit = { viewModel.startEditingPlaylist(sub) },
+                            onEdit = {
+                                onBeforeEdit()
+                                viewModel.startEditingPlaylist(sub)
+                            },
                             onDelete = { onRequestDelete(sub) },
                             compactMode = true,
                         )
@@ -2165,34 +2222,6 @@ private fun PlaylistsSection(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun LoginFooter(isCompactHeight: Boolean) {
-    val colors = AppTheme.colors
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 6.dp, vertical = if (isCompactHeight) 0.dp else 2.dp)
-            .testTag("login_footer"),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = "SONIX IPTV • ROYAL EXPERIENCE",
-            style = LiquidTypography.LabelSmall,
-            color = colors.muted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            text = "إدارة الاشتراكات والبث المباشر بأعلى جودة",
-            style = LiquidTypography.LabelSmall,
-            color = colors.muted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
     }
 }
 

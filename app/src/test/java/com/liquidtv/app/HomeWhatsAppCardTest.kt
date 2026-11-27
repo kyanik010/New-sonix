@@ -126,8 +126,8 @@ class HomeWhatsAppCardTest {
         )
         // Compact card height check
         assertTrue(
-            "WhatsApp card height (${whatsappBounds.height.value}dp) must remain slim and compact (<= 56dp)",
-            whatsappBounds.height.value <= 56f,
+            "WhatsApp card height (${whatsappBounds.height.value}dp) must remain extra slim and compact (<= 42dp)",
+            whatsappBounds.height.value <= 42f,
         )
         // Inside WhatsApp row: LTR forced even when parent is RTL -> icon is left of number
         assertTrue(

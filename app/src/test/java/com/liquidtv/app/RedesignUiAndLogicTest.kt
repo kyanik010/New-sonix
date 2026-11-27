@@ -286,12 +286,25 @@ class RedesignUiAndLogicTest {
         }
         composeRule.waitForIdle()
 
-        // 1. TopBar, Welcome section, 3 horizontal cards, standalone Device ID bar below cards, and Footer
+        // 1. Centered Brand Group (Logo + SONIX IPTV), centered WELCOME TO SONIX, 3 horizontal cards, standalone Device ID bar, and deleted elements
         composeRule.onNodeWithTag("login_top_bar").assertIsDisplayed()
-        composeRule.onNodeWithText("ROYAL EXPERIENCE").assertIsDisplayed()
+        composeRule.onNodeWithTag("login_brand_group").assertIsDisplayed()
+        composeRule.onNodeWithTag("login_brand_logo", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("login_brand_title", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("SONIX IPTV").assertIsDisplayed()
         composeRule.onNodeWithTag("login_welcome_section").assertIsDisplayed()
         composeRule.onNodeWithText("WELCOME TO SONIX").assertIsDisplayed()
-        composeRule.onNodeWithTag("login_welcome_divider").assertIsDisplayed()
+
+        // Deleted promotional texts & footer must not exist anywhere
+        composeRule.onNodeWithText("ROYAL EXPERIENCE").assertDoesNotExist()
+        composeRule.onNodeWithText("بوابة تسجيل الدخول وإعداد الاشتراك").assertDoesNotExist()
+        composeRule.onAllNodesWithText("اختر أحد السيرفرات المخصصة", substring = true).let {
+            assertEquals(0, it.fetchSemanticsNodes().size)
+        }
+        composeRule.onNodeWithTag("login_welcome_divider").assertDoesNotExist()
+        composeRule.onNodeWithTag("login_footer").assertDoesNotExist()
+        composeRule.onNodeWithText("SONIX IPTV • ROYAL EXPERIENCE").assertDoesNotExist()
+        composeRule.onNodeWithText("إدارة الاشتراكات والبث المباشر بأعلى جودة").assertDoesNotExist()
 
         composeRule.onNodeWithTag("login_three_cards_row").assertIsDisplayed()
         composeRule.onNodeWithTag("custom_servers_card").assertIsDisplayed()
@@ -302,24 +315,29 @@ class RedesignUiAndLogicTest {
         composeRule.onNodeWithTag("tab_normal_url").assertIsDisplayed()
         composeRule.onNodeWithText("إضافة اشتراك").assertIsDisplayed()
         composeRule.onNodeWithTag("device_id_compact_card").assertIsDisplayed()
-        composeRule.onNodeWithTag("login_footer").assertIsDisplayed()
 
         composeRule.onNodeWithTag("server_selector_list").assertDoesNotExist()
         composeRule.onNodeWithTag("server_login_form_dialog").assertDoesNotExist()
         composeRule.onNodeWithTag("input_xtream_url").assertDoesNotExist()
         assertEquals(0, composeRule.onAllNodesWithText("M3U").fetchSemanticsNodes().size)
 
+        val brandBounds = composeRule.onNodeWithTag("login_brand_group").fetchSemanticsNode().boundsInRoot
+        val logoBounds = composeRule.onNodeWithTag("login_brand_logo", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val welcomeBounds = composeRule.onNodeWithTag("login_welcome_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val cardsRowBounds = composeRule.onNodeWithTag("login_three_cards_row").fetchSemanticsNode().boundsInRoot
         val customBounds = composeRule.onNodeWithTag("custom_servers_card").fetchSemanticsNode().boundsInRoot
         val manualBounds = composeRule.onNodeWithTag("manual_url_card").fetchSemanticsNode().boundsInRoot
         val playlistsBounds = composeRule.onNodeWithTag("playlists_main_card").fetchSemanticsNode().boundsInRoot
         val deviceBarBounds = composeRule.onNodeWithTag("device_id_compact_card").fetchSemanticsNode().boundsInRoot
-        val footerBounds = composeRule.onNodeWithTag("login_footer").fetchSemanticsNode().boundsInRoot
 
+        val screenCenterPx = 1280f * composeRule.density.density / 2f
+        assertTrue("Expected Brand group centered horizontally", kotlin.math.abs(brandBounds.center.x - screenCenterPx) <= 2f)
+        assertTrue("Expected WELCOME TO SONIX centered horizontally", kotlin.math.abs(welcomeBounds.center.x - screenCenterPx) <= 2f)
+        assertTrue("Expected WELCOME TO SONIX strictly below Brand group", welcomeBounds.top >= brandBounds.bottom - 1f)
+        assertTrue("Expected prominent logo height >= 56dp", logoBounds.height / composeRule.density.density >= 56f)
         assertTrue("Expected equal card heights across 3 horizontal cards", kotlin.math.abs(customBounds.height - manualBounds.height) <= 2f)
         assertTrue("Expected equal card heights with playlists card", kotlin.math.abs(customBounds.height - playlistsBounds.height) <= 2f)
         assertTrue("Expected Device ID bar strictly below 3 cards", deviceBarBounds.top >= cardsRowBounds.bottom - 2f)
-        assertTrue("Expected Footer strictly below Device ID bar", footerBounds.top >= deviceBarBounds.bottom - 2f)
 
         // 2. Card 1 -> «اختيار سيرفر» opens standalone ServerCatalogDialog with servers, region & status
         composeRule.onNodeWithTag("server_selector_toggle").performClick()
@@ -904,9 +922,11 @@ class RedesignUiAndLogicTest {
             ),
         )
         val vm = LoginViewModel(fakeSubRepo, fakeSonix)
+        var backDispatcher: OnBackPressedDispatcher? = null
 
         composeRule.setContent {
             LiquidTVTheme {
+                backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
                 Box(Modifier.width(widthDp.dp).height(heightDp.dp)) {
                     LoginScreen(onLoginSuccess = {}, viewModel = vm)
                 }
@@ -916,11 +936,65 @@ class RedesignUiAndLogicTest {
 
         val density = composeRule.density.density
         val maxW = widthDp * density
+        val screenCenterX = maxW / 2f
+
+        val trackedTags = listOf(
+            "login_brand_group",
+            "login_welcome_section",
+            "custom_servers_card",
+            "manual_url_card",
+            "playlists_main_card",
+            "device_id_compact_card",
+        )
+
+        fun captureSnapshot(): Map<String, androidx.compose.ui.geometry.Rect> =
+            trackedTags.associateWith { tag ->
+                composeRule.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+            }
+
+        fun assertSnapshotMatches(
+            phase: String,
+            baseline: Map<String, androidx.compose.ui.geometry.Rect>,
+            tolerancePx: Float = 1.5f,
+        ) {
+            trackedTags.forEach { tag ->
+                val before = baseline.getValue(tag)
+                val now = composeRule.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+                assertTrue(
+                    "[$widthDp x $heightDp $phase] $tag left shifted (${before.left} -> ${now.left})",
+                    kotlin.math.abs(now.left - before.left) <= tolerancePx,
+                )
+                assertTrue(
+                    "[$widthDp x $heightDp $phase] $tag top shifted (${before.top} -> ${now.top})",
+                    kotlin.math.abs(now.top - before.top) <= tolerancePx,
+                )
+                assertTrue(
+                    "[$widthDp x $heightDp $phase] $tag right shifted (${before.right} -> ${now.right})",
+                    kotlin.math.abs(now.right - before.right) <= tolerancePx,
+                )
+                assertTrue(
+                    "[$widthDp x $heightDp $phase] $tag bottom shifted (${before.bottom} -> ${now.bottom})",
+                    kotlin.math.abs(now.bottom - before.bottom) <= tolerancePx,
+                )
+            }
+        }
+
+        // Verify horizontal centering of Logo + SONIX IPTV and WELCOME TO SONIX
+        val brandBounds = composeRule.onNodeWithTag("login_brand_group").fetchSemanticsNode().boundsInRoot
+        val welcomeTextBounds = composeRule.onNodeWithTag("login_welcome_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "[$widthDp x $heightDp] Brand group must be centered horizontally (brandCenter=${brandBounds.center.x}, screenCenter=$screenCenterX)",
+            kotlin.math.abs(brandBounds.center.x - screenCenterX) <= 2f,
+        )
+        assertTrue(
+            "[$widthDp x $heightDp] WELCOME TO SONIX must be centered horizontally",
+            kotlin.math.abs(welcomeTextBounds.center.x - screenCenterX) <= 2f,
+        )
 
         fun assertCardsLayout(phase: String) {
-            val cBounds = composeRule.onNodeWithTag("custom_servers_card").performScrollTo().fetchSemanticsNode().boundsInRoot
-            val mBounds = composeRule.onNodeWithTag("manual_url_card").performScrollTo().fetchSemanticsNode().boundsInRoot
-            val pBounds = composeRule.onNodeWithTag("playlists_main_card").performScrollTo().fetchSemanticsNode().boundsInRoot
+            val cBounds = composeRule.onNodeWithTag("custom_servers_card").fetchSemanticsNode().boundsInRoot
+            val mBounds = composeRule.onNodeWithTag("manual_url_card").fetchSemanticsNode().boundsInRoot
+            val pBounds = composeRule.onNodeWithTag("playlists_main_card").fetchSemanticsNode().boundsInRoot
             if (expectHorizontalRow) {
                 assertTrue(
                     "[$widthDp x $heightDp $phase] Cards 1 & 2 must be horizontal (c=$cBounds, m=$mBounds)",
@@ -940,7 +1014,8 @@ class RedesignUiAndLogicTest {
         }
 
         assertCardsLayout("initial")
-        val cBaseline = composeRule.onNodeWithTag("custom_servers_card").fetchSemanticsNode().boundsInRoot
+        val baselineSnapshot = captureSnapshot()
+
         val toggleBounds = composeRule.onNodeWithTag("server_selector_toggle").performScrollTo().fetchSemanticsNode().boundsInRoot
         val addBounds = composeRule.onNodeWithTag("tab_normal_url").performScrollTo().fetchSemanticsNode().boundsInRoot
         assertTrue("اختيار سيرفر button clipped", toggleBounds.left >= -1f && toggleBounds.right <= maxW + 1f && toggleBounds.height > 0f)
@@ -951,8 +1026,16 @@ class RedesignUiAndLogicTest {
         assertTrue("Device ID clipped horizontally", deviceBounds.left >= -1f && deviceBounds.right <= maxW + 1f && deviceBounds.width > 0f)
         assertTrue("Copy button clipped horizontally", copyBounds.left >= -1f && copyBounds.right <= maxW + 1f && copyBounds.width > 0f)
 
-        // Open standalone ServerCatalogDialog -> main card heights remain unchanged and dialog controls are unclipped
-        composeRule.onNodeWithTag("server_selector_toggle").performScrollTo().performClick()
+        // Reset scroll to top before opening/closing cycle
+        composeRule.onNodeWithTag("login_brand_group").performScrollTo()
+        composeRule.waitForIdle()
+        val cycleBaseline = captureSnapshot()
+
+        // Open standalone ServerCatalogDialog -> main screen coordinates remain stationary
+        composeRule.onNodeWithTag("server_selector_toggle").performScrollTo()
+        composeRule.waitForIdle()
+        val preCatalogBaseline = captureSnapshot()
+        composeRule.onNodeWithTag("server_selector_toggle").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("server_selector_list").assertIsDisplayed()
         val catalogBounds = composeRule.onNodeWithTag("server_selector_list").fetchSemanticsNode().boundsInRoot
@@ -961,13 +1044,32 @@ class RedesignUiAndLogicTest {
             "Catalog cancel button clipped",
             catalogCancelBounds.left >= catalogBounds.left - 1f && catalogCancelBounds.right <= catalogBounds.right + 1f && catalogCancelBounds.width > 0f,
         )
-        val cDuringCatalog = composeRule.onNodeWithTag("custom_servers_card").fetchSemanticsNode().boundsInRoot
-        assertTrue("Card height must not change when ServerCatalogDialog opens", kotlin.math.abs(cDuringCatalog.height - cBaseline.height) <= 2f)
+        assertSnapshotMatches("during_server_catalog_dialog", preCatalogBaseline)
 
-        // Close Catalog Dialog and open Manual URL Dialog
-        composeRule.onNodeWithTag("server_catalog_cancel_button").performClick()
+        // Select server -> transitions to ServerLoginFormDialog -> coordinates remain stationary
+        composeRule.onNodeWithTag("panel_server_item_srv-vp-1").performScrollTo().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("tab_normal_url").performScrollTo().performClick()
+        composeRule.onNodeWithTag("server_login_form_dialog").assertIsDisplayed()
+        assertSnapshotMatches("during_custom_server_form_dialog", preCatalogBaseline)
+
+        // Dismiss via Back -> focus restored cleanly & coordinates unchanged
+        composeRule.runOnUiThread { backDispatcher?.onBackPressed() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("server_login_form_dialog").assertDoesNotExist()
+        assertSnapshotMatches("after_back_from_custom_form", preCatalogBaseline)
+        if (!expectHorizontalRow) {
+            composeRule.onNodeWithTag("login_brand_group").performScrollTo()
+            composeRule.waitForIdle()
+            assertSnapshotMatches("after_scroll_reset", baselineSnapshot)
+        } else {
+            assertSnapshotMatches("relative_to_initial_baseline", cycleBaseline)
+        }
+
+        // Open Manual URL Dialog -> verify unclipped CTA -> Cancel -> coordinates remain stationary
+        composeRule.onNodeWithTag("tab_normal_url").performScrollTo()
+        composeRule.waitForIdle()
+        val preManualBaseline = captureSnapshot()
+        composeRule.onNodeWithTag("tab_normal_url").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("server_login_form_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("connect_button").performScrollTo().assertIsDisplayed()
@@ -975,6 +1077,12 @@ class RedesignUiAndLogicTest {
         val dialogBounds = composeRule.onNodeWithTag("server_login_form_dialog").fetchSemanticsNode().boundsInRoot
         val ctaBounds = composeRule.onNodeWithTag("connect_button").fetchSemanticsNode().boundsInRoot
         assertTrue("CTA clipped inside dialog", ctaBounds.left >= dialogBounds.left - 1f && ctaBounds.right <= dialogBounds.right + 1f && ctaBounds.width > 0f)
+        assertSnapshotMatches("during_manual_form_dialog", preManualBaseline)
+
+        composeRule.onNodeWithTag("dialog_cancel_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("server_login_form_dialog").assertDoesNotExist()
+        assertSnapshotMatches("after_cancel_manual_form", preManualBaseline)
     }
 
     @Test
@@ -988,8 +1096,43 @@ class RedesignUiAndLogicTest {
     }
 
     @Test
-    fun `LoginScreen keeps 3 horizontal equal-height cards without clipping on Android TV 1280x720 and 1920x1080`() {
+    fun `LoginScreen keeps 3 horizontal equal-height cards without clipping on Android TV 1280x720`() {
+        assertRestructuredLoginViewport(1280, 720, expectHorizontalRow = true)
+    }
+
+    @Test
+    fun `LoginScreen keeps 3 horizontal equal-height cards without clipping on Android TV 1920x1080`() {
         assertRestructuredLoginViewport(1920, 1080, expectHorizontalRow = true)
+    }
+
+    @Test
+    fun `LoginScreen centers Logo + SONIX IPTV and WELCOME TO SONIX horizontally even when allowBack is enabled`() {
+        val vm = LoginViewModel(FakeSubscriptionRepository(), FakeSonixControlRepository())
+        composeRule.setContent {
+            LiquidTVTheme {
+                Box(Modifier.width(1280.dp).height(720.dp)) {
+                    LoginScreen(
+                        allowBack = true,
+                        onLoginSuccess = {},
+                        viewModel = vm,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val screenCenterPx = 1280f * composeRule.density.density / 2f
+        composeRule.onNodeWithTag("login_back_button").assertIsDisplayed()
+        val brandBounds = composeRule.onNodeWithTag("login_brand_group").fetchSemanticsNode().boundsInRoot
+        val welcomeBounds = composeRule.onNodeWithTag("login_welcome_text", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Expected Brand group truly centered with allowBack=true (brandCenter=${brandBounds.center.x}, screenCenter=$screenCenterPx)",
+            kotlin.math.abs(brandBounds.center.x - screenCenterPx) <= 2f,
+        )
+        assertTrue(
+            "Expected WELCOME TO SONIX truly centered with allowBack=true",
+            kotlin.math.abs(welcomeBounds.center.x - screenCenterPx) <= 2f,
+        )
     }
 
     @OptIn(ExperimentalTestApi::class)
@@ -1082,23 +1225,51 @@ class RedesignUiAndLogicTest {
         }
         composeRule.waitForIdle()
 
+        val trackedTags = listOf(
+            "login_brand_group",
+            "login_welcome_section",
+            "custom_servers_card",
+            "manual_url_card",
+            "playlists_main_card",
+            "device_id_compact_card",
+        )
+        val tvBaseline = trackedTags.associateWith { tag ->
+            composeRule.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+        }
+        fun assertTvZeroMovement(phase: String) {
+            trackedTags.forEach { tag ->
+                val b = tvBaseline.getValue(tag)
+                val now = composeRule.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+                assertTrue("[$phase] $tag bounds moved: before=$b, now=$now",
+                    kotlin.math.abs(now.left - b.left) <= 1.5f &&
+                        kotlin.math.abs(now.top - b.top) <= 1.5f &&
+                        kotlin.math.abs(now.width - b.width) <= 1.5f &&
+                        kotlin.math.abs(now.height - b.height) <= 1.5f,
+                )
+            }
+        }
+
         // Focus «اختيار سيرفر» with D-pad and activate via Enter -> opens standalone ServerCatalogDialog
         composeRule.onNodeWithTag("server_selector_toggle").performSemanticsAction(SemanticsActions.RequestFocus)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("server_selector_toggle").assertIsFocused()
+        assertTvZeroMovement("dpad_focus_custom_servers")
         composeRule.onNodeWithTag("server_selector_toggle").performKeyInput { pressKey(Key.Enter) }
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("server_selector_list").assertIsDisplayed()
+        assertTvZeroMovement("catalog_open")
         composeRule.onNodeWithTag("panel_server_item_srv-tv-1").performSemanticsAction(SemanticsActions.RequestFocus)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("panel_server_item_srv-tv-1").assertIsFocused()
+        assertTvZeroMovement("dpad_inside_catalog")
 
         // Back key dismisses ServerCatalogDialog cleanly and restores focus to «اختيار سيرفر»
         composeRule.runOnUiThread { backDispatcher?.onBackPressed() }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("server_selector_list").assertDoesNotExist()
         composeRule.onNodeWithTag("server_selector_toggle").assertIsFocused()
+        assertTvZeroMovement("after_back_from_catalog")
 
         // Reopen ServerCatalogDialog, select panel server -> opens Custom Server Login Dialog -> Back dismisses & restores focus
         composeRule.onNodeWithTag("server_selector_toggle").performKeyInput { pressKey(Key.Enter) }
@@ -1106,24 +1277,29 @@ class RedesignUiAndLogicTest {
         composeRule.onNodeWithTag("panel_server_item_srv-tv-1").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("panel_server_form_srv-tv-1").assertIsDisplayed()
+        assertTvZeroMovement("custom_form_open")
 
         composeRule.runOnUiThread { backDispatcher?.onBackPressed() }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("server_login_form_dialog").assertDoesNotExist()
         composeRule.onNodeWithTag("server_selector_toggle").assertIsFocused()
+        assertTvZeroMovement("after_back_from_custom_form")
 
         // Focus «إضافة اشتراك» with D-pad and activate -> opens Manual URL Dialog -> Back dismisses & restores focus to «إضافة اشتراك»
         composeRule.onNodeWithTag("tab_normal_url").performSemanticsAction(SemanticsActions.RequestFocus)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("tab_normal_url").assertIsFocused()
+        assertTvZeroMovement("dpad_focus_manual")
         composeRule.onNodeWithTag("tab_normal_url").performKeyInput { pressKey(Key.Enter) }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("default_url_form").assertIsDisplayed()
+        assertTvZeroMovement("manual_form_open")
 
         composeRule.runOnUiThread { backDispatcher?.onBackPressed() }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("server_login_form_dialog").assertDoesNotExist()
         composeRule.onNodeWithTag("tab_normal_url").assertIsFocused()
+        assertTvZeroMovement("after_back_from_manual_form")
     }
 
     @Test
