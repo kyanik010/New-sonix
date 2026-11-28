@@ -8,6 +8,7 @@ on:
   pull_request:
     branches:
       - main
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -59,18 +60,30 @@ jobs:
         run: ./gradlew assembleDebug --stacktrace
 
       - name: Build Signed Release APK (when signing secrets are configured)
+        id: release-signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            trap 'rm -f my-upload-key.jks' EXIT
             echo "$KEYSTORE_BASE64" | base64 --decode > my-upload-key.jks
+            test -s my-upload-key.jks
             ./gradlew assembleRelease --stacktrace
-            rm -f my-upload-key.jks
+            echo "signed=true" >> "$GITHUB_OUTPUT"
           else
             echo "Release signing secrets not configured; skipping assembleRelease."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Upload Signed Release APK artifact
+        if: success() && steps.release-signing.outputs.signed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: sonix-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
 
       - name: Upload unit test report
         if: always()
