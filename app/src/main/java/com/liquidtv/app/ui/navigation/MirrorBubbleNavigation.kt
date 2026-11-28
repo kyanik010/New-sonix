@@ -1,5 +1,6 @@
 package com.liquidtv.app.ui.navigation
 
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.annotation.StringRes
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
@@ -22,7 +23,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -236,7 +236,10 @@ private fun NavTab(
                 tint = activeTint,
                 modifier = Modifier
                     .size(20.dp)
-                    .scale(iconScale),
+                    .graphicsLayer {
+                        scaleX = iconScale
+                        scaleY = iconScale
+                    },
             )
             if (isSelected && labelAlpha > 0.01f) {
                 Text(

@@ -182,16 +182,6 @@ data class TrackInfo(
     val height: Int = -1,
 )
 
-data class PlaybackState(
-    val channel: Channel? = null,
-    val isPlaying: Boolean = false,
-    val isBuffering: Boolean = false,
-    val isError: Boolean = false,
-    val errorMessage: String? = null,
-    val currentPositionMs: Long = 0L,
-    val durationMs: Long = 0L,
-)
-
 data class ChannelFilter(
     val category: String? = null,
     val language: String? = null,
@@ -223,15 +213,6 @@ data class PlaylistInfo(
     val loadingProgress: Float = 0f,
     val statusMessage: String? = null,
     val error: String? = null,
-)
-
-data class WatchHistoryEntry(
-    val channelId: String,
-    val channelName: String,
-    val mediaType: MediaType = MediaType.LIVE,
-    val watchedAt: Long,
-    val positionMs: Long = 0L,
-    val durationMs: Long = 0L,
 )
 
 data class UserPreferences(

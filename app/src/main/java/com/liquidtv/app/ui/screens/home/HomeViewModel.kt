@@ -13,6 +13,8 @@ import com.liquidtv.app.domain.repository.ChannelRepository
 import com.liquidtv.app.domain.repository.SubscriptionRepository
 import com.liquidtv.app.domain.repository.UserPreferencesRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -63,9 +65,9 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch {
             val baseFlow = combine(
                 subscriptionRepository.activeSubscription,
-                channelRepository.getAllChannels(),
-                channelRepository.getMovies(),
-                channelRepository.getSeries(),
+                channelRepository.getLiveChannelsPreview(60),
+                channelRepository.getMoviesPreview(20),
+                channelRepository.getSeriesPreview(20),
                 channelRepository.getRecentlyWatched(),
                 channelRepository.getFavoriteChannels(),
                 channelRepository.getAllCategories(MediaType.LIVE),
@@ -118,7 +120,7 @@ class HomeViewModel @Inject constructor(
                     playlistInfo = playlistInfo,
                     error = _manualError.value ?: playlistInfo.error ?: subscription?.lastError,
                 )
-            }
+            }.flowOn(Dispatchers.Default)
 
             baseFlow
                 .flatMapLatest { state ->

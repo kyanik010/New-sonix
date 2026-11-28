@@ -1,5 +1,6 @@
 package com.liquidtv.app.player
 
+import android.app.ActivityManager
 import android.app.PendingIntent
 import android.content.Intent
 import androidx.annotation.OptIn
@@ -97,15 +98,22 @@ class LiquidTVPlaybackService : MediaSessionService() {
         val mediaSourceFactory = DefaultMediaSourceFactory(this)
             .setDataSourceFactory(resolvingDataSourceFactory)
 
-        val loadControl = DefaultLoadControl.Builder()
+        val isLowRam = (getSystemService(ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true
+        val loadControlBuilder = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                12_000,
-                35_000,
-                2_000,
-                4_000,
+                if (isLowRam) 6_000 else 12_000,
+                if (isLowRam) 20_000 else 35_000,
+                if (isLowRam) 1_500 else 2_000,
+                if (isLowRam) 3_000 else 4_000,
             )
-            .setPrioritizeTimeOverSizeThresholds(true)
-            .build()
+        if (isLowRam) {
+            loadControlBuilder
+                .setTargetBufferBytes(16 * 1024 * 1024)
+                .setPrioritizeTimeOverSizeThresholds(false)
+        } else {
+            loadControlBuilder.setPrioritizeTimeOverSizeThresholds(true)
+        }
+        val loadControl = loadControlBuilder.build()
 
         val renderersFactory = DefaultRenderersFactory(this)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)

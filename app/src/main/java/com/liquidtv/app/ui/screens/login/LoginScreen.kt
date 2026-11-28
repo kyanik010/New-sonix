@@ -1,5 +1,6 @@
 package com.liquidtv.app.ui.screens.login
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
@@ -104,7 +105,7 @@ fun LoginScreen(
     onLoginSuccess: () -> Unit,
     onBack: () -> Unit = {},
 ) {
-    val state by viewModel.uiState.collectAsState()
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
     val selectorToggleRequester = remember { FocusRequester() }
     val manualAddRequester = remember { FocusRequester() }
     val playlistsSectionRequester = remember { FocusRequester() }
@@ -1430,7 +1431,7 @@ private fun ServerLoginFormDialog(
                             )
                             val subtitleText = when {
                                 isNormalUrlOpen -> "أدخل بيانات الاشتراك ورابط الخادم يدوياً"
-                                !activePanelServer?.region.isNullOrBlank() -> "المنطقة: ${activePanelServer?.region}"
+                                !activePanelServer?.region.isNullOrBlank() -> "المنطقة: ${activePanelServer.region}"
                                 else -> "تسجيل الدخول عبر السيرفر المخصص"
                             }
                             Text(

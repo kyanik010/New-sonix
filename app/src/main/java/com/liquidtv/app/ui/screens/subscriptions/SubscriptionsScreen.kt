@@ -1,5 +1,6 @@
 package com.liquidtv.app.ui.screens.subscriptions
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -41,7 +42,7 @@ fun SubscriptionsScreen(
     onActivated: () -> Unit,
     onBack: () -> Unit,
 ) {
-    val state by viewModel.uiState.collectAsState()
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
     var pendingDelete by remember { mutableStateOf<Subscription?>(null) }
     val colors = AppTheme.colors
 
@@ -193,7 +194,7 @@ fun SubscriptionsScreen(
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                         contentPadding = PaddingValues(bottom = 24.dp),
                     ) {
-                        items(state.subscriptions, key = { it.id }) { sub ->
+                        items(state.subscriptions, key = { it.id }, contentType = { "subscription_card" }) { sub ->
                             PlaylistSubscriptionCard(
                                 subscription = sub,
                                 deviceCode = state.sonixState.deviceCode,

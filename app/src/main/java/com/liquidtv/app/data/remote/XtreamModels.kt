@@ -1,7 +1,12 @@
 package com.liquidtv.app.data.remote
 
+import android.util.JsonReader
+import android.util.JsonToken
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.EOFException
+import java.io.Reader
+import java.io.StringReader
 
 /**
  * Xtream Codes server & user info returned by `player_api.php`.
@@ -152,93 +157,259 @@ object XtreamJsonParser {
     }
 
     fun parseCategories(rawJson: String): List<XtreamCategoryDto> {
-        val trimmed = rawJson.trim()
+        val trimmed = rawJson.trimStart()
         if (!trimmed.startsWith("[")) return emptyList()
-        val arr = JSONArray(trimmed)
-        val result = ArrayList<XtreamCategoryDto>(arr.length())
-        for (i in 0 until arr.length()) {
-            val obj = arr.optJSONObject(i) ?: continue
-            val id = obj.optCleanString("category_id") ?: continue
-            val name = obj.optCleanString("category_name") ?: continue
-            result.add(XtreamCategoryDto(categoryId = id, categoryName = name))
+        return StringReader(trimmed).use { parseCategories(it) }
+    }
+
+    fun parseCategories(readerInput: Reader): List<XtreamCategoryDto> {
+        val reader = JsonReader(readerInput).apply { isLenient = true }
+        val firstToken = try {
+            reader.peek()
+        } catch (_: EOFException) {
+            return emptyList()
         }
+        if (firstToken != JsonToken.BEGIN_ARRAY) return emptyList()
+        val result = ArrayList<XtreamCategoryDto>(64)
+        reader.beginArray()
+        while (reader.hasNext()) {
+            if (reader.peek() != JsonToken.BEGIN_OBJECT) {
+                reader.skipValue()
+                continue
+            }
+            var id: String? = null
+            var name: String? = null
+            reader.beginObject()
+            while (reader.hasNext()) {
+                when (reader.nextName()) {
+                    "category_id" -> id = reader.nextCleanString()
+                    "category_name" -> name = reader.nextCleanString()
+                    else -> reader.skipValue()
+                }
+            }
+            reader.endObject()
+            if (id != null && name != null) {
+                result.add(XtreamCategoryDto(categoryId = id, categoryName = name))
+            }
+        }
+        reader.endArray()
         return result
     }
 
     fun parseLiveStreams(rawJson: String): List<XtreamLiveStreamDto> {
-        val trimmed = rawJson.trim()
+        val trimmed = rawJson.trimStart()
         if (!trimmed.startsWith("[")) return emptyList()
-        val arr = JSONArray(trimmed)
-        val result = ArrayList<XtreamLiveStreamDto>(arr.length())
-        for (i in 0 until arr.length()) {
-            val obj = arr.optJSONObject(i) ?: continue
-            val id = obj.optCleanString("stream_id") ?: continue
-            val name = obj.optCleanString("name") ?: "Channel $id"
+        return StringReader(trimmed).use { parseLiveStreams(it) }
+    }
+
+    fun parseLiveStreams(readerInput: Reader): List<XtreamLiveStreamDto> {
+        val reader = JsonReader(readerInput).apply { isLenient = true }
+        val firstToken = try {
+            reader.peek()
+        } catch (_: EOFException) {
+            return emptyList()
+        }
+        if (firstToken != JsonToken.BEGIN_ARRAY) return emptyList()
+        val result = ArrayList<XtreamLiveStreamDto>(256)
+        reader.beginArray()
+        while (reader.hasNext()) {
+            if (reader.peek() != JsonToken.BEGIN_OBJECT) {
+                reader.skipValue()
+                continue
+            }
+            var id: String? = null
+            var name: String? = null
+            var icon: String? = null
+            var epgId: String? = null
+            var catId: String? = null
+            var num: Int? = null
+            var directSource: String? = null
+            reader.beginObject()
+            while (reader.hasNext()) {
+                when (reader.nextName()) {
+                    "stream_id" -> id = reader.nextCleanString()
+                    "name" -> name = reader.nextCleanString()
+                    "stream_icon" -> icon = reader.nextCleanString()
+                    "epg_channel_id" -> epgId = reader.nextCleanString()
+                    "category_id" -> catId = reader.nextCleanString()
+                    "num" -> num = reader.nextFlexibleInt()
+                    "direct_source" -> directSource = reader.nextCleanString()
+                    else -> reader.skipValue()
+                }
+            }
+            reader.endObject()
+            val resolvedId = id ?: continue
             result.add(
                 XtreamLiveStreamDto(
-                    streamId = id,
-                    name = name,
-                    streamIcon = obj.optCleanString("stream_icon"),
-                    epgChannelId = obj.optCleanString("epg_channel_id"),
-                    categoryId = obj.optCleanString("category_id"),
-                    num = obj.optFlexibleInt("num"),
-                    directSource = obj.optCleanString("direct_source"),
+                    streamId = resolvedId,
+                    name = name ?: "Channel $resolvedId",
+                    streamIcon = icon,
+                    epgChannelId = epgId,
+                    categoryId = catId,
+                    num = num,
+                    directSource = directSource,
                 ),
             )
         }
+        reader.endArray()
         return result
     }
 
     fun parseVodStreams(rawJson: String): List<XtreamVodStreamDto> {
-        val trimmed = rawJson.trim()
+        val trimmed = rawJson.trimStart()
         if (!trimmed.startsWith("[")) return emptyList()
-        val arr = JSONArray(trimmed)
-        val result = ArrayList<XtreamVodStreamDto>(arr.length())
-        for (i in 0 until arr.length()) {
-            val obj = arr.optJSONObject(i) ?: continue
-            val id = obj.optCleanString("stream_id") ?: continue
-            val name = obj.optCleanString("name") ?: "Movie $id"
+        return StringReader(trimmed).use { parseVodStreams(it) }
+    }
+
+    fun parseVodStreams(readerInput: Reader): List<XtreamVodStreamDto> {
+        val reader = JsonReader(readerInput).apply { isLenient = true }
+        val firstToken = try {
+            reader.peek()
+        } catch (_: EOFException) {
+            return emptyList()
+        }
+        if (firstToken != JsonToken.BEGIN_ARRAY) return emptyList()
+        val result = ArrayList<XtreamVodStreamDto>(256)
+        reader.beginArray()
+        while (reader.hasNext()) {
+            if (reader.peek() != JsonToken.BEGIN_OBJECT) {
+                reader.skipValue()
+                continue
+            }
+            var id: String? = null
+            var name: String? = null
+            var icon: String? = null
+            var catId: String? = null
+            var ext: String? = null
+            var rating: String? = null
+            var directSource: String? = null
+            reader.beginObject()
+            while (reader.hasNext()) {
+                when (reader.nextName()) {
+                    "stream_id" -> id = reader.nextCleanString()
+                    "name" -> name = reader.nextCleanString()
+                    "stream_icon" -> icon = reader.nextCleanString()
+                    "category_id" -> catId = reader.nextCleanString()
+                    "container_extension" -> ext = reader.nextCleanString()
+                    "rating" -> rating = reader.nextCleanString()
+                    "direct_source" -> directSource = reader.nextCleanString()
+                    else -> reader.skipValue()
+                }
+            }
+            reader.endObject()
+            val resolvedId = id ?: continue
             result.add(
                 XtreamVodStreamDto(
-                    streamId = id,
-                    name = name,
-                    streamIcon = obj.optCleanString("stream_icon"),
-                    categoryId = obj.optCleanString("category_id"),
-                    containerExtension = obj.optCleanString("container_extension"),
-                    rating = obj.optCleanString("rating"),
-                    directSource = obj.optCleanString("direct_source"),
+                    streamId = resolvedId,
+                    name = name ?: "Movie $resolvedId",
+                    streamIcon = icon,
+                    categoryId = catId,
+                    containerExtension = ext,
+                    rating = rating,
+                    directSource = directSource,
                 ),
             )
         }
+        reader.endArray()
         return result
     }
 
     fun parseSeriesList(rawJson: String): List<XtreamSeriesDto> {
-        val trimmed = rawJson.trim()
+        val trimmed = rawJson.trimStart()
         if (!trimmed.startsWith("[")) return emptyList()
-        val arr = JSONArray(trimmed)
-        val result = ArrayList<XtreamSeriesDto>(arr.length())
-        for (i in 0 until arr.length()) {
-            val obj = arr.optJSONObject(i) ?: continue
-            val id = obj.optCleanString("series_id") ?: continue
-            val name = obj.optCleanString("name") ?: "Series $id"
+        return StringReader(trimmed).use { parseSeriesList(it) }
+    }
+
+    fun parseSeriesList(readerInput: Reader): List<XtreamSeriesDto> {
+        val reader = JsonReader(readerInput).apply { isLenient = true }
+        val firstToken = try {
+            reader.peek()
+        } catch (_: EOFException) {
+            return emptyList()
+        }
+        if (firstToken != JsonToken.BEGIN_ARRAY) return emptyList()
+        val result = ArrayList<XtreamSeriesDto>(256)
+        reader.beginArray()
+        while (reader.hasNext()) {
+            if (reader.peek() != JsonToken.BEGIN_OBJECT) {
+                reader.skipValue()
+                continue
+            }
+            var id: String? = null
+            var name: String? = null
+            var cover: String? = null
+            var plot: String? = null
+            var cast: String? = null
+            var director: String? = null
+            var genre: String? = null
+            var releaseDateUpper: String? = null
+            var releaseDateSnake: String? = null
+            var rating: String? = null
+            var lastModified: Long? = null
+            var catId: String? = null
+            reader.beginObject()
+            while (reader.hasNext()) {
+                when (reader.nextName()) {
+                    "series_id" -> id = reader.nextCleanString()
+                    "name" -> name = reader.nextCleanString()
+                    "cover" -> cover = reader.nextCleanString()
+                    "plot" -> plot = reader.nextCleanString()
+                    "cast" -> cast = reader.nextCleanString()
+                    "director" -> director = reader.nextCleanString()
+                    "genre" -> genre = reader.nextCleanString()
+                    "releaseDate" -> releaseDateUpper = reader.nextCleanString()
+                    "release_date" -> releaseDateSnake = reader.nextCleanString()
+                    "rating" -> rating = reader.nextCleanString()
+                    "last_modified" -> lastModified = reader.nextFlexibleLong()
+                    "category_id" -> catId = reader.nextCleanString()
+                    else -> reader.skipValue()
+                }
+            }
+            reader.endObject()
+            val resolvedId = id ?: continue
             result.add(
                 XtreamSeriesDto(
-                    seriesId = id,
-                    name = name,
-                    cover = obj.optCleanString("cover"),
-                    plot = obj.optCleanString("plot"),
-                    cast = obj.optCleanString("cast"),
-                    director = obj.optCleanString("director"),
-                    genre = obj.optCleanString("genre"),
-                    releaseDate = obj.optCleanString("releaseDate") ?: obj.optCleanString("release_date"),
-                    rating = obj.optCleanString("rating"),
-                    lastModified = obj.optFlexibleLong("last_modified"),
-                    categoryId = obj.optCleanString("category_id"),
+                    seriesId = resolvedId,
+                    name = name ?: "Series $resolvedId",
+                    cover = cover,
+                    plot = plot,
+                    cast = cast,
+                    director = director,
+                    genre = genre,
+                    releaseDate = releaseDateUpper ?: releaseDateSnake,
+                    rating = rating,
+                    lastModified = lastModified,
+                    categoryId = catId,
                 ),
             )
         }
+        reader.endArray()
         return result
+    }
+
+    private fun JsonReader.nextCleanString(): String? = when (peek()) {
+        JsonToken.NULL -> {
+            nextNull()
+            null
+        }
+        JsonToken.STRING, JsonToken.NUMBER -> {
+            val raw = nextString().trim()
+            raw.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+        }
+        else -> {
+            skipValue()
+            null
+        }
+    }
+
+    private fun JsonReader.nextFlexibleInt(): Int? {
+        val s = nextCleanString() ?: return null
+        return s.toIntOrNull() ?: s.toDoubleOrNull()?.toInt()
+    }
+
+    private fun JsonReader.nextFlexibleLong(): Long? {
+        val s = nextCleanString() ?: return null
+        return s.toLongOrNull() ?: s.toDoubleOrNull()?.toLong()
     }
 
     fun parseSeriesInfo(rawJson: String): XtreamSeriesInfoDto {

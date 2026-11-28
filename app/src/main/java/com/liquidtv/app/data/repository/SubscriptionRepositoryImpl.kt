@@ -356,22 +356,12 @@ class SubscriptionRepositoryImpl @Inject constructor(
         }
 
         val liveCatsDeferred = async { xtreamApi.fetchLiveCategories(serverUrl, username, password, timeoutSec) }
-        val liveStreamsDeferred = async { xtreamApi.fetchLiveStreams(serverUrl, username, password, timeoutSec) }
         val vodCatsDeferred = async { xtreamApi.fetchVodCategories(serverUrl, username, password, timeoutSec) }
-        val vodStreamsDeferred = async { xtreamApi.fetchVodStreams(serverUrl, username, password, timeoutSec) }
         val seriesCatsDeferred = async { xtreamApi.fetchSeriesCategories(serverUrl, username, password, timeoutSec) }
-        val seriesListDeferred = async { xtreamApi.fetchSeriesList(serverUrl, username, password, timeoutSec) }
 
         val liveCats = liveCatsDeferred.await()
-        val liveStreams = liveStreamsDeferred.await()
         val vodCats = vodCatsDeferred.await()
-        val vodStreams = vodStreamsDeferred.await()
         val seriesCats = seriesCatsDeferred.await()
-        val seriesDtos = seriesListDeferred.await()
-
-        _syncInfo.update {
-            it.copy(loadingProgress = 0.72f, statusMessage = "جارٍ تنظيم المحتوى...")
-        }
 
         val liveCatMap = liveCats.associate { it.categoryId to it.categoryName }
         val vodCatMap = vodCats.associate { it.categoryId to it.categoryName }
@@ -381,10 +371,14 @@ class SubscriptionRepositoryImpl @Inject constructor(
         val preservedSeries = seriesDao.getPreservedSeriesState(subscription.id).associateBy { it.id }
         val existingLockedCategories = categoryDao.getAllCategoriesOnce(subscription.id)
             .filter { it.isLocked }
-            .map { it.name }
+            .map { it.name.trim().lowercase() }
             .toSet()
 
-        val liveEntities = liveStreams.map { dto ->
+        // Stream and map Live, VOD, and Series sequentially so large DTO lists are eligible for GC before the next type parses
+        _syncInfo.update {
+            it.copy(loadingProgress = 0.35f, statusMessage = "جارٍ تحميل القنوات المباشرة...")
+        }
+        val liveEntities = xtreamApi.fetchLiveStreams(serverUrl, username, password, timeoutSec).map { dto ->
             val id = "${subscription.id}_live_${dto.streamId}"
             val prev = preservedChannels[id]
             val streamUrl = xtreamApi.buildLiveStreamUrl(
@@ -414,7 +408,10 @@ class SubscriptionRepositoryImpl @Inject constructor(
             )
         }
 
-        val vodEntities = vodStreams.map { dto ->
+        _syncInfo.update {
+            it.copy(loadingProgress = 0.55f, statusMessage = "جارٍ تحميل مكتبة الأفلام...")
+        }
+        val vodEntities = xtreamApi.fetchVodStreams(serverUrl, username, password, timeoutSec).map { dto ->
             val id = "${subscription.id}_movie_${dto.streamId}"
             val prev = preservedChannels[id]
             val streamUrl = xtreamApi.buildVodStreamUrl(
@@ -443,7 +440,10 @@ class SubscriptionRepositoryImpl @Inject constructor(
             )
         }
 
-        val seriesEntities = seriesDtos.map { dto ->
+        _syncInfo.update {
+            it.copy(loadingProgress = 0.72f, statusMessage = "جارٍ تحميل المسلسلات...")
+        }
+        val seriesEntities = xtreamApi.fetchSeriesList(serverUrl, username, password, timeoutSec).map { dto ->
             val id = "${subscription.id}_series_${dto.seriesId}"
             val prev = preservedSeries[id]
             SeriesEntity(
@@ -474,7 +474,7 @@ class SubscriptionRepositoryImpl @Inject constructor(
                 contentType = MediaType.LIVE.name,
                 name = c.categoryName,
                 sortOrder = i,
-                isLocked = c.categoryName in existingLockedCategories,
+                isLocked = c.categoryName.trim().lowercase() in existingLockedCategories,
             )
         }
         val vodCatEntities = vodCats.mapIndexed { i, c ->
@@ -485,7 +485,7 @@ class SubscriptionRepositoryImpl @Inject constructor(
                 contentType = MediaType.MOVIE.name,
                 name = c.categoryName,
                 sortOrder = i,
-                isLocked = c.categoryName in existingLockedCategories,
+                isLocked = c.categoryName.trim().lowercase() in existingLockedCategories,
             )
         }
         val seriesCatEntities = seriesCats.mapIndexed { i, c ->
@@ -496,7 +496,7 @@ class SubscriptionRepositoryImpl @Inject constructor(
                 contentType = MediaType.SERIES_EPISODE.name,
                 name = c.categoryName,
                 sortOrder = i,
-                isLocked = c.categoryName in existingLockedCategories,
+                isLocked = c.categoryName.trim().lowercase() in existingLockedCategories,
             )
         }
 
@@ -509,7 +509,9 @@ class SubscriptionRepositoryImpl @Inject constructor(
 
         database.withTransaction {
             subscriptionDao.upsertSubscription(updatedSub)
-            channelDao.replaceChannelsAtomically(subscription.id, null, liveEntities + vodEntities)
+            channelDao.deleteChannelsForSubscription(subscription.id)
+            channelDao.insertChannelsChunked(liveEntities)
+            channelDao.insertChannelsChunked(vodEntities)
             seriesDao.replaceSeriesAtomically(subscription.id, seriesEntities)
             categoryDao.replaceCategoriesAtomically(subscription.id, MediaType.LIVE.name, liveCatEntities)
             categoryDao.replaceCategoriesAtomically(subscription.id, MediaType.MOVIE.name, vodCatEntities)

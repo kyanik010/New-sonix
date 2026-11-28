@@ -29,11 +29,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.platform.testTag
@@ -43,11 +43,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.liquidtv.app.domain.model.ExternalAudioStatus
+import com.liquidtv.app.domain.model.Channel
+import com.liquidtv.app.domain.model.ExternalAudioUiState
 import com.liquidtv.app.domain.model.MediaType
+import com.liquidtv.app.player.PlayerUiState
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import com.liquidtv.app.player.ExternalAudioSyncPolicy
 import com.liquidtv.app.player.PlayerViewModel
 import com.liquidtv.app.ui.components.LiquidGlassSurface
@@ -65,8 +72,27 @@ fun PlayerScreen(
     onAmbientMode: () -> Unit,
     viewModel: PlayerViewModel = hiltViewModel(),
 ) {
-    val uiState by viewModel.state.collectAsState()
-    val boundPlayer by viewModel.boundPlayer.collectAsState()
+    // Exclude high-frequency currentPositionMs / activeExternalCueText from root PlayerScreen composition
+    // so AndroidView and controls never recompose on 1s playback ticks or 10Hz subtitle updates.
+    val uiState by remember(viewModel) {
+        viewModel.state
+            .map { s ->
+                PlayerChromeSnapshot(
+                    mediaType = s.mediaType,
+                    channel = s.channel,
+                    isPlaying = s.isPlaying,
+                    isBuffering = s.isBuffering,
+                    isRetrying = s.isRetrying,
+                    isError = s.isError,
+                    errorMessage = s.errorMessage,
+                    showControls = s.showControls,
+                    showTrackSheet = s.showTrackSheet,
+                    externalAudio = s.externalAudio,
+                )
+            }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = PlayerChromeSnapshot.from(viewModel.state.value))
+    val boundPlayer by viewModel.boundPlayer.collectAsStateWithLifecycle()
     val colors = AppTheme.colors
 
     val screenFocusRequester = remember { FocusRequester() }
@@ -224,9 +250,8 @@ fun PlayerScreen(
             },
         )
 
-        SubtitleOverlay(
-            cueText = uiState.activeExternalCueText,
-            style = uiState.subtitleStyle,
+        PlayerSubtitleOverlayHost(
+            stateFlow = viewModel.state,
             controlsVisible = uiState.showControls,
         )
 
@@ -412,47 +437,12 @@ fun PlayerScreen(
                         }
                     }
 
-                    // شريط الوقت (VOD فقط) - يطابق عرض شريط الأدوات
-                    if (uiState.mediaType != MediaType.LIVE && uiState.durationMs > 0L) {
-                        var sliderDrag by remember { mutableStateOf<Float?>(null) }
-                        val shownPosition = sliderDrag?.toLong() ?: uiState.currentPositionMs
-
-                        Row(
-                            modifier = Modifier
-                                .widthIn(max = 620.dp)
-                                .fillMaxWidth()
-                                .background(colors.panel.copy(alpha = 0.84f), RoundedCornerShape(16.dp))
-                                .border(1.dp, colors.border.copy(alpha = 0.50f), RoundedCornerShape(16.dp))
-                                .padding(horizontal = 14.dp, vertical = 0.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Text(
-                                text = formatDuration(shownPosition),
-                                style = LiquidTypography.LabelSmall,
-                                color = colors.text,
-                            )
-                            Slider(
-                                value = (sliderDrag ?: uiState.currentPositionMs.toFloat()),
-                                onValueChange = { sliderDrag = it },
-                                onValueChangeFinished = {
-                                    sliderDrag?.let { viewModel.seekTo(it.toLong()) }
-                                    sliderDrag = null
-                                },
-                                valueRange = 0f..uiState.durationMs.toFloat().coerceAtLeast(1f),
-                                colors = SliderDefaults.colors(
-                                    thumbColor = colors.accent,
-                                    activeTrackColor = colors.accent,
-                                    inactiveTrackColor = colors.border.copy(alpha = 0.45f),
-                                ),
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                text = formatDuration(uiState.durationMs),
-                                style = LiquidTypography.LabelSmall,
-                                color = colors.text,
-                            )
-                        }
+                    // شريط الوقت (VOD فقط) - معزول لتجنب إعادة تركيب المشغّل كل ثانية
+                    if (uiState.mediaType != MediaType.LIVE) {
+                        PlayerVodTimelineBar(
+                            stateFlow = viewModel.state,
+                            onSeekTo = { viewModel.seekTo(it) },
+                        )
                     }
 
                     // شريط الأدوات (مباشرة تحت شريط الوقت)
@@ -570,20 +560,8 @@ fun PlayerScreen(
 
         // Audio, Embedded Subtitles, Online Stremio Search & Subtitle Appearance Dialog
         if (uiState.showTrackSheet) {
-            PlayerSubtitlesAndTracksSheet(
-                uiState = uiState,
-                onSelectAudio = { viewModel.selectAudioTrack(it) },
-                onSelectSubtitle = { viewModel.selectSubtitleTrack(it) },
-                onToggleExternalSubtitles = { viewModel.toggleExternalSubtitles() },
-                onLoadExternalSubtitleUrl = { url, lang -> viewModel.loadExternalSubtitle(url, lang) },
-                onPickLocalSubtitleUri = { uri -> viewModel.applyLocalSubtitleUri(uri) },
-                onSelectSearchLanguage = { lang -> viewModel.setSubtitleSearchLanguage(lang) },
-                onSearchOnlineSubtitles = { viewModel.searchOnlineSubtitles() },
-                onApplyOnlineSubtitle = { res -> viewModel.applyOnlineSubtitle(res) },
-                onUpdateStyle = { transform -> viewModel.updateSubtitleStyle(transform) },
-                onAdjustDelay = { delta -> viewModel.adjustSubtitleDelay(delta) },
-                onSetDelay = { delayMs -> viewModel.setSubtitleDelay(delayMs) },
-                onClose = { viewModel.closeTrackSheet() },
+            PlayerTracksSheetHost(
+                viewModel = viewModel,
             )
         }
 
@@ -638,7 +616,7 @@ private fun PlayerControlButton(
         if (isFocused) onFocused()
     }
 
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (isFocused) 1.25f else 1f,
         animationSpec = spring(dampingRatio = 0.55f, stiffness = 500f),
         label = "btnScale",
@@ -649,7 +627,11 @@ private fun PlayerControlButton(
     Box(
         modifier = modifier
             .size(buttonSize)
-            .scale(scale)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .clip(CircleShape)
             .focusable(interactionSource = interactionSource)
@@ -727,4 +709,125 @@ private fun HighVisButton(
             )
         }
     }
+}
+
+
+private data class PlayerChromeSnapshot(
+    val mediaType: MediaType,
+    val channel: Channel?,
+    val isPlaying: Boolean,
+    val isBuffering: Boolean,
+    val isRetrying: Boolean,
+    val isError: Boolean,
+    val errorMessage: String?,
+    val showControls: Boolean,
+    val showTrackSheet: Boolean,
+    val externalAudio: ExternalAudioUiState,
+) {
+    companion object {
+        fun from(s: PlayerUiState) = PlayerChromeSnapshot(
+            mediaType = s.mediaType,
+            channel = s.channel,
+            isPlaying = s.isPlaying,
+            isBuffering = s.isBuffering,
+            isRetrying = s.isRetrying,
+            isError = s.isError,
+            errorMessage = s.errorMessage,
+            showControls = s.showControls,
+            showTrackSheet = s.showTrackSheet,
+            externalAudio = s.externalAudio,
+        )
+    }
+}
+
+@Composable
+private fun PlayerSubtitleOverlayHost(
+    stateFlow: StateFlow<PlayerUiState>,
+    controlsVisible: Boolean,
+) {
+    val subState by remember(stateFlow) {
+        stateFlow.map { it.activeExternalCueText to it.subtitleStyle }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = stateFlow.value.activeExternalCueText to stateFlow.value.subtitleStyle)
+
+    SubtitleOverlay(
+        cueText = subState.first,
+        style = subState.second,
+        controlsVisible = controlsVisible,
+    )
+}
+
+@Composable
+private fun PlayerVodTimelineBar(
+    stateFlow: StateFlow<PlayerUiState>,
+    onSeekTo: (Long) -> Unit,
+) {
+    val colors = AppTheme.colors
+    val progress by remember(stateFlow) {
+        stateFlow.map { it.currentPositionMs to it.durationMs }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = stateFlow.value.currentPositionMs to stateFlow.value.durationMs)
+    val currentPositionMs = progress.first
+    val durationMs = progress.second
+    if (durationMs <= 0L) return
+
+    var sliderDrag by remember { mutableStateOf<Float?>(null) }
+    val shownPosition = sliderDrag?.toLong() ?: currentPositionMs
+
+    Row(
+        modifier = Modifier
+            .widthIn(max = 620.dp)
+            .fillMaxWidth()
+            .background(colors.panel.copy(alpha = 0.84f), RoundedCornerShape(16.dp))
+            .border(1.dp, colors.border.copy(alpha = 0.50f), RoundedCornerShape(16.dp))
+            .padding(horizontal = 14.dp, vertical = 0.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = formatDuration(shownPosition),
+            style = LiquidTypography.LabelSmall,
+            color = colors.text,
+        )
+        Slider(
+            value = (sliderDrag ?: currentPositionMs.toFloat()),
+            onValueChange = { sliderDrag = it },
+            onValueChangeFinished = {
+                sliderDrag?.let { onSeekTo(it.toLong()) }
+                sliderDrag = null
+            },
+            valueRange = 0f..durationMs.toFloat().coerceAtLeast(1f),
+            colors = SliderDefaults.colors(
+                thumbColor = colors.accent,
+                activeTrackColor = colors.accent,
+                inactiveTrackColor = colors.border.copy(alpha = 0.45f),
+            ),
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = formatDuration(durationMs),
+            style = LiquidTypography.LabelSmall,
+            color = colors.text,
+        )
+    }
+}
+
+@Composable
+private fun PlayerTracksSheetHost(
+    viewModel: PlayerViewModel,
+) {
+    val sheetUiState by viewModel.state.collectAsStateWithLifecycle()
+    PlayerSubtitlesAndTracksSheet(
+        uiState = sheetUiState,
+        onSelectAudio = { viewModel.selectAudioTrack(it) },
+        onSelectSubtitle = { viewModel.selectSubtitleTrack(it) },
+        onToggleExternalSubtitles = { viewModel.toggleExternalSubtitles() },
+        onLoadExternalSubtitleUrl = { url, lang -> viewModel.loadExternalSubtitle(url, lang) },
+        onPickLocalSubtitleUri = { uri -> viewModel.applyLocalSubtitleUri(uri) },
+        onSelectSearchLanguage = { lang -> viewModel.setSubtitleSearchLanguage(lang) },
+        onSearchOnlineSubtitles = { viewModel.searchOnlineSubtitles() },
+        onApplyOnlineSubtitle = { res -> viewModel.applyOnlineSubtitle(res) },
+        onUpdateStyle = { transform -> viewModel.updateSubtitleStyle(transform) },
+        onAdjustDelay = { delta -> viewModel.adjustSubtitleDelay(delta) },
+        onSetDelay = { delayMs -> viewModel.setSubtitleDelay(delayMs) },
+        onClose = { viewModel.closeTrackSheet() },
+    )
 }

@@ -1,5 +1,6 @@
 package com.liquidtv.app.ui.screens.search
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -28,7 +29,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -54,7 +54,7 @@ fun SearchScreen(
     onBack: () -> Unit,
     viewModel: SearchViewModel = hiltViewModel(),
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val colors = AppTheme.colors
     val searchFocusRequester = remember { FocusRequester() }
 
@@ -262,13 +262,13 @@ fun SearchScreen(
                             contentPadding = PaddingValues(bottom = if (isCompact) 96.dp else 32.dp),
                             modifier = Modifier.fillMaxSize(),
                         ) {
-                            items(uiState.results, key = { "ch_${it.id}" }) { channel ->
+                            items(uiState.results, key = { "ch_${it.id}" }, contentType = { "search_channel" }) { channel ->
                                 SearchResultGridCard(
                                     channel = channel,
                                     onClick = { onChannelClick(channel.id, channel.mediaType) },
                                 )
                             }
-                            items(uiState.seriesResults, key = { "sr_${it.id}" }) { series ->
+                            items(uiState.seriesResults, key = { "sr_${it.id}" }, contentType = { "search_series" }) { series ->
                                 SeriesSearchGridCard(
                                     series = series,
                                     onClick = { onSeriesClick(series.id) },
@@ -290,17 +290,11 @@ private fun SearchResultGridCard(
     val colors = AppTheme.colors
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isFocused) 1.05f else 1f,
-        animationSpec = spring(dampingRatio = 0.6f, stiffness = 300f),
-        label = "searchCardScale",
-    )
 
     LiquidGlassSurface(
         modifier = Modifier
             .fillMaxWidth()
             .height(180.dp)
-            .scale(scale)
             .clickable(interactionSource, null, onClick = onClick)
             .focusable(interactionSource = interactionSource),
         cornerRadius = 16.dp,
@@ -374,17 +368,11 @@ private fun SeriesSearchGridCard(
     val colors = AppTheme.colors
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isFocused) 1.05f else 1f,
-        animationSpec = spring(dampingRatio = 0.6f, stiffness = 300f),
-        label = "seriesSearchScale",
-    )
 
     LiquidGlassSurface(
         modifier = Modifier
             .fillMaxWidth()
             .height(180.dp)
-            .scale(scale)
             .clickable(interactionSource, null, onClick = onClick)
             .focusable(interactionSource = interactionSource),
         cornerRadius = 16.dp,

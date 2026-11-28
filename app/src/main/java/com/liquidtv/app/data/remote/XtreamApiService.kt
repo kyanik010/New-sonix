@@ -3,7 +3,9 @@ package com.liquidtv.app.data.remote
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.BufferedReader
 import java.io.IOException
+import java.io.Reader
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -182,42 +184,42 @@ class XtreamApiService @Inject constructor(
 
     fun fetchLiveCategories(serverUrl: String, username: String, password: String, timeoutSeconds: Int): List<XtreamCategoryDto> =
         runCatching {
-            XtreamJsonParser.parseCategories(
-                executeGet(buildApiUrl(serverUrl, username, password, "get_live_categories"), timeoutSeconds),
-            )
+            executeGetStream(buildApiUrl(serverUrl, username, password, "get_live_categories"), timeoutSeconds) { reader ->
+                XtreamJsonParser.parseCategories(reader)
+            }
         }.getOrDefault(emptyList())
 
     fun fetchLiveStreams(serverUrl: String, username: String, password: String, timeoutSeconds: Int): List<XtreamLiveStreamDto> =
-        XtreamJsonParser.parseLiveStreams(
-            executeGet(buildApiUrl(serverUrl, username, password, "get_live_streams"), timeoutSeconds),
-        )
+        executeGetStream(buildApiUrl(serverUrl, username, password, "get_live_streams"), timeoutSeconds) { reader ->
+            XtreamJsonParser.parseLiveStreams(reader)
+        }
 
     fun fetchVodCategories(serverUrl: String, username: String, password: String, timeoutSeconds: Int): List<XtreamCategoryDto> =
         runCatching {
-            XtreamJsonParser.parseCategories(
-                executeGet(buildApiUrl(serverUrl, username, password, "get_vod_categories"), timeoutSeconds),
-            )
+            executeGetStream(buildApiUrl(serverUrl, username, password, "get_vod_categories"), timeoutSeconds) { reader ->
+                XtreamJsonParser.parseCategories(reader)
+            }
         }.getOrDefault(emptyList())
 
     fun fetchVodStreams(serverUrl: String, username: String, password: String, timeoutSeconds: Int): List<XtreamVodStreamDto> =
         runCatching {
-            XtreamJsonParser.parseVodStreams(
-                executeGet(buildApiUrl(serverUrl, username, password, "get_vod_streams"), timeoutSeconds),
-            )
+            executeGetStream(buildApiUrl(serverUrl, username, password, "get_vod_streams"), timeoutSeconds) { reader ->
+                XtreamJsonParser.parseVodStreams(reader)
+            }
         }.getOrDefault(emptyList())
 
     fun fetchSeriesCategories(serverUrl: String, username: String, password: String, timeoutSeconds: Int): List<XtreamCategoryDto> =
         runCatching {
-            XtreamJsonParser.parseCategories(
-                executeGet(buildApiUrl(serverUrl, username, password, "get_series_categories"), timeoutSeconds),
-            )
+            executeGetStream(buildApiUrl(serverUrl, username, password, "get_series_categories"), timeoutSeconds) { reader ->
+                XtreamJsonParser.parseCategories(reader)
+            }
         }.getOrDefault(emptyList())
 
     fun fetchSeriesList(serverUrl: String, username: String, password: String, timeoutSeconds: Int): List<XtreamSeriesDto> =
         runCatching {
-            XtreamJsonParser.parseSeriesList(
-                executeGet(buildApiUrl(serverUrl, username, password, "get_series"), timeoutSeconds),
-            )
+            executeGetStream(buildApiUrl(serverUrl, username, password, "get_series"), timeoutSeconds) { reader ->
+                XtreamJsonParser.parseSeriesList(reader)
+            }
         }.getOrDefault(emptyList())
 
     fun fetchSeriesInfo(
@@ -260,6 +262,43 @@ class XtreamApiService @Inject constructor(
         )
         XtreamJsonParser.parseShortEpg(raw)
     }.getOrDefault(emptyList())
+
+    private fun <T> executeGetStream(
+        url: String,
+        timeoutSeconds: Int,
+        consume: (Reader) -> T,
+    ): T {
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", "LiquidTV/1.1 (Android TV)")
+            .get()
+            .build()
+        clientWithTimeout(timeoutSeconds).newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IOException("Server returned HTTP ${response.code}")
+            }
+            val body = response.body ?: throw IOException("Empty response from server")
+            return BufferedReader(body.charStream(), 16 * 1024).use { reader ->
+                reader.mark(1024)
+                var hasNonWhitespace = false
+                var readCount = 0
+                while (readCount < 1024) {
+                    val ch = reader.read()
+                    if (ch == -1) break
+                    readCount++
+                    if (!ch.toChar().isWhitespace()) {
+                        hasNonWhitespace = true
+                        break
+                    }
+                }
+                if (!hasNonWhitespace && readCount < 1024) {
+                    throw IOException("Server returned an empty payload")
+                }
+                reader.reset()
+                consume(reader)
+            }
+        }
+    }
 
     private fun executeGet(url: String, timeoutSeconds: Int): String {
         val request = Request.Builder()

@@ -1,5 +1,6 @@
 package com.liquidtv.app.ui.screens.settings
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
@@ -24,7 +25,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -102,8 +102,8 @@ fun SettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel(),
     updateViewModel: AppUpdateViewModel = hiltViewModel(),
 ) {
-    val uiState by viewModel.uiState.collectAsState()
-    val updateState by updateViewModel.updateState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val updateState by updateViewModel.updateState.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val colors = AppTheme.colors
 
@@ -201,7 +201,7 @@ fun SettingsScreen(
                             contentPadding = PaddingValues(bottom = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 6.dp else 8.dp),
                         ) {
-                            items(SettingsSection.entries, key = { it.name }) { section ->
+                            items(SettingsSection.entries, key = { it.name }, contentType = { "settings_section" }) { section ->
                                 SettingsSectionTab(
                                     section = section,
                                     isSelected = selectedSection == section,
@@ -248,7 +248,7 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             contentPadding = PaddingValues(vertical = 2.dp),
                         ) {
-                            items(SettingsSection.entries, key = { it.name }) { section ->
+                            items(SettingsSection.entries, key = { it.name }, contentType = { "settings_section" }) { section ->
                                 SettingsSectionPill(
                                     section = section,
                                     isSelected = selectedSection == section,
@@ -294,7 +294,7 @@ fun SettingsScreen(
                             modifier = Modifier.heightIn(max = 360.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            items(uiState.categories, key = { it.id }) { cat ->
+                            items(uiState.categories, key = { it.id }, contentType = { "locked_category" }) { cat ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1022,15 +1022,9 @@ private fun ThemeSelectionCard(
     val p = theme.palette
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isFocused) 1.02f else 1f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 420f),
-        label = "theme_card_scale_${theme.id}",
-    )
 
     LiquidGlassSurface(
         modifier = modifier
-            .scale(scale)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .focusable(interactionSource = interactionSource)
             .semantics { selected = isSelected }
@@ -1316,16 +1310,10 @@ private fun SettingItemTile(
     val colors = AppTheme.colors
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isFocused) 1.02f else 1f,
-        animationSpec = spring(dampingRatio = 0.6f, stiffness = 300f),
-        label = "settingScale",
-    )
 
     LiquidGlassSurface(
         modifier = Modifier
             .fillMaxWidth()
-            .scale(scale)
             .clickable(interactionSource, null, onClick = onClick)
             .focusable(interactionSource = interactionSource)
             .let { m -> if (testTag != null) m.testTag(testTag) else m },

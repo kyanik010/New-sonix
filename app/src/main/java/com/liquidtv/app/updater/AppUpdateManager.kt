@@ -215,6 +215,13 @@ class AppUpdateManager @Inject constructor(
         val tempFile = File(updateDir, "liquidtv-v$safeVersion.apk.tmp")
         val apkFile = File(updateDir, "liquidtv-v$safeVersion.apk")
 
+        // Prune stale APK / temp update packages so repeated updates don't bloat cacheDir
+        updateDir.listFiles()?.forEach { existing ->
+            if (existing.name.endsWith(".apk") || existing.name.endsWith(".apk.tmp")) {
+                existing.delete()
+            }
+        }
+
         try {
             if (tempFile.exists()) tempFile.delete()
             if (apkFile.exists()) apkFile.delete()

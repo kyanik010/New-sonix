@@ -29,7 +29,11 @@ import com.liquidtv.app.data.security.LogSanitizer
 import com.liquidtv.app.domain.model.ExternalAudioChannel
 import com.liquidtv.app.domain.model.ExternalAudioStatus
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import okhttp3.OkHttpClient
@@ -89,6 +93,7 @@ class Media3ExternalAudioController @Inject constructor(
 ) : ExternalAudioController {
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _engineState = MutableStateFlow(ExternalAudioEngineState())
     override val engineState: StateFlow<ExternalAudioEngineState> = _engineState.asStateFlow()
 
@@ -278,13 +283,26 @@ class Media3ExternalAudioController @Inject constructor(
     private fun startPlayer(activeGen: Long, channel: ExternalAudioChannel) {
         if (!isCurrentGeneration(activeGen)) return
         val url = channel.streamUrl.trim()
-        try {
-            AudioNetworkSecurityValidator.assertSafeUrl(url)
-        } catch (e: Exception) {
-            failPermanently(activeGen, e.message ?: "رابط مصدر الصوت غير صالح")
-            return
+        ioScope.launch {
+            val validationError = try {
+                AudioNetworkSecurityValidator.assertSafeUrl(url)
+                null
+            } catch (e: Exception) {
+                e
+            }
+            runOnMain {
+                if (!isCurrentGeneration(activeGen)) return@runOnMain
+                if (validationError != null) {
+                    failPermanently(activeGen, validationError.message ?: "رابط مصدر الصوت غير صالح")
+                } else {
+                    startValidatedPlayer(activeGen, channel, url)
+                }
+            }
         }
+    }
 
+    private fun startValidatedPlayer(activeGen: Long, channel: ExternalAudioChannel, url: String) {
+        if (!isCurrentGeneration(activeGen)) return
         try {
             val audioHttpClient = okHttpClient.newBuilder()
                 .connectTimeout(15, TimeUnit.SECONDS)

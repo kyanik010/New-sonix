@@ -102,10 +102,6 @@ class AppUpdateViewModel @Inject constructor(
         _updateState.value = UpdateState.Idle
     }
 
-    fun checkAutoUpdateIfEnabled() {
-        checkAutoUpdateOnLaunch()
-    }
-
     fun setGithubRepo(repo: String) {
         viewModelScope.launch {
             userPreferencesRepository.setGithubRepo(repo)

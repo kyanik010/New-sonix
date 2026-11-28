@@ -44,8 +44,6 @@ interface SubscriptionDao {
     @Query("DELETE FROM subscriptions WHERE id = :subscriptionId")
     suspend fun deleteSubscriptionById(subscriptionId: String)
 
-    @Query("SELECT COUNT(*) FROM subscriptions")
-    fun getSubscriptionCount(): Flow<Int>
 }
 
 @Dao
@@ -53,8 +51,14 @@ interface ChannelDao {
     @Query("SELECT * FROM channels WHERE subscriptionId = :subscriptionId AND mediaType = 'LIVE' ORDER BY COALESCE(channelNumber, 999999), name ASC")
     fun getLiveChannels(subscriptionId: String): Flow<List<ChannelEntity>>
 
+    @Query("SELECT * FROM channels WHERE subscriptionId = :subscriptionId AND mediaType = 'LIVE' ORDER BY COALESCE(channelNumber, 999999), name ASC LIMIT :limit")
+    fun getLiveChannelsLimited(subscriptionId: String, limit: Int): Flow<List<ChannelEntity>>
+
     @Query("SELECT * FROM channels WHERE subscriptionId = :subscriptionId AND mediaType = 'MOVIE' ORDER BY name ASC")
     fun getMovies(subscriptionId: String): Flow<List<ChannelEntity>>
+
+    @Query("SELECT * FROM channels WHERE subscriptionId = :subscriptionId AND mediaType = 'MOVIE' ORDER BY name ASC LIMIT :limit")
+    fun getMoviesLimited(subscriptionId: String, limit: Int): Flow<List<ChannelEntity>>
 
     @Query("SELECT * FROM channels WHERE subscriptionId = :subscriptionId ORDER BY name ASC")
     fun getAllChannels(subscriptionId: String): Flow<List<ChannelEntity>>
@@ -135,17 +139,17 @@ interface ChannelDao {
     @Upsert
     suspend fun upsertChannels(channels: List<ChannelEntity>)
 
-    @Upsert
-    suspend fun upsertChannel(channel: ChannelEntity)
-
     @Query("DELETE FROM channels WHERE subscriptionId = :subscriptionId")
     suspend fun deleteChannelsForSubscription(subscriptionId: String)
 
     @Query("DELETE FROM channels WHERE subscriptionId = :subscriptionId AND mediaType = :mediaType")
     suspend fun deleteChannelsForSubscriptionByType(subscriptionId: String, mediaType: String)
 
-    @Query("SELECT COUNT(*) FROM channels WHERE subscriptionId = :subscriptionId AND mediaType = :mediaType")
-    fun getChannelCountByType(subscriptionId: String, mediaType: String): Flow<Int>
+    suspend fun insertChannelsChunked(channels: List<ChannelEntity>) {
+        channels.chunked(500).forEach { chunk ->
+            upsertChannels(chunk)
+        }
+    }
 
     @Transaction
     suspend fun replaceChannelsAtomically(
@@ -158,9 +162,7 @@ interface ChannelDao {
         } else {
             deleteChannelsForSubscription(subscriptionId)
         }
-        newChannels.chunked(500).forEach { chunk ->
-            upsertChannels(chunk)
-        }
+        insertChannelsChunked(newChannels)
     }
 }
 
@@ -169,8 +171,11 @@ interface SeriesDao {
     @Query("SELECT * FROM series WHERE subscriptionId = :subscriptionId ORDER BY name ASC")
     fun getSeries(subscriptionId: String): Flow<List<SeriesEntity>>
 
-    @Query("SELECT * FROM series WHERE subscriptionId = :subscriptionId AND categoryName = :category ORDER BY name ASC")
-    fun getSeriesByCategory(subscriptionId: String, category: String): Flow<List<SeriesEntity>>
+    @Query("SELECT * FROM series WHERE subscriptionId = :subscriptionId ORDER BY name ASC LIMIT :limit")
+    fun getSeriesLimited(subscriptionId: String, limit: Int): Flow<List<SeriesEntity>>
+
+    @Query("SELECT categoryName AS groupTitle, COUNT(*) AS count FROM series WHERE subscriptionId = :subscriptionId AND categoryName IS NOT NULL AND categoryName != '' GROUP BY categoryName ORDER BY count DESC")
+    fun getSeriesCategoryCounts(subscriptionId: String): Flow<List<CategoryCount>>
 
     @Query("SELECT * FROM series WHERE subscriptionId = :subscriptionId AND name LIKE '%' || :query || '%' ORDER BY name ASC LIMIT 100")
     fun searchSeries(subscriptionId: String, query: String): Flow<List<SeriesEntity>>
@@ -248,7 +253,7 @@ interface CategoryDao {
     @Query("SELECT name FROM categories WHERE subscriptionId = :subscriptionId AND isLocked = 1")
     fun getLockedCategoryNames(subscriptionId: String): Flow<List<String>>
 
-    @Query("UPDATE categories SET isLocked = :locked WHERE subscriptionId = :subscriptionId AND name = :categoryName")
+    @Query("UPDATE categories SET isLocked = :locked WHERE subscriptionId = :subscriptionId AND LOWER(TRIM(name)) = LOWER(TRIM(:categoryName))")
     suspend fun setCategoryLocked(subscriptionId: String, categoryName: String, locked: Boolean)
 
     @Upsert
@@ -284,8 +289,6 @@ interface WatchHistoryDao {
     @Query("DELETE FROM watch_history")
     suspend fun clearHistory()
 
-    @Query("DELETE FROM watch_history WHERE channelId = :channelId")
-    suspend fun removeChannelHistory(channelId: String)
 }
 
 @Dao
@@ -313,9 +316,6 @@ interface EpgDao {
         """,
     )
     fun observeCurrentAndNext(subscriptionId: String, channelTvgId: String, nowMs: Long): Flow<List<EpgProgramEntity>>
-
-    @Query("SELECT COUNT(*) FROM epg_programs WHERE subscriptionId = :subscriptionId")
-    suspend fun getEpgCount(subscriptionId: String): Int
 
     @Insert
     suspend fun insertPrograms(programs: List<EpgProgramEntity>)

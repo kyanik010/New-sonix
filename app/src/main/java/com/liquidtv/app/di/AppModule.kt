@@ -13,6 +13,7 @@ import com.liquidtv.app.data.security.CredentialCrypto
 import com.liquidtv.app.data.security.LogSanitizer
 import com.liquidtv.app.data.sonix.HttpSonixControlApi
 import com.liquidtv.app.data.sonix.SonixControlApi
+import com.liquidtv.app.BuildConfig
 import com.liquidtv.app.data.audio.DefaultExternalAudioCatalogRepository
 import com.liquidtv.app.data.audio.ExternalAudioCatalogRepository
 import com.liquidtv.app.data.sonix.SonixControlRepositoryImpl
@@ -31,8 +32,6 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
-import retrofit2.Retrofit
-import retrofit2.converter.scalars.ScalarsConverterFactory
 import java.util.concurrent.TimeUnit
 import javax.inject.Singleton
 
@@ -76,36 +75,33 @@ object NetworkModule {
     @Provides
     @Singleton
     fun provideOkHttpClient(): OkHttpClient {
-        val safeLogger = HttpLoggingInterceptor { message ->
-            android.util.Log.d("LiquidHttp", LogSanitizer.sanitizeUrl(message))
-        }.apply {
-            level = HttpLoggingInterceptor.Level.BASIC
-        }
-        return OkHttpClient.Builder()
+        val builder = OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
-            .addInterceptor(safeLogger)
+
+        if (BuildConfig.DEBUG) {
+            val safeLogger = HttpLoggingInterceptor { message ->
+                android.util.Log.d("LiquidHttp", LogSanitizer.sanitizeUrl(message))
+            }.apply {
+                level = HttpLoggingInterceptor.Level.BASIC
+            }
+            builder.addInterceptor(safeLogger)
+        }
+
+        return builder
             .addInterceptor { chain ->
                 val req = chain.request()
-                val builder = req.newBuilder()
+                val reqBuilder = req.newBuilder()
                 if (req.header("User-Agent") == null) {
-                    builder.header("User-Agent", "LiquidTV/1.1 (Android TV)")
+                    reqBuilder.header("User-Agent", "LiquidTV/1.1 (Android TV)")
                 }
-                chain.proceed(builder.build())
+                chain.proceed(reqBuilder.build())
             }
             .build()
     }
-
-    @Provides
-    @Singleton
-    fun provideRetrofit(okHttpClient: OkHttpClient): Retrofit = Retrofit.Builder()
-        .baseUrl("http://localhost/")
-        .client(okHttpClient)
-        .addConverterFactory(ScalarsConverterFactory.create())
-        .build()
 }
 
 @Module

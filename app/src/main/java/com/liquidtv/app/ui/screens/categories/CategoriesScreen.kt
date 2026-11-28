@@ -1,5 +1,6 @@
 package com.liquidtv.app.ui.screens.categories
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -44,7 +45,7 @@ fun CategoriesScreen(
     onCountriesClick: () -> Unit = {},
     viewModel: CategoriesViewModel = hiltViewModel(),
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
 
     var pendingProtectedCategory by remember { mutableStateOf<Category?>(null) }
@@ -149,7 +150,7 @@ fun CategoriesScreen(
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        items(uiState.categories, key = { it.id }) { category ->
+                        items(uiState.categories, key = { it.id }, contentType = { "category_card" }) { category ->
                             val isLocked = viewModel.isCategoryLocked(category)
                             CategoryGridTile(
                                 category = category,

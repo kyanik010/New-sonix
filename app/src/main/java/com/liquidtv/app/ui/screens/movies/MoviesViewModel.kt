@@ -8,6 +8,7 @@ import com.liquidtv.app.domain.model.MediaType
 import com.liquidtv.app.domain.repository.ChannelRepository
 import com.liquidtv.app.domain.repository.UserPreferencesRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -63,7 +64,7 @@ class MoviesViewModel @Inject constructor(
             isLoading = false,
             error = null,
         )
-    }.catch { throwable ->
+    }.flowOn(Dispatchers.Default).catch { throwable ->
         emit(
             MoviesUiState(
                 isLoading = false,

@@ -12,6 +12,7 @@ import com.liquidtv.app.domain.model.SortOrder
 import com.liquidtv.app.domain.repository.ChannelRepository
 import com.liquidtv.app.domain.repository.UserPreferencesRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -56,17 +57,22 @@ class LiveTVViewModel @Inject constructor(
     private val _selectedChannelId = MutableStateFlow<String?>(null)
     private val _shortEpgOverride = MutableStateFlow<Pair<String, ChannelEpgSummary>?>(null)
 
-    private val baseStateFlow: Flow<LiveTVUiState> = combine(
+    private data class FilteredCatalogSnapshot(
+        val channels: List<Channel>,
+        val categories: List<Category>,
+        val totalChannelsCount: Int,
+        val favoritesCount: Int,
+        val filter: ChannelFilter,
+    )
+
+    // Decoupled from _selectedChannelId so D-pad channel focus/browsing never re-filters or re-sorts the catalog
+    private val filteredCatalogFlow: Flow<FilteredCatalogSnapshot> = combine(
         channelRepository.getAllChannels(),
         channelRepository.getAllCategories(MediaType.LIVE),
         _filter,
-        _viewMode,
-        combine(
-            channelRepository.getLockedCategoryNames(),
-            userPreferencesRepository.userPreferences,
-            _selectedChannelId,
-        ) { locked, prefs, selectedId -> Triple(locked, prefs, selectedId) },
-    ) { allChannels, allCategories, filter, viewMode, (lockedCategories, prefs, selectedId) ->
+        channelRepository.getLockedCategoryNames(),
+        userPreferencesRepository.userPreferences,
+    ) { allChannels, allCategories, filter, lockedCategories, prefs ->
         val enforceLock = prefs.parentalControlEnabled &&
             prefs.hasParentalPin &&
             lockedCategories.isNotEmpty()
@@ -89,15 +95,29 @@ class LiveTVViewModel @Inject constructor(
         }
 
         val filtered = applyFilter(unlockedChannels, filter)
-        val activeChannel = filtered.firstOrNull { it.id == selectedId } ?: filtered.firstOrNull()
 
-        LiveTVUiState(
+        FilteredCatalogSnapshot(
             channels = filtered,
             categories = visibleCategories,
             totalChannelsCount = unlockedChannels.size,
             favoritesCount = unlockedChannels.count { it.isFavorite },
-            selectedChannel = activeChannel,
             filter = filter,
+        )
+    }.flowOn(Dispatchers.Default).distinctUntilChanged()
+
+    private val baseStateFlow: Flow<LiveTVUiState> = combine(
+        filteredCatalogFlow,
+        _viewMode,
+        _selectedChannelId,
+    ) { catalog, viewMode, selectedId ->
+        val activeChannel = catalog.channels.firstOrNull { it.id == selectedId } ?: catalog.channels.firstOrNull()
+        LiveTVUiState(
+            channels = catalog.channels,
+            categories = catalog.categories,
+            totalChannelsCount = catalog.totalChannelsCount,
+            favoritesCount = catalog.favoritesCount,
+            selectedChannel = activeChannel,
+            filter = catalog.filter,
             isLoading = false,
             viewMode = viewMode,
         )

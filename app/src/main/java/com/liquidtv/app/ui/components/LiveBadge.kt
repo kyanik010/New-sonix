@@ -15,9 +15,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -35,7 +35,7 @@ import com.liquidtv.app.ui.theme.LiquidTypography
 fun LiveBadge(modifier: Modifier = Modifier) {
     val colors = AppTheme.colors
     val infiniteTransition = rememberInfiniteTransition(label = "livePulse")
-    val dotAlpha by infiniteTransition.animateFloat(
+    val dotAlphaState = infiniteTransition.animateFloat(
         initialValue = 1f,
         targetValue = 0.35f,
         animationSpec = infiniteRepeatable(
@@ -44,18 +44,19 @@ fun LiveBadge(modifier: Modifier = Modifier) {
         ),
         label = "liveDotAlpha",
     )
+    val badgeBrush = remember(colors.danger) {
+        Brush.horizontalGradient(
+            listOf(
+                colors.danger.copy(alpha = 0.94f),
+                colors.danger.copy(alpha = 0.84f),
+            )
+        )
+    }
 
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(50))
-            .background(
-                Brush.horizontalGradient(
-                    listOf(
-                        colors.danger.copy(alpha = 0.94f),
-                        colors.danger.copy(alpha = 0.84f),
-                    )
-                )
-            )
+            .background(badgeBrush)
             .border(0.8.dp, colors.onDanger.copy(alpha = 0.35f), RoundedCornerShape(50))
             .padding(horizontal = 7.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center,
@@ -67,8 +68,9 @@ fun LiveBadge(modifier: Modifier = Modifier) {
             Box(
                 modifier = Modifier
                     .size(6.dp)
+                    .graphicsLayer { alpha = dotAlphaState.value }
                     .clip(CircleShape)
-                    .background(colors.onDanger.copy(alpha = dotAlpha)),
+                    .background(colors.onDanger),
             )
 
             Text(
@@ -101,7 +103,7 @@ fun TVFocusIndicator(
         animationSpec = tween(durationMillis = 180),
         label = "focusRingAlpha",
     )
-    val animatedScale by animateFloatAsState(
+    val animatedScaleState = animateFloatAsState(
         targetValue = if (isFocused) 1.04f else 1f,
         animationSpec = spring(dampingRatio = 0.7f, stiffness = 380f),
         label = "focusRingScale",
@@ -109,7 +111,11 @@ fun TVFocusIndicator(
 
     Box(
         modifier = modifier
-            .scale(animatedScale)
+            .graphicsLayer {
+                val s = animatedScaleState.value
+                scaleX = s
+                scaleY = s
+            }
             .focusable(interactionSource = interactionSource)
             .then(
                 if (isFocused) {

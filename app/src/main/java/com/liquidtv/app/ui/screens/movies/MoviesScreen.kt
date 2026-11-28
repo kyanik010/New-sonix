@@ -1,5 +1,6 @@
 package com.liquidtv.app.ui.screens.movies
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -44,7 +45,7 @@ fun MoviesScreen(
     onMovieClick: (String) -> Unit,
     viewModel: MoviesViewModel = hiltViewModel(),
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var showCategoriesSheet by remember { mutableStateOf(false) }
 
     AppBackground(modifier = Modifier.fillMaxSize()) {
@@ -158,7 +159,7 @@ fun MoviesScreen(
                                 onClick = { viewModel.selectFavoritesOnly() },
                             )
                         }
-                        items(uiState.categories, key = { it.id }) { cat ->
+                        items(uiState.categories, key = { it.id }, contentType = { "movie_category_pill" }) { cat ->
                             MovieFilterPill(
                                 label = "${cat.name} (${cat.channelCount})",
                                 selected = !uiState.favoritesOnly && uiState.selectedCategory.equals(cat.name, ignoreCase = true),
@@ -289,7 +290,7 @@ fun MoviesScreen(
                                 },
                             )
                         }
-                        items(uiState.categories, key = { it.id }) { cat ->
+                        items(uiState.categories, key = { it.id }, contentType = { "movie_category_pill" }) { cat ->
                             MovieSidebarRow(
                                 label = cat.name,
                                 count = cat.channelCount,
@@ -365,7 +366,7 @@ private fun MoviesCategoriesSidebar(
                         onClick = onSelectFavorites,
                     )
                 }
-                items(categories, key = { it.id }) { cat ->
+                items(categories, key = { it.id }, contentType = { "movie_sidebar_cat" }) { cat ->
                     MovieSidebarRow(
                         label = cat.name,
                         count = cat.channelCount,
@@ -474,7 +475,7 @@ private fun MoviesGridArea(
         verticalArrangement = Arrangement.spacedBy(gridGap),
         modifier = modifier.testTag("movies_grid"),
     ) {
-        items(movies, key = { it.id }) { movie ->
+        items(movies, key = { it.id }, contentType = { "movie_poster" }) { movie ->
             MovieCinemaPosterCard(
                 movie = movie,
                 compactHeight = compactHeight,

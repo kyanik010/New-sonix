@@ -1,5 +1,6 @@
 package com.liquidtv.app.ui.screens.series
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -51,7 +52,7 @@ fun SeriesDetailScreen(
     onBack: () -> Unit,
     viewModel: SeriesDetailViewModel = hiltViewModel(),
 ) {
-    val state by viewModel.uiState.collectAsState()
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
 
     BackHandler { onBack() }
 
@@ -155,7 +156,7 @@ fun SeriesDetailScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier.testTag("seasons_row"),
                             ) {
-                                items(state.seasons, key = { it.seasonNumber }) { season ->
+                                items(state.seasons, key = { it.seasonNumber }, contentType = { "season_chip" }) { season ->
                                     SeasonGlassCard(
                                         season = season,
                                         isSelected = season.seasonNumber == state.selectedSeason,
@@ -233,7 +234,7 @@ fun SeriesDetailScreen(
                         }
                     }
                 } else {
-                    items(state.currentSeasonEpisodes, key = { it.id }) { ep ->
+                    items(state.currentSeasonEpisodes, key = { it.id }, contentType = { "episode_row" }) { ep ->
                         EpisodeCinemaRowCard(
                             episode = ep,
                             seriesCoverUrl = state.series?.coverUrl,

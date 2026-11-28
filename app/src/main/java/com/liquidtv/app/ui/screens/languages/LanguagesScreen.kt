@@ -1,5 +1,6 @@
 package com.liquidtv.app.ui.screens.languages
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,7 +38,7 @@ fun LanguagesScreen(
     onLanguageClick: (String) -> Unit,
     viewModel: LanguagesViewModel = hiltViewModel(),
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val colors = AppTheme.colors
 
     AppBackground(modifier = Modifier.fillMaxSize()) {
@@ -121,7 +122,7 @@ fun LanguagesScreen(
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        items(uiState.languages, key = { it.name }) { lang ->
+                        items(uiState.languages, key = { it.name }, contentType = { "language_card" }) { lang ->
                             LanguageGridTile(
                                 language = lang,
                                 onClick = { onLanguageClick(lang.name) },

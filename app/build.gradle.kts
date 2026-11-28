@@ -49,8 +49,9 @@ android {
 
   buildTypes {
     release {
-      isCrunchPngs = false
-      isMinifyEnabled = false
+      isCrunchPngs = true
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
@@ -86,7 +87,6 @@ kotlin {
   compilerOptions {
     freeCompilerArgs.addAll(
       "-opt-in=androidx.compose.material3.ExperimentalMaterial3Api",
-      "-opt-in=androidx.tv.material3.ExperimentalTvMaterial3Api",
       "-opt-in=androidx.compose.animation.ExperimentalAnimationApi",
       "-opt-in=androidx.compose.foundation.ExperimentalFoundationApi",
       "-opt-in=kotlinx.coroutines.ExperimentalCoroutinesApi",
@@ -131,7 +131,7 @@ dependencies {
   implementation(libs.androidx.navigation.compose)
   implementation(libs.androidx.room.ktx)
   implementation(libs.androidx.room.runtime)
-  implementation(libs.androidx.tv.material)
+  // implementation(libs.androidx.tv.material)
 
   // Media3 / ExoPlayer
   implementation(libs.androidx.media3.exoplayer)
@@ -151,7 +151,7 @@ dependencies {
   "ksp"(libs.androidx.hilt.compiler)
 
   implementation(libs.coil.compose)
-  implementation(libs.converter.scalars)
+  // implementation(libs.converter.scalars)
   // implementation(libs.converter.moshi)
   // implementation(libs.firebase.ai)
   // implementation(libs.firebase.appcheck.recaptcha)
@@ -164,7 +164,7 @@ dependencies {
   // implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
   // implementation(libs.play.services.location)
-  implementation(libs.retrofit)
+  // implementation(libs.retrofit)
 
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)

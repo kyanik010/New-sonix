@@ -101,10 +101,6 @@ fun localizedSubscriptionStatusAr(status: SubscriptionStatus): String = when (st
     SubscriptionStatus.DISCONNECTED -> "غير متصل"
 }
 
-fun localizedSubscriptionTypeAr(type: SubscriptionType): String = when (type) {
-    SubscriptionType.XTREAM -> "سيرفر بث"
-}
-
 fun localizedSubscriptionOriginAr(origin: SubscriptionOrigin): String = when (origin) {
     SubscriptionOrigin.NORMAL_URL -> "URL عادي"
     SubscriptionOrigin.PANEL_SERVER -> "سيرفر مخصص"

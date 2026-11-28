@@ -1,5 +1,6 @@
 package com.liquidtv.app.ui.screens.countries
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -34,7 +35,7 @@ fun CountriesScreen(
     onCountryClick: (String) -> Unit,
     viewModel: CountriesViewModel = hiltViewModel(),
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val colors = AppTheme.colors
 
     AppBackground(modifier = Modifier.fillMaxSize()) {
@@ -118,7 +119,7 @@ fun CountriesScreen(
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        items(uiState.countries, key = { it.name }) { country ->
+                        items(uiState.countries, key = { it.name }, contentType = { "country_card" }) { country ->
                             CountryGridTile(
                                 country = country,
                                 onClick = { onCountryClick(country.name) },

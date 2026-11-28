@@ -1,5 +1,6 @@
 package com.liquidtv.app.ui.screens.series
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -44,7 +45,7 @@ fun SeriesScreen(
     onSeriesClick: (String) -> Unit,
     viewModel: SeriesViewModel = hiltViewModel(),
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var showCategoriesSheet by remember { mutableStateOf(false) }
 
     AppBackground(modifier = Modifier.fillMaxSize()) {
@@ -158,7 +159,7 @@ fun SeriesScreen(
                                 onClick = { viewModel.selectFavoritesOnly() },
                             )
                         }
-                        items(uiState.categories, key = { it.id }) { cat ->
+                        items(uiState.categories, key = { it.id }, contentType = { "series_category_pill" }) { cat ->
                             SeriesFilterPill(
                                 label = "${cat.name} (${cat.channelCount})",
                                 selected = !uiState.favoritesOnly && uiState.selectedCategory.equals(cat.name, ignoreCase = true),
@@ -289,7 +290,7 @@ fun SeriesScreen(
                                 },
                             )
                         }
-                        items(uiState.categories, key = { it.id }) { cat ->
+                        items(uiState.categories, key = { it.id }, contentType = { "series_category_pill" }) { cat ->
                             SeriesSidebarRow(
                                 label = cat.name,
                                 count = cat.channelCount,
@@ -365,7 +366,7 @@ private fun SeriesCategoriesSidebar(
                         onClick = onSelectFavorites,
                     )
                 }
-                items(categories, key = { it.id }) { cat ->
+                items(categories, key = { it.id }, contentType = { "series_sidebar_cat" }) { cat ->
                     SeriesSidebarRow(
                         label = cat.name,
                         count = cat.channelCount,
@@ -474,7 +475,7 @@ private fun SeriesGridArea(
         verticalArrangement = Arrangement.spacedBy(gridGap),
         modifier = modifier.testTag("series_grid"),
     ) {
-        items(seriesList, key = { it.id }) { series ->
+        items(seriesList, key = { it.id }, contentType = { "series_poster" }) { series ->
             SeriesCinemaPosterCard(
                 series = series,
                 compactHeight = compactHeight,

@@ -42,6 +42,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.guava.await
@@ -117,6 +118,7 @@ class PlayerViewModel @Inject constructor(
     private var retryJob: Job? = null
     private var progressJob: Job? = null
     private var subtitleSyncJob: Job? = null
+    private var loadItemJob: Job? = null
     private var epgJob: Job? = null
     private var externalAudioCatalogJob: Job? = null
     @Volatile
@@ -230,7 +232,7 @@ class PlayerViewModel @Inject constructor(
                 controller.addListener(playerListener)
                 _boundPlayer.value = controller
                 startProgressLoop()
-                startSubtitleSyncLoop()
+                syncSubtitleLoopState()
                 pendingStartRequest?.invoke()
                 pendingStartRequest = null
             } catch (e: Exception) {
@@ -254,7 +256,7 @@ class PlayerViewModel @Inject constructor(
         activePlayer = player
         player.addListener(playerListener)
         _boundPlayer.value = player
-        startSubtitleSyncLoop()
+        syncSubtitleLoopState()
         refreshActiveSubtitleCue()
     }
 
@@ -313,7 +315,7 @@ class PlayerViewModel @Inject constructor(
 
     private fun observeChannelsAndPreferences() {
         viewModelScope.launch {
-            channelRepository.getAllChannels().collect { channels ->
+            channelRepository.getAllChannels().distinctUntilChanged().collect { channels ->
                 val currentId = _state.value.channel?.id
                 val index = channels.indexOfFirst { it.id == currentId }
                 _state.update {
@@ -348,6 +350,7 @@ class PlayerViewModel @Inject constructor(
         if (activeItemKey == key && !_state.value.isError && lastSubmittedUrl != null) {
             return
         }
+        loadItemJob?.cancel()
         retryJob?.cancel()
         epgJob?.cancel()
         activeItemKey = key
@@ -355,7 +358,7 @@ class PlayerViewModel @Inject constructor(
         resetExternalSubtitlesForNewItem()
         detachExternalAudio()
 
-        viewModelScope.launch {
+        loadItemJob = viewModelScope.launch {
             when (mediaType) {
                 MediaType.SERIES_EPISODE -> {
                     val episode = channelRepository.getEpisodeById(itemId)
@@ -466,6 +469,7 @@ class PlayerViewModel @Inject constructor(
 
     private fun resetExternalSubtitlesForNewItem() {
         externalSubtitleEngine.clear()
+        syncSubtitleLoopState()
         _state.update {
             it.copy(
                 subtitleSearchResults = emptyList(),
@@ -718,6 +722,7 @@ class PlayerViewModel @Inject constructor(
                 )
             }
         }
+        syncSubtitleLoopState()
     }
 
     fun setSubtitleSearchLanguage(languageCode: String) {
@@ -892,6 +897,9 @@ class PlayerViewModel @Inject constructor(
     }
 
     @VisibleForTesting
+    internal fun isSubtitleSyncLoopActiveForTesting(): Boolean = subtitleSyncJob?.isActive == true
+
+    @VisibleForTesting
     internal fun activateLoadedSubtitleZeroReload(loaded: LoadedExternalSubtitle) {
         externalSubtitleEngine.setLoadedSubtitles(
             cues = loaded.cues,
@@ -912,6 +920,7 @@ class PlayerViewModel @Inject constructor(
                 externalSubtitleError = null,
             )
         }
+        syncSubtitleLoopState()
     }
 
     fun toggleExternalSubtitles() {
@@ -935,6 +944,7 @@ class PlayerViewModel @Inject constructor(
                 activeExternalCueText = cue,
             )
         }
+        syncSubtitleLoopState()
     }
 
     fun updateSubtitleStyle(transform: (SubtitleStyleSettings) -> SubtitleStyleSettings) {
@@ -1064,10 +1074,6 @@ class PlayerViewModel @Inject constructor(
         _state.update {
             it.copy(externalAudio = it.externalAudio.copy(isSheetVisible = false))
         }
-    }
-
-    fun refreshExternalAudioCatalog() {
-        syncExternalAudioCatalog(forceRefresh = true)
     }
 
     fun syncExternalAudioCatalog(forceRefresh: Boolean = true) {
@@ -1316,6 +1322,7 @@ class PlayerViewModel @Inject constructor(
     fun hideControls() = _state.update { it.copy(showControls = false) }
 
     fun stopAndExit() {
+        loadItemJob?.cancel()
         retryJob?.cancel()
         progressJob?.cancel()
         subtitleSyncJob?.cancel()
@@ -1357,18 +1364,26 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    private fun startSubtitleSyncLoop() {
-        subtitleSyncJob?.cancel()
+    private fun syncSubtitleLoopState() {
+        val shouldPoll = activePlayer != null &&
+            externalSubtitleEngine.isEnabled &&
+            externalSubtitleEngine.hasLoadedTrack()
+        if (!shouldPoll) {
+            subtitleSyncJob?.cancel()
+            subtitleSyncJob = null
+            return
+        }
+        if (subtitleSyncJob?.isActive == true) return
         subtitleSyncJob = viewModelScope.launch {
             while (isActive) {
                 val controller = activePlayer
-                if (controller != null && externalSubtitleEngine.isEnabled && externalSubtitleEngine.hasLoadedTrack()) {
-                    refreshActiveSubtitleCue(controller.currentPosition)
-                    delay(if (controller.isPlaying) 100L else 250L)
-                } else {
-                    delay(250L)
+                if (controller == null || !externalSubtitleEngine.isEnabled || !externalSubtitleEngine.hasLoadedTrack()) {
+                    break
                 }
+                refreshActiveSubtitleCue(controller.currentPosition)
+                delay(if (controller.isPlaying) 100L else 250L)
             }
+            subtitleSyncJob = null
         }
     }
 
@@ -1384,6 +1399,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     override fun onCleared() {
+        loadItemJob?.cancel()
         retryJob?.cancel()
         progressJob?.cancel()
         subtitleSyncJob?.cancel()

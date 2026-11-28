@@ -1,5 +1,6 @@
 package com.liquidtv.app.ui
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
@@ -38,9 +39,9 @@ fun LiquidTVApp(
     updateViewModel: AppUpdateViewModel = hiltViewModel(),
     splashDurationMs: Long = SONIX_SPLASH_TOTAL_DURATION_MS,
 ) {
-    val rootState by startupViewModel.rootState.collectAsState()
-    val isSplashFinished by startupViewModel.isSplashFinished.collectAsState()
-    val updateState by updateViewModel.updateState.collectAsState()
+    val rootState by startupViewModel.rootState.collectAsStateWithLifecycle()
+    val isSplashFinished by startupViewModel.isSplashFinished.collectAsStateWithLifecycle()
+    val updateState by updateViewModel.updateState.collectAsStateWithLifecycle()
     val lastInteractionMs = remember { mutableLongStateOf(System.currentTimeMillis()) }
     var splashFadeStarted by remember { mutableStateOf(false) }
 

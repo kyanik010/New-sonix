@@ -36,16 +36,34 @@ class ChannelRepositoryImpl @Inject constructor(
             else channelDao.getLiveChannels(subId).map { list -> list.map { it.toDomain() } }
         }
 
+    override fun getLiveChannelsPreview(limit: Int): Flow<List<Channel>> =
+        activeSubIdFlow().flatMapLatest { subId ->
+            if (subId == null) flowOf(emptyList())
+            else channelDao.getLiveChannelsLimited(subId, limit).map { list -> list.map { it.toDomain() } }
+        }
+
     override fun getMovies(): Flow<List<Channel>> =
         activeSubIdFlow().flatMapLatest { subId ->
             if (subId == null) flowOf(emptyList())
             else channelDao.getMovies(subId).map { list -> list.map { it.toDomain() } }
         }
 
+    override fun getMoviesPreview(limit: Int): Flow<List<Channel>> =
+        activeSubIdFlow().flatMapLatest { subId ->
+            if (subId == null) flowOf(emptyList())
+            else channelDao.getMoviesLimited(subId, limit).map { list -> list.map { it.toDomain() } }
+        }
+
     override fun getSeries(): Flow<List<SeriesItem>> =
         activeSubIdFlow().flatMapLatest { subId ->
             if (subId == null) flowOf(emptyList())
             else seriesDao.getSeries(subId).map { list -> list.map { it.toDomain() } }
+        }
+
+    override fun getSeriesPreview(limit: Int): Flow<List<SeriesItem>> =
+        activeSubIdFlow().flatMapLatest { subId ->
+            if (subId == null) flowOf(emptyList())
+            else seriesDao.getSeriesLimited(subId, limit).map { list -> list.map { it.toDomain() } }
         }
 
     override fun getSeriesById(seriesId: String): Flow<SeriesItem?> =
@@ -171,18 +189,18 @@ class ChannelRepositoryImpl @Inject constructor(
             if (subId == null) flowOf(emptyList())
             else if (mediaType == MediaType.SERIES_EPISODE) {
                 combine(
-                    seriesDao.getSeries(subId),
+                    seriesDao.getSeriesCategoryCounts(subId),
                     categoryDao.getCategories(subId, MediaType.SERIES_EPISODE.name),
                     categoryDao.getLockedCategoryNames(subId),
-                ) { seriesList, categoryEntities, locked ->
+                ) { seriesCounts, categoryEntities, locked ->
                     val lockedSet = locked.map { it.trim().lowercase() }.toSet()
                     val countByName = mutableMapOf<String, Int>()
                     val displayNameByKey = mutableMapOf<String, String>()
-                    for (item in seriesList) {
-                        val rawName = item.categoryName?.trim().orEmpty()
+                    for (row in seriesCounts) {
+                        val rawName = row.groupTitle.trim()
                         if (rawName.isNotEmpty()) {
                             val key = rawName.lowercase()
-                            countByName[key] = (countByName[key] ?: 0) + 1
+                            countByName[key] = (countByName[key] ?: 0) + row.count
                             displayNameByKey.putIfAbsent(key, rawName)
                         }
                     }
@@ -230,16 +248,17 @@ class ChannelRepositoryImpl @Inject constructor(
                     channelDao.getCategoriesWithCount(subId, mediaType.name),
                     categoryDao.getLockedCategoryNames(subId),
                 ) { counts, locked ->
-                    val lockedSet = locked.toSet()
+                    val lockedSet = locked.map { it.trim().lowercase() }.toSet()
                     counts.map { row ->
+                        val key = row.groupTitle.trim().lowercase()
                         Category(
-                            id = "${subId}_${mediaType.name}_${row.groupTitle.lowercase()}",
+                            id = "${subId}_${mediaType.name}_$key",
                             subscriptionId = subId,
                             contentType = mediaType,
                             name = row.groupTitle,
                             channelCount = row.count,
                             iconName = categoryIconName(row.groupTitle),
-                            isLocked = row.groupTitle in lockedSet,
+                            isLocked = key in lockedSet,
                         )
                     }
                 }
@@ -281,7 +300,7 @@ class ChannelRepositoryImpl @Inject constructor(
     override fun getLockedCategoryNames(): Flow<Set<String>> =
         activeSubIdFlow().flatMapLatest { subId ->
             if (subId == null) flowOf(emptySet())
-            else categoryDao.getLockedCategoryNames(subId).map { it.toSet() }
+            else categoryDao.getLockedCategoryNames(subId).map { list -> list.map { it.trim().lowercase() }.toSet() }
         }
 
     override suspend fun setCategoryLocked(categoryName: String, locked: Boolean) {
@@ -347,8 +366,9 @@ class ChannelRepositoryImpl @Inject constructor(
 
     override fun observeChannelEpg(channel: Channel): Flow<ChannelEpgSummary> {
         val tvgKey = channel.tvgId?.takeIf { it.isNotBlank() } ?: return flowOf(ChannelEpgSummary())
-        val now = System.currentTimeMillis()
-        return epgDao.observeCurrentAndNext(channel.subscriptionId, tvgKey, now).map { list ->
+        val queryStartMs = System.currentTimeMillis()
+        return epgDao.observeCurrentAndNext(channel.subscriptionId, tvgKey, queryStartMs).map { list ->
+            val now = System.currentTimeMillis()
             val current = list.firstOrNull { it.startTimeMs <= now && it.endTimeMs > now }
             val next = list.firstOrNull { it.startTimeMs > now }
             ChannelEpgSummary(
@@ -417,9 +437,10 @@ class ChannelRepositoryImpl @Inject constructor(
     override fun getPlaylistInfo(): Flow<PlaylistInfo> = subscriptionRepository.syncInfo
 
     private fun ChannelEntity.toDomain(): Channel {
-        val headers = if (!httpHeadersJson.isNullOrBlank()) {
+        val rawHeadersJson = httpHeadersJson
+        val headers = if (!rawHeadersJson.isNullOrBlank()) {
             runCatching {
-                val json = JSONObject(httpHeadersJson)
+                val json = JSONObject(rawHeadersJson)
                 buildMap {
                     val keys = json.keys()
                     while (keys.hasNext()) {

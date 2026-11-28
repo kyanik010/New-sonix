@@ -1,5 +1,6 @@
 package com.liquidtv.app.ui.screens.livetv
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -59,7 +60,7 @@ fun LiveTVScreen(
     onChannelClick: (String) -> Unit,
     viewModel: LiveTVViewModel = hiltViewModel(),
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var showCategoriesSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(filterCategory, filterLanguage, filterCountry) {
@@ -219,7 +220,7 @@ fun LiveTVScreen(
                                 onClick = { viewModel.selectFavoritesFilter() },
                             )
                         }
-                        items(uiState.categories.take(12), key = { it.id }) { cat ->
+                        items(uiState.categories.take(12), key = { it.id }, contentType = { "category_pill" }) { cat ->
                             CompactFilterChip(
                                 label = "${cat.name} (${cat.channelCount})",
                                 selected = uiState.filter.category.equals(cat.name, ignoreCase = true),
@@ -308,7 +309,7 @@ fun LiveTVScreen(
                                 },
                             )
                         }
-                        items(uiState.categories, key = { it.id }) { cat ->
+                        items(uiState.categories, key = { it.id }, contentType = { "category_pill" }) { cat ->
                             CategorySidebarRow(
                                 label = cat.name,
                                 count = cat.channelCount,
@@ -396,7 +397,7 @@ private fun LiveTVHeader(
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                items(sortOrders, key = { it.second.name }) { (label, order) ->
+                items(sortOrders, key = { it.second.name }, contentType = { "sort_chip" }) { (label, order) ->
                     CompactFilterChip(
                         label = label,
                         selected = sortOrder == order,
@@ -516,7 +517,7 @@ private fun LiveTVHeader(
             }
 
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(sortOrders, key = { it.second.name }) { (label, order) ->
+                items(sortOrders, key = { it.second.name }, contentType = { "sort_chip" }) { (label, order) ->
                     CompactFilterChip(
                         label = label,
                         selected = sortOrder == order,
@@ -623,7 +624,7 @@ private fun LiveCategoriesSidebar(
                         onClick = onSelectFavorites,
                     )
                 }
-                items(categories, key = { it.id }) { category ->
+                items(categories, key = { it.id }, contentType = { "sidebar_category" }) { category ->
                     CategorySidebarRow(
                         label = category.name,
                         count = category.channelCount,
@@ -727,7 +728,7 @@ private fun LiveChannelsPane(
                     .fillMaxSize()
                     .testTag("live_channels_grid"),
             ) {
-                items(channels, key = { it.id }) { channel ->
+                items(channels, key = { it.id }, contentType = { "live_channel_card" }) { channel ->
                     LiveTVGridCard(
                         channel = channel,
                         isSelected = channel.id == selectedChannelId,
@@ -749,7 +750,7 @@ private fun LiveChannelsPane(
                     .fillMaxSize()
                     .testTag("live_channels_list"),
             ) {
-                items(channels.size, key = { idx -> channels[idx].id }) { idx ->
+                items(channels.size, key = { idx -> channels[idx].id }, contentType = { "live_channel_row" }) { idx ->
                     val channel = channels[idx]
                     LiveTVListRow(
                         index = idx + 1,
@@ -1104,17 +1105,20 @@ private fun LiveTVGridCard(
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
+            val cardLogoBrush = remember(colors.accent, colors.surface, isFocused) {
+                Brush.verticalGradient(
+                    listOf(
+                        colors.accent.copy(alpha = if (isFocused) 0.18f else 0.08f),
+                        colors.surface.copy(alpha = 0.85f),
+                    ),
+                )
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
                     .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                colors.accent.copy(alpha = if (isFocused) 0.18f else 0.08f),
-                                colors.surface.copy(alpha = 0.85f),
-                            ),
-                        ),
+                        cardLogoBrush,
                         RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
                     ),
                 contentAlignment = Alignment.Center,

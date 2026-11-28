@@ -8,7 +8,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -16,15 +15,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.liquidtv.app.ambient.AmbientViewModel
 import com.liquidtv.app.ui.components.LiquidGlassSurface
@@ -40,8 +44,17 @@ fun AmbientScreen(
     onExit: () -> Unit,
     viewModel: AmbientViewModel = hiltViewModel(),
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val focusRequester = remember { FocusRequester() }
+    val view = LocalView.current
+
+    DisposableEffect(view) {
+        val previousKeepScreenOn = view.keepScreenOn
+        view.keepScreenOn = true
+        onDispose {
+            view.keepScreenOn = previousKeepScreenOn
+        }
+    }
 
     BackHandler {
         onExit()
@@ -54,7 +67,7 @@ fun AmbientScreen(
     }
 
     val timeFormat = remember { SimpleDateFormat("HH:mm", Locale.US) }
-    val dateFormat = remember { SimpleDateFormat("EEEE، d MMMM", Locale("ar")) }
+    val dateFormat = remember { SimpleDateFormat("EEEE، d MMMM", Locale.forLanguageTag("ar")) }
     var currentTime by remember { mutableStateOf(timeFormat.format(Calendar.getInstance().time)) }
     var currentDate by remember { mutableStateOf(dateFormat.format(Calendar.getInstance().time)) }
 
@@ -68,7 +81,7 @@ fun AmbientScreen(
     }
 
     val infiniteTransition = rememberInfiniteTransition(label = "ambientMotion")
-    val phase1 by infiniteTransition.animateFloat(
+    val phase1State = infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 6.28318f,
         animationSpec = infiniteRepeatable(
@@ -77,7 +90,7 @@ fun AmbientScreen(
         ),
         label = "phase1",
     )
-    val phase2 by infiniteTransition.animateFloat(
+    val phase2State = infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 6.28318f,
         animationSpec = infiniteRepeatable(
@@ -86,9 +99,6 @@ fun AmbientScreen(
         ),
         label = "phase2",
     )
-
-    val burnInShiftX = (sin(phase1.toDouble()) * 18.0).dp
-    val burnInShiftY = (cos(phase2.toDouble()) * 14.0).dp
 
     val (startColor, midColor, accentOrbColor) = when (uiState.theme.lowercase()) {
         "aurora" -> Triple(
@@ -138,49 +148,62 @@ fun AmbientScreen(
                 }
             },
     ) {
+        // Single GPU-cached canvas avoids per-frame Compose recompositions & radial Brush allocations
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(midColor, startColor, Color.Black),
-                        center = Offset(900f + sin(phase1) * 200f, 500f + cos(phase2) * 150f),
-                        radius = 1200f,
-                    )
-                ),
-        )
-
-        Box(
-            modifier = Modifier
-                .offset(
-                    x = (200f + cos(phase1) * 180f).dp,
-                    y = (150f + sin(phase2) * 120f).dp,
-                )
-                .size(320.dp)
-                .alpha(0.35f)
-                .background(
-                    Brush.radialGradient(
+                .drawWithCache {
+                    val bgColors = listOf(midColor, startColor, Color.Black)
+                    val orb1SizePx = 320.dp.toPx()
+                    val orb1Radius = orb1SizePx * 0.5f
+                    val orb1Brush = Brush.radialGradient(
                         colors = listOf(accentOrbColor.copy(alpha = 0.5f), Color.Transparent),
-                    ),
-                    CircleShape,
-                ),
-        )
-
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .offset(
-                    x = (-160f + sin(phase2) * 140f).dp,
-                    y = (-100f + cos(phase1) * 100f).dp,
-                )
-                .size(400.dp)
-                .alpha(0.28f)
-                .background(
-                    Brush.radialGradient(
+                        center = Offset(orb1Radius, orb1Radius),
+                        radius = orb1Radius,
+                    )
+                    val orb2SizePx = 400.dp.toPx()
+                    val orb2Radius = orb2SizePx * 0.5f
+                    val orb2Brush = Brush.radialGradient(
                         colors = listOf(LiquidColors.AccentViolet.copy(alpha = 0.45f), Color.Transparent),
-                    ),
-                    CircleShape,
-                ),
+                        center = Offset(orb2Radius, orb2Radius),
+                        radius = orb2Radius,
+                    )
+
+                    onDrawBehind {
+                        val p1 = phase1State.value
+                        val p2 = phase2State.value
+
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                colors = bgColors,
+                                center = Offset(900f + sin(p1) * 200f, 500f + cos(p2) * 150f),
+                                radius = 1200f,
+                            ),
+                        )
+
+                        val orb1X = (200f + cos(p1) * 180f).dp.toPx()
+                        val orb1Y = (150f + sin(p2) * 120f).dp.toPx()
+                        translate(left = orb1X, top = orb1Y) {
+                            drawCircle(
+                                brush = orb1Brush,
+                                radius = orb1Radius,
+                                center = Offset(orb1Radius, orb1Radius),
+                                alpha = 0.35f,
+                            )
+                        }
+
+                        val orb2X = size.width - orb2SizePx + (-160f + sin(p2) * 140f).dp.toPx()
+                        val orb2Y = size.height - orb2SizePx + (-100f + cos(p1) * 100f).dp.toPx()
+                        translate(left = orb2X, top = orb2Y) {
+                            drawCircle(
+                                brush = orb2Brush,
+                                radius = orb2Radius,
+                                center = Offset(orb2Radius, orb2Radius),
+                                alpha = 0.28f,
+                            )
+                        }
+                    }
+                },
         )
 
         if (uiState.favoriteChannels.isNotEmpty()) {
@@ -189,10 +212,10 @@ fun AmbientScreen(
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
-                        .offset(
-                            x = (-120f + sin(phase1) * 40f).dp,
-                            y = (cos(phase2) * 30f).dp,
-                        )
+                        .graphicsLayer {
+                            translationX = (-120f + sin(phase1State.value) * 40f).dp.toPx()
+                            translationY = (cos(phase2State.value) * 30f).dp.toPx()
+                        }
                         .alpha(0.45f),
                 ) {
                     LiquidGlassSurface(
@@ -221,7 +244,10 @@ fun AmbientScreen(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(start = 48.dp, bottom = 56.dp, end = 48.dp)
-                    .offset(x = burnInShiftX, y = burnInShiftY),
+                    .graphicsLayer {
+                        translationX = (sin(phase1State.value.toDouble()) * 18.0).toFloat().dp.toPx()
+                        translationY = (cos(phase2State.value.toDouble()) * 14.0).toFloat().dp.toPx()
+                    },
             ) {
                 Text(
                     text = currentTime,

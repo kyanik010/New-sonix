@@ -1044,7 +1044,7 @@ private fun ExternalAudioChannelListContent(
                     .fillMaxSize()
                     .testTag("external_audio_channel_list"),
             ) {
-                items(filteredChannels, key = { it.id }) { channel ->
+                items(filteredChannels, key = { it.id }, contentType = { "external_audio_row" }) { channel ->
                     val isSelected = state.activeChannel?.id == channel.id
                     val isConnectingThis = isSelected &&
                         (state.status == ExternalAudioStatus.CONNECTING ||

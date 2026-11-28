@@ -2,11 +2,18 @@ package com.liquidtv.app.domain.repository
 
 import com.liquidtv.app.domain.model.*
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
 interface ChannelRepository {
     fun getAllChannels(): Flow<List<Channel>>
+    fun getLiveChannelsPreview(limit: Int = 60): Flow<List<Channel>> =
+        getAllChannels().map { it.take(limit) }
     fun getMovies(): Flow<List<Channel>>
+    fun getMoviesPreview(limit: Int = 20): Flow<List<Channel>> =
+        getMovies().map { it.take(limit) }
     fun getSeries(): Flow<List<SeriesItem>>
+    fun getSeriesPreview(limit: Int = 20): Flow<List<SeriesItem>> =
+        getSeries().map { it.take(limit) }
     fun getSeriesById(seriesId: String): Flow<SeriesItem?>
     fun getEpisodesForSeries(seriesId: String): Flow<List<EpisodeItem>>
     suspend fun loadSeriesDetails(seriesId: String): Result<Unit>

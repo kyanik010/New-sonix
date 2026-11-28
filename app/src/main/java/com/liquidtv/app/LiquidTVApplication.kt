@@ -1,5 +1,6 @@
 package com.liquidtv.app
 
+import android.app.ActivityManager
 import android.app.Application
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
@@ -15,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
 import javax.inject.Inject
 
 @HiltAndroidApp
@@ -25,6 +27,9 @@ class LiquidTVApplication : Application(), Configuration.Provider, ImageLoaderFa
 
     @Inject
     lateinit var userPreferencesRepository: UserPreferencesRepository
+
+    @Inject
+    lateinit var okHttpClientLazy: dagger.Lazy<OkHttpClient>
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -46,19 +51,22 @@ class LiquidTVApplication : Application(), Configuration.Provider, ImageLoaderFa
     }
 
     override fun newImageLoader(): ImageLoader {
+        val isLowRam = (getSystemService(ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true
         return ImageLoader.Builder(this)
+            .okHttpClient { okHttpClientLazy.get() }
             .memoryCache {
                 MemoryCache.Builder(this)
-                    .maxSizePercent(0.20)
+                    .maxSizePercent(if (isLowRam) 0.12 else 0.18)
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
                     .directory(cacheDir.resolve("image_cache"))
-                    .maxSizeBytes(60L * 1024 * 1024)
+                    .maxSizeBytes(if (isLowRam) 32L * 1024 * 1024 else 48L * 1024 * 1024)
                     .build()
             }
-            .crossfade(true)
+            .allowRgb565(isLowRam)
+            .crossfade(!isLowRam)
             .respectCacheHeaders(false)
             .build()
     }

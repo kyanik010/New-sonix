@@ -1,5 +1,6 @@
 package com.liquidtv.app.ui.components
 
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -34,7 +35,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
@@ -162,7 +162,7 @@ fun SonixBlockedAccessOverlay(
 
                     val interaction = remember { MutableInteractionSource() }
                     val focused by interaction.collectIsFocusedAsState()
-                    val scale by animateFloatAsState(
+                    val scaleState = animateFloatAsState(
                         targetValue = if (focused) 1.04f else 1f,
                         animationSpec = spring(stiffness = 460f),
                         label = "blocked_retry_scale",
@@ -172,7 +172,11 @@ fun SonixBlockedAccessOverlay(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
-                            .scale(scale)
+                            .graphicsLayer {
+                                val s = scaleState.value
+                                scaleX = s
+                                scaleY = s
+                            }
                             .focusRequester(focusRequester)
                             .clip(RoundedCornerShape(50))
                             .background(Brush.linearGradient(listOf(colors.accent, colors.waveTwo)))
@@ -315,7 +319,7 @@ fun GlassPanelMessageDialog(
 
                     val ackInteraction = remember { MutableInteractionSource() }
                     val focused by ackInteraction.collectIsFocusedAsState()
-                    val scale by animateFloatAsState(
+                    val scaleState = animateFloatAsState(
                         targetValue = if (focused) 1.04f else 1f,
                         animationSpec = spring(stiffness = 480f),
                         label = "ack_msg_scale",
@@ -325,7 +329,11 @@ fun GlassPanelMessageDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
-                            .scale(scale)
+                            .graphicsLayer {
+                                val s = scaleState.value
+                                scaleX = s
+                                scaleY = s
+                            }
                             .focusRequester(ackFocusRequester)
                             .clip(RoundedCornerShape(50))
                             .background(Brush.linearGradient(listOf(colors.accent, colors.waveTwo)))

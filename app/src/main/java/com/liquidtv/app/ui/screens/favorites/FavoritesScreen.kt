@@ -1,5 +1,6 @@
 package com.liquidtv.app.ui.screens.favorites
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -23,7 +24,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -44,7 +44,7 @@ fun FavoritesScreen(
     onChannelClick: (String, MediaType) -> Unit,
     viewModel: FavoritesViewModel = hiltViewModel(),
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val colors = AppTheme.colors
 
     AppBackground(modifier = Modifier.fillMaxSize()) {
@@ -133,7 +133,7 @@ fun FavoritesScreen(
                                         contentPadding = PaddingValues(horizontal = hPad),
                                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                                     ) {
-                                        items(uiState.favorites, key = { it.id }) { channel ->
+                                        items(uiState.favorites, key = { it.id }, contentType = { "favorite_channel" }) { channel ->
                                             FavoriteChannelCard(
                                                 channel = channel,
                                                 onClick = { onChannelClick(channel.id, channel.mediaType) },
@@ -177,7 +177,7 @@ fun FavoritesScreen(
                                         contentPadding = PaddingValues(horizontal = hPad),
                                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                                     ) {
-                                        items(uiState.recentlyWatched, key = { it.id }) { channel ->
+                                        items(uiState.recentlyWatched, key = { it.id }, contentType = { "recent_channel" }) { channel ->
                                             FavoriteChannelCard(
                                                 channel = channel,
                                                 onClick = { onChannelClick(channel.id, channel.mediaType) },
@@ -202,17 +202,11 @@ private fun FavoriteChannelCard(
     val colors = AppTheme.colors
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isFocused) 1.07f else 1f,
-        animationSpec = spring(dampingRatio = 0.6f, stiffness = 300f),
-        label = "favCardScale",
-    )
 
     LiquidGlassSurface(
         modifier = Modifier
             .width(170.dp)
             .height(190.dp)
-            .scale(scale)
             .clickable(interactionSource, null, onClick = onClick)
             .focusable(interactionSource = interactionSource),
         cornerRadius = 16.dp,

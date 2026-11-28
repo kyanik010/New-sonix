@@ -282,7 +282,7 @@ fun PlaylistSubscriptionCard(
                         Text("الحالة: $it", style = LiquidTypography.LabelSmall, color = colors.textSecondary)
                     }
                     subscription.expDateEpochSec?.let { exp ->
-                        val dateText = DateFormat.getDateInstance(DateFormat.MEDIUM, Locale("ar")).format(Date(exp * 1000L))
+                        val dateText = DateFormat.getDateInstance(DateFormat.MEDIUM, Locale.forLanguageTag("ar")).format(Date(exp * 1000L))
                         Text("ينتهي في: $dateText", style = LiquidTypography.LabelSmall, color = colors.textSecondary)
                     }
                     if (subscription.activeConnections != null || subscription.maxConnections != null) {

@@ -57,6 +57,10 @@ class SearchViewModel @Inject constructor(
                         }
                         flowOf(emptyList<Channel>() to emptyList<SeriesItem>())
                     } else {
+                        val clean = q.trim()
+                        if (clean.length >= 2) {
+                            userPreferencesRepository.addSearchHistory(clean)
+                        }
                         _uiState.update { it.copy(isSearching = true) }
                         combine(
                             channelRepository.searchChannels(q),
@@ -92,12 +96,6 @@ class SearchViewModel @Inject constructor(
     fun setQuery(q: String) {
         _uiState.update { it.copy(query = q) }
         _queryFlow.value = q
-
-        if (q.isNotBlank()) {
-            viewModelScope.launch {
-                userPreferencesRepository.addSearchHistory(q)
-            }
-        }
     }
 
     fun clearQuery() {
@@ -126,9 +124,4 @@ class SearchViewModel @Inject constructor(
         }
     }
 
-    fun removeHistoryItem(q: String) {
-        viewModelScope.launch {
-            userPreferencesRepository.removeSearchHistory(q)
-        }
-    }
 }

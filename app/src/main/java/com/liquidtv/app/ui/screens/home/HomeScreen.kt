@@ -1,5 +1,7 @@
 package com.liquidtv.app.ui.screens.home
 
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -31,7 +33,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -89,7 +90,7 @@ fun HomeScreen(
     onSearchClick: () -> Unit,
     onSubscriptionsClick: () -> Unit,
 ) {
-    val state by viewModel.state.collectAsState()
+    val state by viewModel.state.collectAsStateWithLifecycle()
     val initialFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(state.featuredChannel?.id) {
@@ -318,7 +319,7 @@ internal fun HomeHeader(
 ) {
     val now = remember { Calendar.getInstance() }
     val timeFormat = remember { SimpleDateFormat("HH:mm", Locale.US) }
-    val dateFormat = remember { SimpleDateFormat("EEEE، d MMMM", Locale("ar")) }
+    val dateFormat = remember { SimpleDateFormat("EEEE، d MMMM", Locale.forLanguageTag("ar")) }
     val context = LocalContext.current
 
     var currentTime by remember { mutableStateOf(timeFormat.format(now.time)) }
@@ -931,13 +932,17 @@ private fun GlassButton(
 ) {
     val colors = AppTheme.colors
     val isFocused by interactionSource.collectIsFocusedAsState()
-    val scale by animateFloatAsState(if (isFocused) 1.05f else 1f, label = "btn_scale")
+    val scaleState = animateFloatAsState(if (isFocused) 1.05f else 1f, label = "btn_scale")
     val fgColor = if (isPrimary) colors.onAccent else colors.text
 
     Box(
         modifier = modifier
             .heightIn(min = 48.dp)
-            .scale(scale)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .focusable(interactionSource = interactionSource)
             .then(
@@ -999,7 +1004,7 @@ private fun ChannelRow(
             contentPadding = PaddingValues(horizontal = horizontalPadding),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            items(channels, key = { it.id }) { channel ->
+            items(channels, key = { it.id }, contentType = { "home_channel" }) { channel ->
                 MiniChannelCard(
                     channel = channel,
                     onClick = { onChannelClick(channel) },
@@ -1042,7 +1047,7 @@ private fun SeriesRow(
             contentPadding = PaddingValues(horizontal = horizontalPadding),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            items(series, key = { it.id }) { item ->
+            items(series, key = { it.id }, contentType = { "home_series" }) { item ->
                 val interactionSource = remember { MutableInteractionSource() }
                 val isFocused by interactionSource.collectIsFocusedAsState()
                 LiquidGlassSurface(
@@ -1126,7 +1131,7 @@ private fun CategoryRow(
             contentPadding = PaddingValues(horizontal = horizontalPadding),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            items(categories, key = { it.id }) { category ->
+            items(categories, key = { it.id }, contentType = { "home_category" }) { category ->
                 MiniCategoryCard(category = category, onClick = { onCategoryClick(category.name) })
             }
         }

@@ -1,11 +1,11 @@
-# ProGuard / R8 rules for LIQUID TV
+# ProGuard / R8 rules for SONIX IPTV (LiquidTV)
 
 # Media3 ExoPlayer
 -keep class androidx.media3.** { *; }
 -dontwarn androidx.media3.**
 
 # Kotlinx Serialization
--keepattributes *Annotation*,InnerClasses
+-keepattributes *Annotation*,InnerClasses,Signature,Exceptions
 -dontnote kotlinx.serialization.SerializationKt
 -keepclassmembers class * {
     *** Companion;
@@ -13,22 +13,19 @@
 -keepclasseswithmembers class * {
     kotlinx.serialization.KSerializer serializer(...);
 }
+-keep,includedescriptorclasses class com.liquidtv.app.**$$serializer { *; }
 
 # Room
--keep class * extends androidx.room.RoomDatabase
+-keep class * extends androidx.room.RoomDatabase { *; }
 -dontwarn androidx.room.paging.**
 
-# Retrofit & OkHttp
--dontnote retrofit2.Platform
--dontwarn retrofit2.Platform$Java8
--keepattributes Signature, Exceptions
--keepclassmembers,allowobfuscation interface * {
-    @retrofit2.http.* <methods>;
+# Hilt & WorkManager
+-keep class * extends androidx.work.ListenableWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
 }
+-dontwarn dagger.hilt.**
 
-# Coil
+# OkHttp & Coil
+-dontwarn okhttp3.**
+-dontwarn okio.**
 -dontwarn io.coilkt.**
-
-# TV Compose
--keep class androidx.tv.** { *; }
-

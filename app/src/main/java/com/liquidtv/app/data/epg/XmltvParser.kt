@@ -6,7 +6,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import org.xmlpull.v1.XmlPullParser
 import java.io.InputStream
-import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.GregorianCalendar
 import java.util.Locale
 import java.util.TimeZone
 import javax.inject.Inject
@@ -126,8 +127,10 @@ class XmltvParser @Inject constructor() {
     }
 
     companion object {
+        private val UTC_TIME_ZONE: TimeZone = TimeZone.getTimeZone("UTC")
+
         /**
-         * Parses XMLTV timestamps such as:
+         * Fast zero-regex parser for XMLTV timestamps such as:
          * - `20261123143000 +0300`
          * - `20261123143000 -0500`
          * - `20261123143000 +0000`
@@ -135,25 +138,91 @@ class XmltvParser @Inject constructor() {
          */
         fun parseXmltvTimestamp(raw: String?): Long? {
             if (raw.isNullOrBlank()) return null
-            val trimmed = raw.trim()
-            val parts = trimmed.split(Regex("\\s+"))
-            val datePart = parts.getOrNull(0)?.take(14) ?: return null
-            if (datePart.length < 12) return null
-            val paddedDate = datePart.padEnd(14, '0')
-            val tzPart = parts.getOrNull(1)?.trim()
+            val n = raw.length
+            var idx = 0
+            while (idx < n && raw[idx].isWhitespace()) idx++
+            var dateEnd = idx
+            while (dateEnd < n && !raw[dateEnd].isWhitespace()) dateEnd++
+            val dateLen = dateEnd - idx
+            if (dateLen < 12) return null
+
+            val year = parseDigits(raw, idx, 4) ?: return null
+            val month = parseDigits(raw, idx + 4, 2) ?: return null
+            val day = parseDigits(raw, idx + 6, 2) ?: return null
+            val hour = parseDigits(raw, idx + 8, 2) ?: return null
+            val minute = parseDigits(raw, idx + 10, 2) ?: return null
+            val second = if (dateLen >= 14) {
+                parseDigits(raw, idx + 12, 2) ?: return null
+            } else {
+                0
+            }
+
+            if (month !in 1..12 || day !in 1..31 || hour !in 0..23 || minute !in 0..59 || second !in 0..59) {
+                return null
+            }
+
+            var tzStart = dateEnd
+            while (tzStart < n && raw[tzStart].isWhitespace()) tzStart++
+            var tzEnd = tzStart
+            while (tzEnd < n && !raw[tzEnd].isWhitespace()) tzEnd++
+
+            val tzOffsetMs: Long?
+            var fallbackZone: TimeZone = UTC_TIME_ZONE
+            if (tzStart >= tzEnd) {
+                tzOffsetMs = 0L
+            } else {
+                val tzLen = tzEnd - tzStart
+                val numericOffset = if (tzLen == 5 && (raw[tzStart] == '+' || raw[tzStart] == '-')) {
+                    parseNumericTzOffsetMs(raw, tzStart)
+                } else null
+
+                if (numericOffset != null) {
+                    tzOffsetMs = numericOffset
+                } else {
+                    val tzToken = raw.substring(tzStart, tzEnd)
+                    if (tzToken.equals("UTC", ignoreCase = true) || tzToken == "Z") {
+                        tzOffsetMs = 0L
+                    } else {
+                        tzOffsetMs = null
+                        fallbackZone = TimeZone.getTimeZone(tzToken)
+                    }
+                }
+            }
 
             return try {
-                val fmt = SimpleDateFormat("yyyyMMddHHmmss", Locale.US)
-                fmt.timeZone = when {
-                    tzPart.isNullOrEmpty() -> TimeZone.getTimeZone("UTC")
-                    tzPart.equals("UTC", ignoreCase = true) || tzPart == "Z" -> TimeZone.getTimeZone("UTC")
-                    tzPart.matches(Regex("^[+-]\\d{4}$")) -> TimeZone.getTimeZone("GMT$tzPart")
-                    else -> TimeZone.getTimeZone(tzPart)
+                val cal = GregorianCalendar(fallbackZone, Locale.US).apply {
+                    isLenient = true
+                    clear()
+                    set(year, month - 1, day, hour, minute, second)
                 }
-                fmt.parse(paddedDate)?.time
+                val utcOrZoneMs = cal.timeInMillis
+                if (tzOffsetMs != null) utcOrZoneMs - tzOffsetMs else utcOrZoneMs
             } catch (_: Exception) {
                 null
             }
+        }
+
+        private fun parseDigits(src: String, start: Int, count: Int): Int? {
+            if (start + count > src.length) return null
+            var value = 0
+            for (i in 0 until count) {
+                val c = src[start + i]
+                if (c < '0' || c > '9') return null
+                value = value * 10 + (c - '0')
+            }
+            return value
+        }
+
+        private fun parseNumericTzOffsetMs(src: String, start: Int): Long? {
+            val sign = when (src[start]) {
+                '+' -> 1L
+                '-' -> -1L
+                else -> return null
+            }
+            val hours = parseDigits(src, start + 1, 2) ?: return null
+            val minutes = parseDigits(src, start + 3, 2) ?: return null
+            if (minutes > 59) return null
+            return sign * ((hours * 60L + minutes) * 60_000L)
         }
     }
 }
