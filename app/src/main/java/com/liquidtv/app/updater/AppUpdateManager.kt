@@ -178,8 +178,7 @@ class AppUpdateManager @Inject constructor(
                 .build()
 
             try {
-                val call = okHttpClient.newCall(request).also { activeCall = it }
-            call.execute().use { response ->
+                okHttpClient.newCall(request).execute().use { response ->
                     if (response.isSuccessful) {
                         val body = response.body?.string() ?: return@use
                         val json = JSONObject(body)
