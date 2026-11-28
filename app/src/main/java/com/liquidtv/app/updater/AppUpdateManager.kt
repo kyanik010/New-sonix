@@ -178,7 +178,8 @@ class AppUpdateManager @Inject constructor(
                 .build()
 
             try {
-                okHttpClient.newCall(request).execute().use { response ->
+                val call = okHttpClient.newCall(request).also { activeCall = it }
+            call.execute().use { response ->
                     if (response.isSuccessful) {
                         val body = response.body?.string() ?: return@use
                         val json = JSONObject(body)
@@ -263,7 +264,10 @@ class AppUpdateManager @Inject constructor(
                         var bytesRead: Int
                         var downloadedBytes = 0L
 
-                        while (input.read(buffer).also { bytesRead = it } != -1) {
+                        while (true) {
+                            coroutineContext.ensureActive()
+                            bytesRead = input.read(buffer)
+                            if (bytesRead == -1) break
                             output.write(buffer, 0, bytesRead)
                             digest.update(buffer, 0, bytesRead)
                             downloadedBytes += bytesRead
@@ -304,9 +308,16 @@ class AppUpdateManager @Inject constructor(
             }
 
             Result.success(apkFile)
+        } catch (e: CancellationException) {
+            activeCall?.cancel()
+            tempFile.delete()
+            throw e
         } catch (e: Exception) {
             tempFile.delete()
             Result.failure(e)
+        } finally {
+            cancellationHandle.dispose()
+            activeCall?.cancel()
         }
     }
 
