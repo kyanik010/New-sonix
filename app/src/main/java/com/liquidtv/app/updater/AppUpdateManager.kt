@@ -243,7 +243,8 @@ class AppUpdateManager @Inject constructor(
                 .header("User-Agent", "LiquidTV/${BuildConfig.VERSION_NAME}")
                 .build()
 
-            okHttpClient.newCall(request).execute().use { response ->
+            val call = okHttpClient.newCall(request).also { activeCall = it }
+            call.execute().use { response ->
                 if (!response.isSuccessful) {
                     return@withContext Result.failure(Exception("تعذّر تنزيل ملف التحديث من الخادم"))
                 }
