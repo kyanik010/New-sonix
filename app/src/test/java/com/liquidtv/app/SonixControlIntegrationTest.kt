@@ -1,6 +1,7 @@
 package com.liquidtv.app
 
 import android.content.Context
+import android.provider.Settings
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
@@ -29,6 +30,7 @@ import com.liquidtv.app.data.sonix.SonixMessage
 import com.liquidtv.app.data.sonix.SonixReleaseUpdate
 import com.liquidtv.app.data.sonix.SonixResolvedServer
 import com.liquidtv.app.data.sonix.SonixSyncState
+import com.liquidtv.app.data.sonix.SonixSyncSnapshot
 import com.liquidtv.app.domain.model.SubscriptionOrigin
 import com.liquidtv.app.domain.model.SubscriptionStatus
 import com.liquidtv.app.domain.model.SubscriptionType
@@ -121,7 +123,12 @@ class SonixControlIntegrationTest {
         server.enqueue(
             MockResponse()
                 .setResponseCode(200)
-                .setBody("""{"ok":true,"acknowledged":true,"device_token":"stx_token_rotated"}"""),
+                .setBody("""{"ok":true,"device_token":"stx_token_rotated"}"""),
+        )
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"ok":true,"acknowledged":true}"""),
         )
 
         val api = HttpSonixControlApi(
@@ -169,9 +176,59 @@ class SonixControlIntegrationTest {
 
         val req3 = server.takeRequest()
         assertNull(req3.getHeader("x-sonix-device-token"))
-        val req3Body = req3.body.readUtf8()
-        assertTrue(req3Body.contains("\"action\":\"message.ack\""))
-        assertTrue(req3Body.contains("\"message_id\":\"msg-1\""))
+        assertTrue(req3.body.readUtf8().contains("\\"action\\":\\"sync\\""))
+
+        val req4 = server.takeRequest()
+        assertEquals("stx_token_rotated", req4.getHeader("x-sonix-device-token"))
+        val req4Body = req4.body.readUtf8()
+        assertTrue(req4Body.contains("\\"action\\":\\"message.ack\\""))
+        assertTrue(req4Body.contains("\\"message_id\\":\\"msg-1\\""))
+    }
+
+    @Test
+    fun `Android ID is the only device identity and changing it clears old credentials and cache`() = runTest {
+        Settings.Secure.putString(context.contentResolver, Settings.Secure.ANDROID_ID, "sonix-android-id-0001")
+        val store = SonixDeviceIdentityStore(context, plainCrypto)
+
+        assertEquals("sonix-android-id-0001", store.getOrCreateDeviceUid())
+        store.saveDeviceToken("stx_previous_install_token")
+        store.saveCachedSnapshot(SonixSyncSnapshot(deviceUid = "sonix-android-id-0001"))
+
+        Settings.Secure.putString(context.contentResolver, Settings.Secure.ANDROID_ID, "sonix-android-id-0002")
+        assertEquals("sonix-android-id-0002", store.getOrCreateDeviceUid())
+        assertNull(store.getDeviceToken())
+        assertNull(store.loadCachedSnapshot())
+    }
+
+    @Test
+    fun `Fresh install automatically registers and obtains a token before protected actions`() = runTest {
+        val store = SonixDeviceIdentityStore(context, plainCrypto)
+        store.clearDeviceToken()
+        server.enqueue(
+            MockResponse().setResponseCode(200)
+                .setBody("""{"ok":true,"device_token":"stx_fresh_install_token"}"""),
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200)
+                .setBody("""{"ok":true,"configured":false,"m3u_url":null,"updated_at":null}"""),
+        )
+
+        val api = HttpSonixControlApi(
+            okHttpClient = OkHttpClient(),
+            baseUrl = server.url("/").toString(),
+            anonKey = "sb_publishable_test_key",
+        )
+        val repo = SonixControlRepositoryImpl(context, api, store)
+        val result = repo.fetchAudioSources()
+
+        assertTrue(result.isSuccess)
+        assertEquals("stx_fresh_install_token", store.getDeviceToken())
+        val registration = server.takeRequest()
+        assertNull(registration.getHeader("x-sonix-device-token"))
+        assertTrue(registration.body.readUtf8().contains("\\"action\\":\\"sync\\""))
+        val protectedRequest = server.takeRequest()
+        assertEquals("stx_fresh_install_token", protectedRequest.getHeader("x-sonix-device-token"))
+        assertTrue(protectedRequest.body.readUtf8().contains("\\"action\\":\\"audio.sources\\""))
     }
 
     @Test

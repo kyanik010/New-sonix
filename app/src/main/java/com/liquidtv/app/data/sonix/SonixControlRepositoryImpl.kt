@@ -52,7 +52,10 @@ class SonixControlRepositoryImpl @Inject constructor(
 
     init {
         scope.launch {
-            val uid = identityStore.getOrCreateDeviceUid()
+            val uid = runCatching { identityStore.getOrCreateDeviceUid() }.getOrElse { error ->
+                _state.update { it.copy(lastError = error.message ?: "تعذر تحديد هوية الجهاز") }
+                return@launch
+            }
             val cached = identityStore.loadCachedSnapshot()
             _state.update { current ->
                 if (cached != null) {
@@ -98,9 +101,12 @@ class SonixControlRepositoryImpl @Inject constructor(
         }
         _state.update { it.copy(isSyncing = true, lastError = null) }
 
-        val uid = identityStore.getOrCreateDeviceUid()
-        // Publish the stable local installation ID before any network request so the
-        // login screen never waits for panel registration to display an identifier.
+        val uid = runCatching { identityStore.getOrCreateDeviceUid() }.getOrElse { error ->
+            val message = error.message ?: "تعذر تحديد هوية الجهاز"
+            _state.update { it.copy(isSyncing = false, lastError = message) }
+            return@withLock Result.failure(error)
+        }
+        // Publish Android's stable app-scoped device ID before any network request.
         _state.update { it.copy(deviceUid = uid) }
         val metadataPayload = buildMetadataPayload(uid)
         val result = executeWithTokenRecovery("sync", metadataPayload)
@@ -239,26 +245,15 @@ class SonixControlRepositoryImpl @Inject constructor(
     override suspend fun fetchAudioSources(): Result<SonixAudioSourceConfig> {
         val uid = identityStore.getOrCreateDeviceUid()
         val payload = buildMetadataPayload(uid)
-        val initialToken = identityStore.getDeviceToken()
-        val firstAttempt = api.callAction("audio.sources", payload, initialToken)
-        val res = if (firstAttempt is SonixApiResult.Unauthorized && !initialToken.isNullOrBlank()) {
-            executeWithTokenRecovery("audio.sources", payload)
-        } else {
-            if (firstAttempt is SonixApiResult.Success) {
-                val issued = firstAttempt.data["device_token"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
-                if (issued != null) identityStore.saveDeviceToken(issued)
-            }
-            firstAttempt
-        }
-        return when (res) {
+        return when (val result = executeWithTokenRecovery("audio.sources", payload)) {
             is SonixApiResult.Success -> {
                 val config = runCatching {
-                    json.decodeFromJsonElement<SonixAudioSourceConfig>(res.data)
+                    json.decodeFromJsonElement<SonixAudioSourceConfig>(result.data)
                 }.getOrElse {
                     SonixAudioSourceConfig(
-                        configured = res.data["configured"]?.jsonPrimitive?.booleanOrNull ?: false,
-                        m3uUrl = res.data["m3u_url"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() },
-                        updatedAt = res.data["updated_at"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() },
+                        configured = result.data["configured"]?.jsonPrimitive?.booleanOrNull ?: false,
+                        m3uUrl = result.data["m3u_url"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() },
+                        updatedAt = result.data["updated_at"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() },
                     )
                 }
                 val updated = _state.value.copy(audioSource = config)
@@ -267,14 +262,14 @@ class SonixControlRepositoryImpl @Inject constructor(
                 Result.success(config)
             }
             is SonixApiResult.Forbidden -> {
-                val errState = applyForbiddenStatus(uid, res.errorCode)
+                val errState = applyForbiddenStatus(uid, result.errorCode)
                 _state.value = errState
-                Result.failure(IllegalStateException(localizeApiError(res.errorCode)))
+                Result.failure(IllegalStateException(localizeApiError(result.errorCode)))
             }
             is SonixApiResult.Unauthorized ->
-                Result.failure(IllegalStateException(localizeApiError(res.errorCode)))
+                Result.failure(IllegalStateException(localizeApiError(result.errorCode)))
             is SonixApiResult.Failure ->
-                Result.failure(IllegalStateException(localizeApiError(res.message)))
+                Result.failure(IllegalStateException(localizeApiError(result.message)))
         }
     }
 
@@ -304,29 +299,51 @@ class SonixControlRepositoryImpl @Inject constructor(
         action: String,
         payload: JsonObject,
     ): SonixApiResult<JsonObject> {
-        // Do not hold the auth mutex during ordinary network I/O. In particular,
-        // audio.sources must not queue behind the app's foreground "sync" request.
         val tokenUsed = identityStore.getDeviceToken()
-        val first = api.callAction(action, payload, tokenUsed)
 
-        if (first is SonixApiResult.Unauthorized && !tokenUsed.isNullOrBlank()) {
+        if (tokenUsed.isNullOrBlank()) {
             return deviceAuthMutex.withLock {
-                // Another concurrent request may already have recovered the token.
-                // Reuse that token instead of clearing/reissuing it a second time.
+                // A concurrent request may already have completed first registration.
                 val currentToken = identityStore.getDeviceToken()
-                val retryToken = if (currentToken == tokenUsed) {
-                    identityStore.clearDeviceToken()
-                    null
+                if (!currentToken.isNullOrBlank()) {
+                    api.callAction(action, payload, currentToken)
                 } else {
-                    currentToken
-                }
-                val retry = api.callAction(action, payload, retryToken)
-                if (retry is SonixApiResult.Success) {
-                    val issued = retry.data["device_token"]?.jsonPrimitive?.content
+                    // First registration and reinstall recovery are automatic.
+                    val registration = api.callAction("sync", payload, null)
+                    val issued = (registration as? SonixApiResult.Success)
+                        ?.data?.get("device_token")?.jsonPrimitive?.content
                         ?.takeIf { it.isNotBlank() }
-                    if (issued != null) identityStore.saveDeviceToken(issued)
+                    if (issued == null) {
+                        registration
+                    } else {
+                        identityStore.saveDeviceToken(issued)
+                        if (action == "sync" || action == "device.register") registration
+                        else api.callAction(action, payload, issued)
+                    }
                 }
-                retry
+            }
+        }
+
+        val first = api.callAction(action, payload, tokenUsed)
+        if (first is SonixApiResult.Unauthorized) {
+            return deviceAuthMutex.withLock {
+                val currentToken = identityStore.getDeviceToken()
+                if (!currentToken.isNullOrBlank() && currentToken != tokenUsed) {
+                    api.callAction(action, payload, currentToken)
+                } else {
+                    identityStore.clearDeviceToken()
+                    val registration = api.callAction("sync", payload, null)
+                    val issued = (registration as? SonixApiResult.Success)
+                        ?.data?.get("device_token")?.jsonPrimitive?.content
+                        ?.takeIf { it.isNotBlank() }
+                    if (issued == null) {
+                        registration
+                    } else {
+                        identityStore.saveDeviceToken(issued)
+                        if (action == "sync" || action == "device.register") registration
+                        else api.callAction(action, payload, issued)
+                    }
+                }
             }
         }
 
@@ -335,8 +352,6 @@ class SonixControlRepositoryImpl @Inject constructor(
                 ?.takeIf { it.isNotBlank() }
             if (issued != null) {
                 deviceAuthMutex.withLock {
-                    // Never let a late response overwrite a token recovered by
-                    // another request while this request was in flight.
                     val currentToken = identityStore.getDeviceToken()
                     if (currentToken == tokenUsed || currentToken.isNullOrBlank()) {
                         identityStore.saveDeviceToken(issued)

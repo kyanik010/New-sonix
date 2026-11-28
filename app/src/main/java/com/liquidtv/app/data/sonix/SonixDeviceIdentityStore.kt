@@ -1,6 +1,7 @@
 package com.liquidtv.app.data.sonix
 
 import android.content.Context
+import android.provider.Settings
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
@@ -14,7 +15,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.IOException
-import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -37,17 +37,23 @@ class SonixDeviceIdentityStore @Inject constructor(
     }
 
     suspend fun getOrCreateDeviceUid(): String {
-        val prefs = safePrefs()
-        val existing = prefs[Keys.DEVICE_UID]?.takeIf { it.length >= 8 }
-        if (existing != null) return existing
-        val generated = "ltv_${UUID.randomUUID()}"
-        context.sonixDeviceStore.edit { mutable ->
-            val current = mutable[Keys.DEVICE_UID]
-            if (current.isNullOrBlank()) {
-                mutable[Keys.DEVICE_UID] = generated
+        val androidId = Settings.Secure.getString(
+            context.contentResolver,
+            Settings.Secure.ANDROID_ID,
+        )?.trim()?.takeIf { it.isNotEmpty() }
+            ?: throw IllegalStateException("تعذرت قراءة ANDROID_ID من نظام Android")
+
+        val storedId = safePrefs()[Keys.DEVICE_UID]
+        if (storedId != androidId) {
+            // A previous app build may have stored a random UUID. Never carry its
+            // device token or cached access state over to the Android ID identity.
+            context.sonixDeviceStore.edit { mutable ->
+                mutable[Keys.DEVICE_UID] = androidId
+                mutable.remove(Keys.ENCRYPTED_DEVICE_TOKEN)
+                mutable.remove(Keys.CACHED_SNAPSHOT_JSON)
             }
         }
-        return safePrefs()[Keys.DEVICE_UID] ?: generated
+        return androidId
     }
 
     suspend fun getDeviceToken(): String? {
