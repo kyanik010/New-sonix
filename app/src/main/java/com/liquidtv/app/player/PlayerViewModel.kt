@@ -357,6 +357,7 @@ class PlayerViewModel @Inject constructor(
         activeSeriesId = null
         resetExternalSubtitlesForNewItem()
         detachExternalAudio()
+        externalAudioController.startSession()
 
         loadItemJob = viewModelScope.launch {
             when (mediaType) {
@@ -1328,6 +1329,7 @@ class PlayerViewModel @Inject constructor(
         subtitleSyncJob?.cancel()
         epgJob?.cancel()
         detachExternalAudio()
+        externalAudioController.release()
         persistResumePosition()
         activePlayer?.let { controller ->
             controller.volume = 1f
@@ -1404,7 +1406,7 @@ class PlayerViewModel @Inject constructor(
         progressJob?.cancel()
         subtitleSyncJob?.cancel()
         epgJob?.cancel()
-        externalAudioController.detach()
+        externalAudioController.release()
         activePlayer?.volume = 1f
         activePlayer?.removeListener(playerListener)
         activePlayer = null
