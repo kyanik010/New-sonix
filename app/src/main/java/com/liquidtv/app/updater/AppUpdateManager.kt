@@ -13,7 +13,11 @@ import com.liquidtv.app.BuildConfig
 import com.liquidtv.app.domain.repository.SonixControlRepository
 import com.liquidtv.app.domain.repository.UserPreferencesRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -112,7 +116,7 @@ class AppUpdateManager @Inject constructor(
             .build()
 
         return try {
-            okHttpClient.newCall(request).execute().use { response ->
+            val call = okHttpClient.newCall(request).also { activeCall = it }\n            call.execute().use { response ->
                 if (!response.isSuccessful) {
                     runCatching { android.util.Log.w("AppUpdateManager", "Release check returned ${response.code}") }
                     return Result.failure(Exception("تعذّر التحقق من توفر تحديثات جديدة حالياً"))
@@ -222,7 +226,14 @@ class AppUpdateManager @Inject constructor(
             }
         }
 
+        val coroutineContext = currentCoroutineContext()
+        var activeCall: okhttp3.Call? = null
+        val cancellationHandle = coroutineContext.job.invokeOnCompletion { cause ->
+            if (cause is CancellationException) activeCall?.cancel()
+        }
+
         try {
+            coroutineContext.ensureActive()
             if (tempFile.exists()) tempFile.delete()
             if (apkFile.exists()) apkFile.delete()
 
