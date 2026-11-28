@@ -75,6 +75,12 @@ class SonixControlIntegrationTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
+        // Robolectric does not provide a production Android ID unless the test seeds it.
+        Settings.Secure.putString(
+            context.contentResolver,
+            Settings.Secure.ANDROID_ID,
+            "robolectric-sonix-test-device-id",
+        )
         server = MockWebServer()
         server.start()
     }

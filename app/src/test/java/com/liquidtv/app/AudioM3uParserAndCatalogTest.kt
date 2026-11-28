@@ -1,6 +1,7 @@
 package com.liquidtv.app
 
 import android.content.Context
+import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
 import com.liquidtv.app.data.audio.AudioM3uParser
 import com.liquidtv.app.data.audio.AudioNetworkSecurityValidator
@@ -59,6 +60,12 @@ class AudioM3uParserAndCatalogTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
+        // Robolectric does not provide a production Android ID unless the test seeds it.
+        Settings.Secure.putString(
+            context.contentResolver,
+            Settings.Secure.ANDROID_ID,
+            "robolectric-sonix-test-device-id",
+        )
         File(context.filesDir, "liquidtv_external_audio_catalog_v1.enc").delete()
         server = MockWebServer()
         server.start()
