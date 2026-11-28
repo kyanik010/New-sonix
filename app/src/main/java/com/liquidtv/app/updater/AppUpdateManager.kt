@@ -44,10 +44,10 @@ class AppUpdateManager @Inject constructor(
             if (repoOverride == null && sonixControlRepository != null) {
                 val panelRelease = sonixControlRepository.checkForPanelUpdate().getOrNull()
                 if (panelRelease != null) {
-                    val downloadUrl = panelRelease.apkUrl.trim().ifBlank { panelRelease.releaseUrl.trim() }
+                    // The release page is informational only; never treat it as an APK download URL.
+                    val downloadUrl = panelRelease.apkUrl.trim()
                     val newerByCode = panelRelease.versionCode > BuildConfig.VERSION_CODE
-                    val newerByName = isNewer(panelRelease.versionName, BuildConfig.VERSION_NAME)
-                    if (downloadUrl.startsWith("https://", ignoreCase = true) && (newerByCode || newerByName)) {
+                    if (downloadUrl.startsWith("https://", ignoreCase = true) && newerByCode) {
                         val mandatory = panelRelease.updatePolicy.equals("mandatory", ignoreCase = true) ||
                             BuildConfig.VERSION_CODE < panelRelease.minSupportedVersionCode
                         return@withContext Result.success(
