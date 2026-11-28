@@ -5,9 +5,11 @@ import androidx.lifecycle.viewModelScope
 import com.liquidtv.app.domain.model.Category
 import com.liquidtv.app.domain.model.MediaType
 import com.liquidtv.app.domain.model.SeriesItem
+import com.liquidtv.app.domain.model.SyncSection
 import com.liquidtv.app.domain.repository.ChannelRepository
 import com.liquidtv.app.domain.repository.UserPreferencesRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -34,13 +36,16 @@ class SeriesViewModel @Inject constructor(
     private val _selectedCategory = MutableStateFlow<String?>(null)
     private val _favoritesOnly = MutableStateFlow(false)
 
+    private val filterPairFlow = combine(_selectedCategory, _favoritesOnly) { cat, favOnly -> cat to favOnly }
+
     val uiState: StateFlow<SeriesUiState> = combine(
         channelRepository.getSeries(),
         channelRepository.getAllCategories(MediaType.SERIES_EPISODE),
         channelRepository.getLockedCategoryNames(),
         userPreferencesRepository.userPreferences,
-        combine(_selectedCategory, _favoritesOnly) { cat, favOnly -> cat to favOnly },
-    ) { seriesList, categories, lockedCats, prefs, (selectedCat, favOnly) ->
+        combine(channelRepository.getPlaylistInfo(), filterPairFlow) { info, filters -> info to filters },
+    ) { seriesList, categories, lockedCats, prefs, (playlistInfo, filterPair) ->
+        val (selectedCat, favOnly) = filterPair
         val buildState: () -> SeriesUiState = {
             val enforceLock = prefs.parentalControlEnabled && prefs.hasParentalPin && lockedCats.isNotEmpty()
             val unlockedSeries = seriesList.filter { item ->
@@ -63,12 +68,13 @@ class SeriesViewModel @Inject constructor(
                 favoritesOnly = favOnly,
                 totalCount = unlockedSeries.size,
                 favoritesCount = unlockedSeries.count { it.isFavorite },
-                isLoading = false,
-                error = null,
+                isLoading = playlistInfo.isLoading,
+                error = playlistInfo.errorForSection(SyncSection.SERIES),
             )
         }
         if (seriesList.size >= 200) withContext(Dispatchers.Default) { buildState() } else buildState()
     }.catch { throwable ->
+        if (throwable is CancellationException) throw throwable
         emit(
             SeriesUiState(
                 isLoading = false,

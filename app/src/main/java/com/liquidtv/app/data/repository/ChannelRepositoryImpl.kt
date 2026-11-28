@@ -7,6 +7,7 @@ import com.liquidtv.app.domain.model.*
 import com.liquidtv.app.domain.repository.ChannelRepository
 import com.liquidtv.app.domain.repository.SubscriptionRepository
 import com.liquidtv.app.domain.repository.UserPreferencesRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.withContext
@@ -136,6 +137,8 @@ class ChannelRepositoryImpl @Inject constructor(
             )
             seriesDao.replaceEpisodesForSeriesAtomically(seriesId, episodes)
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }

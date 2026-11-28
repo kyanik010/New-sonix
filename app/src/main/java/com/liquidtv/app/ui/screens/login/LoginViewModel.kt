@@ -8,11 +8,13 @@ import com.liquidtv.app.domain.model.SubscriptionOrigin
 import com.liquidtv.app.domain.repository.SonixControlRepository
 import com.liquidtv.app.domain.repository.SubscriptionRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -259,11 +261,17 @@ class LoginViewModel @Inject constructor(
         if (sonix.isSyncing || sonix.isCatalogLoading) return
         viewModelScope.launch {
             _uiState.update { it.copy(errorMessage = null) }
-            val result = sonixControlRepository.refreshAvailableServers(forceSync = true)
-            if (result.isFailure) {
-                _uiState.update {
-                    it.copy(errorMessage = result.exceptionOrNull()?.message ?: "تعذّر تحديث قائمة السيرفرات، يرجى المحاولة لاحقاً")
+            try {
+                val result = sonixControlRepository.refreshAvailableServers(forceSync = true)
+                if (result.isFailure) {
+                    val failure = result.exceptionOrNull()
+                    if (failure is CancellationException) throw failure
+                    _uiState.update {
+                        it.copy(errorMessage = failure?.message ?: "تعذّر تحديث قائمة السيرفرات، يرجى المحاولة لاحقاً")
+                    }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             }
         }
     }
@@ -344,14 +352,13 @@ class LoginViewModel @Inject constructor(
 
     fun connect() {
         val current = _uiState.value
-        if (current.isConnecting) return
+        if (current.isConnecting || connectJob?.isActive == true) return
         val validationError = validateInputs(current)
         if (validationError != null) {
             _uiState.update { it.copy(errorMessage = validationError) }
             return
         }
 
-        connectJob?.cancel()
         connectJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -363,65 +370,78 @@ class LoginViewModel @Inject constructor(
                 )
             }
 
-            val result = when (current.serverMode) {
-                SubscriptionOrigin.NORMAL_URL -> {
-                    subscriptionRepository.addOrUpdateXtreamSubscription(
-                        existingId = current.editingSubscriptionId,
-                        displayName = current.displayName,
-                        serverUrl = current.serverUrl,
-                        username = current.username,
-                        password = current.password,
-                        origin = SubscriptionOrigin.NORMAL_URL,
-                        panelServerId = null,
-                        panelServerName = null,
-                        activate = true,
-                    )
-                }
-
-                SubscriptionOrigin.PANEL_SERVER -> {
-                    val serverId = current.selectedPanelServerId.orEmpty()
-                    val resolvedRes = sonixControlRepository.resolveAssignedServer(serverId)
-                    if (resolvedRes.isFailure) {
-                        val err = resolvedRes.exceptionOrNull()
-                            ?: IllegalStateException("تعذّر التحقق من السيرفر المحدد")
-                        Result.failure(err)
-                    } else {
-                        val resolved = resolvedRes.getOrThrow()
+            try {
+                val result = when (current.serverMode) {
+                    SubscriptionOrigin.NORMAL_URL -> {
                         subscriptionRepository.addOrUpdateXtreamSubscription(
                             existingId = current.editingSubscriptionId,
                             displayName = current.displayName,
-                            serverUrl = resolved.serverUrl,
+                            serverUrl = current.serverUrl,
                             username = current.username,
                             password = current.password,
-                            origin = SubscriptionOrigin.PANEL_SERVER,
-                            panelServerId = resolved.id,
-                            panelServerName = resolved.name,
+                            origin = SubscriptionOrigin.NORMAL_URL,
+                            panelServerId = null,
+                            panelServerName = null,
                             activate = true,
                         )
                     }
-                }
-            }
 
-            result.onSuccess {
-                _uiState.update {
-                    it.copy(
-                        isConnecting = false,
-                        progress = 1f,
-                        statusMessage = "تم الاتصال بنجاح",
-                        errorMessage = null,
-                        isSuccess = true,
-                    )
+                    SubscriptionOrigin.PANEL_SERVER -> {
+                        val serverId = current.selectedPanelServerId.orEmpty()
+                        val resolvedRes = sonixControlRepository.resolveAssignedServer(serverId)
+                        if (resolvedRes.isFailure) {
+                            val err = resolvedRes.exceptionOrNull()
+                                ?: IllegalStateException("تعذّر التحقق من السيرفر المحدد")
+                            if (err is CancellationException) throw err
+                            Result.failure(err)
+                        } else {
+                            val resolved = resolvedRes.getOrThrow()
+                            subscriptionRepository.addOrUpdateXtreamSubscription(
+                                existingId = current.editingSubscriptionId,
+                                displayName = current.displayName,
+                                serverUrl = resolved.serverUrl,
+                                username = current.username,
+                                password = current.password,
+                                origin = SubscriptionOrigin.PANEL_SERVER,
+                                panelServerId = resolved.id,
+                                panelServerName = resolved.name,
+                                activate = true,
+                            )
+                        }
+                    }
                 }
-            }.onFailure { throwable ->
+
+                result.onSuccess {
+                    _uiState.update {
+                        it.copy(
+                            isConnecting = false,
+                            progress = 1f,
+                            statusMessage = "تم الاتصال بنجاح",
+                            errorMessage = null,
+                            isSuccess = true,
+                        )
+                    }
+                }.onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    _uiState.update {
+                        it.copy(
+                            isConnecting = false,
+                            progress = 0f,
+                            statusMessage = null,
+                            errorMessage = throwable.message ?: "تعذّر الاتصال. تأكد من صحة البيانات وحاول مجدداً.",
+                            isSuccess = false,
+                        )
+                    }
+                }
+            } catch (ce: CancellationException) {
                 _uiState.update {
                     it.copy(
                         isConnecting = false,
                         progress = 0f,
                         statusMessage = null,
-                        errorMessage = throwable.message ?: "تعذّر الاتصال. تأكد من صحة البيانات وحاول مجدداً.",
-                        isSuccess = false,
                     )
                 }
+                throw ce
             }
         }
     }
@@ -429,74 +449,110 @@ class LoginViewModel @Inject constructor(
     fun activatePlaylist(subscriptionId: String) {
         viewModelScope.launch {
             _uiState.update { it.copy(busyPlaylistId = subscriptionId, errorMessage = null, playlistMessage = null) }
-            subscriptionRepository.activateSubscription(subscriptionId)
-                .onSuccess {
-                    _uiState.update {
-                        it.copy(
-                            busyPlaylistId = null,
-                            playlistMessage = "تم تفعيل قائمة التشغيل",
-                            isSuccess = true,
-                        )
+            try {
+                subscriptionRepository.activateSubscription(subscriptionId)
+                    .onSuccess {
+                        _uiState.update {
+                            it.copy(
+                                busyPlaylistId = null,
+                                playlistMessage = "تم تفعيل قائمة التشغيل",
+                                isSuccess = true,
+                            )
+                        }
                     }
-                }
-                .onFailure { err ->
-                    _uiState.update {
-                        it.copy(
-                            busyPlaylistId = null,
-                            errorMessage = err.message ?: "تعذّر تفعيل القائمة",
-                        )
+                    .onFailure { err ->
+                        if (err is CancellationException) throw err
+                        _uiState.update {
+                            it.copy(
+                                busyPlaylistId = null,
+                                errorMessage = err.message ?: "تعذّر تفعيل القائمة",
+                            )
+                        }
                     }
-                }
+            } catch (ce: CancellationException) {
+                _uiState.update { it.copy(busyPlaylistId = null) }
+                throw ce
+            }
         }
     }
 
     fun syncPlaylist(subscriptionId: String) {
         viewModelScope.launch {
             _uiState.update { it.copy(busyPlaylistId = subscriptionId, errorMessage = null, playlistMessage = null) }
-            subscriptionRepository.syncSubscription(subscriptionId)
-                .onSuccess {
-                    _uiState.update {
-                        it.copy(
-                            busyPlaylistId = null,
-                            playlistMessage = "تمت مزامنة قائمة التشغيل بنجاح",
-                        )
+            try {
+                subscriptionRepository.syncSubscription(subscriptionId)
+                    .onSuccess {
+                        val syncInfo = subscriptionRepository.syncInfo.firstOrNull()
+                        val partialError = if (syncInfo != null &&
+                            syncInfo.subscriptionId == subscriptionId &&
+                            syncInfo.failedSections.isNotEmpty()
+                        ) {
+                            syncInfo.error ?: "اكتملت المزامنة جزئياً مع تعذّر بعض الأقسام"
+                        } else {
+                            null
+                        }
+                        if (partialError != null) {
+                            _uiState.update {
+                                it.copy(
+                                    busyPlaylistId = null,
+                                    errorMessage = partialError,
+                                )
+                            }
+                        } else {
+                            _uiState.update {
+                                it.copy(
+                                    busyPlaylistId = null,
+                                    playlistMessage = "تمت مزامنة قائمة التشغيل بنجاح",
+                                )
+                            }
+                        }
                     }
-                }
-                .onFailure { err ->
-                    _uiState.update {
-                        it.copy(
-                            busyPlaylistId = null,
-                            errorMessage = err.message ?: "فشلت المزامنة",
-                        )
+                    .onFailure { err ->
+                        if (err is CancellationException) throw err
+                        _uiState.update {
+                            it.copy(
+                                busyPlaylistId = null,
+                                errorMessage = err.message ?: "فشلت المزامنة",
+                            )
+                        }
                     }
-                }
+            } catch (ce: CancellationException) {
+                _uiState.update { it.copy(busyPlaylistId = null) }
+                throw ce
+            }
         }
     }
 
     fun deletePlaylist(subscriptionId: String) {
         viewModelScope.launch {
             _uiState.update { it.copy(busyPlaylistId = subscriptionId, errorMessage = null, playlistMessage = null) }
-            subscriptionRepository.deleteSubscription(subscriptionId)
-                .onSuccess {
-                    _uiState.update { current ->
-                        val resetEdit = current.editingSubscriptionId == subscriptionId
-                        current.copy(
-                            busyPlaylistId = null,
-                            isServerFormDialogOpen = if (resetEdit) false else current.isServerFormDialogOpen,
-                            editingSubscriptionId = if (resetEdit) null else current.editingSubscriptionId,
-                            editingOrigin = if (resetEdit) null else current.editingOrigin,
-                            playlistMessage = "تم حذف قائمة التشغيل",
-                        )
+            try {
+                subscriptionRepository.deleteSubscription(subscriptionId)
+                    .onSuccess {
+                        _uiState.update { current ->
+                            val resetEdit = current.editingSubscriptionId == subscriptionId
+                            current.copy(
+                                busyPlaylistId = null,
+                                isServerFormDialogOpen = if (resetEdit) false else current.isServerFormDialogOpen,
+                                editingSubscriptionId = if (resetEdit) null else current.editingSubscriptionId,
+                                editingOrigin = if (resetEdit) null else current.editingOrigin,
+                                playlistMessage = "تم حذف قائمة التشغيل",
+                            )
+                        }
                     }
-                }
-                .onFailure { err ->
-                    _uiState.update {
-                        it.copy(
-                            busyPlaylistId = null,
-                            errorMessage = err.message ?: "فشل حذف القائمة",
-                        )
+                    .onFailure { err ->
+                        if (err is CancellationException) throw err
+                        _uiState.update {
+                            it.copy(
+                                busyPlaylistId = null,
+                                errorMessage = err.message ?: "فشل حذف القائمة",
+                            )
+                        }
                     }
-                }
+            } catch (ce: CancellationException) {
+                _uiState.update { it.copy(busyPlaylistId = null) }
+                throw ce
+            }
         }
     }
 

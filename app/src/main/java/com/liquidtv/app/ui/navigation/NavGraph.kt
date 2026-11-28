@@ -2,6 +2,7 @@ package com.liquidtv.app.ui.navigation
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -14,9 +15,11 @@ import com.liquidtv.app.ui.screens.categories.CategoriesScreen
 import com.liquidtv.app.ui.screens.countries.CountriesScreen
 import com.liquidtv.app.ui.screens.favorites.FavoritesScreen
 import com.liquidtv.app.ui.screens.home.HomeScreen
+import com.liquidtv.app.ui.screens.home.HomeViewModel
 import com.liquidtv.app.ui.screens.languages.LanguagesScreen
 import com.liquidtv.app.ui.screens.livetv.LiveTVScreen
 import com.liquidtv.app.ui.screens.login.LoginScreen
+import com.liquidtv.app.ui.screens.login.LoginViewModel
 import com.liquidtv.app.ui.screens.movies.MoviesScreen
 import com.liquidtv.app.ui.screens.player.PlayerScreen
 import com.liquidtv.app.ui.screens.search.SearchScreen
@@ -83,6 +86,8 @@ fun LiquidTVNavGraph(
     navController: NavHostController,
     startDestination: String = Screen.Home.route,
     modifier: Modifier = Modifier,
+    loginViewModelProvider: (@Composable () -> LoginViewModel)? = null,
+    homeViewModelProvider: (@Composable () -> HomeViewModel)? = null,
 ) {
     NavHost(
         navController = navController,
@@ -102,6 +107,7 @@ fun LiquidTVNavGraph(
             LoginScreen(
                 editingSubscriptionId = subId,
                 allowBack = allowBack,
+                viewModel = loginViewModelProvider?.invoke() ?: hiltViewModel(),
                 onLoginSuccess = {
                     if (allowBack && navController.previousBackStackEntry != null) {
                         navController.popBackStack()
@@ -136,6 +142,7 @@ fun LiquidTVNavGraph(
 
         composable(Screen.Home.route) {
             HomeScreen(
+                viewModel = homeViewModelProvider?.invoke() ?: hiltViewModel(),
                 onChannelClick = { itemId, mediaType ->
                     navController.navigate(Screen.Player.createRoute(itemId, mediaType))
                 },

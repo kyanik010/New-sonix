@@ -9,19 +9,23 @@ import com.liquidtv.app.domain.model.MediaType
 import com.liquidtv.app.domain.model.PlaylistInfo
 import com.liquidtv.app.domain.model.SeriesItem
 import com.liquidtv.app.domain.model.Subscription
+import com.liquidtv.app.domain.model.SyncStage
+import com.liquidtv.app.domain.model.UserPreferences
 import com.liquidtv.app.domain.repository.ChannelRepository
 import com.liquidtv.app.domain.repository.SubscriptionRepository
 import com.liquidtv.app.domain.repository.UserPreferencesRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -41,6 +45,8 @@ data class HomeUiState(
     val loadingMessage: String? = null,
     val playlistInfo: PlaylistInfo? = null,
     val error: String? = null,
+    val isTrueEmpty: Boolean = false,
+    val isSyncError: Boolean = false,
 )
 
 @HiltViewModel
@@ -50,19 +56,70 @@ class HomeViewModel @Inject constructor(
     private val userPreferencesRepository: UserPreferencesRepository,
 ) : ViewModel() {
 
+    private data class ManualErrorState(
+        val subscriptionId: String?,
+        val message: String,
+    )
+
+    private data class BaseHomeSnapshot(
+        val subscription: Subscription?,
+        val featured: Channel?,
+        val allChannels: List<Channel>,
+        val movies: List<Channel>,
+        val series: List<SeriesItem>,
+        val recentlyWatched: List<Channel>,
+        val favorites: List<Channel>,
+        val categories: List<Category>,
+        val playlistInfo: PlaylistInfo,
+        val clockVisible: Boolean,
+    )
+
     private val _uiState = MutableStateFlow(HomeUiState())
     val state: StateFlow<HomeUiState> = _uiState.asStateFlow()
     val uiState: StateFlow<HomeUiState> = state
 
-    private val _manualError = MutableStateFlow<String?>(null)
+    private val _manualError = MutableStateFlow<ManualErrorState?>(null)
+    private val _isRefreshing = MutableStateFlow(false)
+    private val _dismissedError = MutableStateFlow<String?>(null)
+    private var refreshJob: Job? = null
 
     init {
+        observeSubscriptionChanges()
+        observeSyncCompletion()
         loadData()
+    }
+
+    private fun observeSubscriptionChanges() {
+        viewModelScope.launch {
+            subscriptionRepository.activeSubscription
+                .map { it?.id }
+                .distinctUntilChanged()
+                .collect {
+                    _manualError.value = null
+                    _dismissedError.value = null
+                }
+        }
+    }
+
+    private fun observeSyncCompletion() {
+        viewModelScope.launch {
+            channelRepository.getPlaylistInfo()
+                .map { Triple(it.subscriptionId, it.isLoading, it.stage) }
+                .distinctUntilChanged()
+                .collect { (_, isLoading, stage) ->
+                    if (isLoading || (stage == SyncStage.COMPLETED && !_isRefreshing.value)) {
+                        _manualError.value = null
+                    }
+                    if (isLoading || stage == SyncStage.COMPLETED) {
+                        _dismissedError.value = null
+                    }
+                }
+        }
     }
 
     private fun loadData() {
         viewModelScope.launch {
-            val baseFlow = combine(
+            val baseSnapshotFlow = combine(
                 subscriptionRepository.activeSubscription,
                 channelRepository.getLiveChannelsPreview(60),
                 channelRepository.getMoviesPreview(20),
@@ -89,7 +146,7 @@ class HomeViewModel @Inject constructor(
                 @Suppress("UNCHECKED_CAST")
                 val categories = values[6] as List<Category>
                 val playlistInfo = values[7] as PlaylistInfo
-                val prefs = values[8] as com.liquidtv.app.domain.model.UserPreferences
+                val prefs = values[8] as UserPreferences
                 @Suppress("UNCHECKED_CAST")
                 val lockedCats = values[9] as Set<String>
 
@@ -103,25 +160,76 @@ class HomeViewModel @Inject constructor(
                 }
 
                 val featured = visibleChannels.firstOrNull { !it.logoUrl.isNullOrBlank() } ?: visibleChannels.firstOrNull()
-                HomeUiState(
-                    activeSubscription = subscription,
-                    featuredChannel = featured,
+                BaseHomeSnapshot(
+                    subscription = subscription,
+                    featured = featured,
                     allChannels = visibleChannels.take(24),
-                    featuredMovies = movies.take(15),
-                    featuredSeries = series.take(15),
+                    movies = movies.take(15),
+                    series = series.take(15),
                     recentlyWatched = recentlyWatched,
-                    favoriteChannels = favorites,
-                    popularCategories = categories.take(12),
-                    clockVisible = prefs.clockVisible,
-                    isLoading = playlistInfo.isLoading,
-                    loadingProgress = playlistInfo.loadingProgress,
-                    loadingMessage = playlistInfo.statusMessage ?: if (playlistInfo.isLoading) "جارٍ مزامنة الاشتراك..." else null,
+                    favorites = favorites,
+                    categories = categories.take(12),
                     playlistInfo = playlistInfo,
-                    error = _manualError.value ?: playlistInfo.error ?: subscription?.lastError,
+                    clockVisible = prefs.clockVisible,
                 )
             }
 
-            baseFlow
+            combine(
+                baseSnapshotFlow,
+                _manualError,
+                _isRefreshing,
+                _dismissedError,
+            ) { snapshot, manualError, isRefreshing, dismissedError ->
+                val subscription = snapshot.subscription
+                val playlistInfo = snapshot.playlistInfo
+                val effectiveIsLoading = isRefreshing || playlistInfo.isLoading
+
+                val scopedManualError = manualError
+                    ?.takeIf { it.subscriptionId == subscription?.id }
+                    ?.message
+
+                val syncCompletedCleanly = playlistInfo.subscriptionId == subscription?.id &&
+                    playlistInfo.stage == SyncStage.COMPLETED &&
+                    playlistInfo.error == null &&
+                    playlistInfo.failedSections.isEmpty()
+
+                val repoError = when {
+                    playlistInfo.error != null -> playlistInfo.error
+                    syncCompletedCleanly -> null
+                    else -> subscription?.lastError
+                }
+
+                val rawError = scopedManualError ?: repoError
+                val effectiveError = if (effectiveIsLoading || (rawError != null && rawError == dismissedError)) {
+                    null
+                } else {
+                    rawError
+                }
+
+                val hasNoContent = snapshot.allChannels.isEmpty() &&
+                    snapshot.movies.isEmpty() &&
+                    snapshot.series.isEmpty()
+
+                HomeUiState(
+                    activeSubscription = subscription,
+                    featuredChannel = snapshot.featured,
+                    allChannels = snapshot.allChannels,
+                    featuredMovies = snapshot.movies,
+                    featuredSeries = snapshot.series,
+                    recentlyWatched = snapshot.recentlyWatched,
+                    favoriteChannels = snapshot.favorites,
+                    popularCategories = snapshot.categories,
+                    clockVisible = snapshot.clockVisible,
+                    isLoading = effectiveIsLoading,
+                    loadingProgress = playlistInfo.loadingProgress,
+                    loadingMessage = playlistInfo.statusMessage
+                        ?: if (effectiveIsLoading) "جارٍ مزامنة الاشتراك..." else null,
+                    playlistInfo = playlistInfo,
+                    error = effectiveError,
+                    isTrueEmpty = !effectiveIsLoading && effectiveError == null && hasNoContent,
+                    isSyncError = !effectiveIsLoading && effectiveError != null,
+                )
+            }
                 .flatMapLatest { state ->
                     val featured = state.featuredChannel
                     if (featured == null) {
@@ -133,9 +241,16 @@ class HomeViewModel @Inject constructor(
                     }
                 }
                 .catch { throwable ->
-                    _uiState.update {
-                        it.copy(isLoading = false, error = throwable.message ?: "حدث خطأ غير متوقع")
-                    }
+                    if (throwable is CancellationException) throw throwable
+                    val current = _uiState.value
+                    emit(
+                        current.copy(
+                            isLoading = false,
+                            error = throwable.message ?: "حدث خطأ غير متوقع",
+                            isTrueEmpty = false,
+                            isSyncError = true,
+                        )
+                    )
                 }
                 .collect { state ->
                     _uiState.value = state
@@ -150,22 +265,32 @@ class HomeViewModel @Inject constructor(
     }
 
     fun refreshPlaylists() {
-        viewModelScope.launch {
+        if (refreshJob?.isActive == true) return
+        val targetSubId = _uiState.value.activeSubscription?.id
+        refreshJob = viewModelScope.launch {
             _manualError.value = null
-            _uiState.update { it.copy(isLoading = true, error = null) }
-            val result = channelRepository.refreshPlaylists()
-            result.onFailure { throwable ->
-                val message = throwable.message ?: "فشل تحديث الاشتراك"
-                _manualError.value = message
-                _uiState.update {
-                    it.copy(isLoading = false, error = message)
+            _dismissedError.value = null
+            _isRefreshing.value = true
+            try {
+                val result = channelRepository.refreshPlaylists()
+                result.onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    val message = throwable.message ?: "فشل تحديث الاشتراك"
+                    _manualError.value = ManualErrorState(subscriptionId = targetSubId, message = message)
                 }
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                _isRefreshing.value = false
             }
         }
     }
 
     fun dismissError() {
+        val currentError = _uiState.value.error
         _manualError.value = null
-        _uiState.update { it.copy(error = null) }
+        if (currentError != null) {
+            _dismissedError.value = currentError
+        }
     }
 }

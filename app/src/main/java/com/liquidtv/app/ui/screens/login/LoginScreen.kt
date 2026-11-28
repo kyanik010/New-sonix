@@ -113,6 +113,7 @@ fun LoginScreen(
     val scrollState = rememberScrollState()
     val clipboardManager = LocalClipboardManager.current
     var pendingDelete by remember { mutableStateOf<Subscription?>(null) }
+    var hasNavigatedOnSuccess by remember { mutableStateOf(false) }
     var wasOverlayOpen by remember { mutableStateOf(false) }
     var savedScrollBeforeOverlay by remember { mutableIntStateOf(0) }
     var lastTrigger by remember { mutableStateOf(LoginDialogTrigger.CUSTOM_SERVERS) }
@@ -171,8 +172,11 @@ fun LoginScreen(
     }
 
     LaunchedEffect(state.isSuccess) {
-        if (state.isSuccess) {
+        if (state.isSuccess && !hasNavigatedOnSuccess) {
+            hasNavigatedOnSuccess = true
             onLoginSuccess()
+        } else if (!state.isSuccess) {
+            hasNavigatedOnSuccess = false
         }
     }
 

@@ -9,9 +9,11 @@ import com.liquidtv.app.domain.model.ChannelEpgSummary
 import com.liquidtv.app.domain.model.ChannelFilter
 import com.liquidtv.app.domain.model.MediaType
 import com.liquidtv.app.domain.model.SortOrder
+import com.liquidtv.app.domain.model.SyncSection
 import com.liquidtv.app.domain.repository.ChannelRepository
 import com.liquidtv.app.domain.repository.UserPreferencesRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.*
@@ -111,9 +113,10 @@ class LiveTVViewModel @Inject constructor(
 
     private val baseStateFlow: Flow<LiveTVUiState> = combine(
         filteredCatalogFlow,
+        channelRepository.getPlaylistInfo(),
         _viewMode,
         _selectedChannelId,
-    ) { catalog, viewMode, selectedId ->
+    ) { catalog, playlistInfo, viewMode, selectedId ->
         val activeChannel = catalog.channels.firstOrNull { it.id == selectedId } ?: catalog.channels.firstOrNull()
         LiveTVUiState(
             channels = catalog.channels,
@@ -122,8 +125,9 @@ class LiveTVViewModel @Inject constructor(
             favoritesCount = catalog.favoritesCount,
             selectedChannel = activeChannel,
             filter = catalog.filter,
-            isLoading = false,
+            isLoading = playlistInfo.isLoading,
             viewMode = viewMode,
+            error = playlistInfo.errorForSection(SyncSection.LIVE),
         )
     }
 
@@ -149,6 +153,7 @@ class LiveTVViewModel @Inject constructor(
             }
         }
         .catch { throwable ->
+            if (throwable is CancellationException) throw throwable
             emit(
                 LiveTVUiState(
                     filter = _filter.value,
@@ -180,11 +185,14 @@ class LiveTVViewModel @Inject constructor(
                 .collect { ch ->
                     if (lastFetchedEpgChannelId != ch.id) {
                         lastFetchedEpgChannelId = ch.id
-                        runCatching {
+                        try {
                             val summary = channelRepository.fetchShortEpgIfNeeded(ch)
                             if (summary.current != null || summary.next != null) {
                                 _shortEpgOverride.value = ch.id to summary
                             }
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (_: Exception) {
                         }
                     }
                 }

@@ -66,6 +66,9 @@ interface ChannelDao {
     @Query("SELECT * FROM channels WHERE subscriptionId = :subscriptionId")
     suspend fun getAllChannelsOnce(subscriptionId: String): List<ChannelEntity>
 
+    @Query("SELECT COUNT(*) FROM channels WHERE subscriptionId = :subscriptionId AND mediaType = :mediaType")
+    suspend fun countChannelsByType(subscriptionId: String, mediaType: String): Int
+
     @Query("SELECT * FROM channels WHERE subscriptionId = :subscriptionId AND isFavorite = 1 ORDER BY name ASC")
     fun getFavoriteChannels(subscriptionId: String): Flow<List<ChannelEntity>>
 
@@ -200,6 +203,9 @@ interface SeriesDao {
 
     @Query("DELETE FROM series WHERE subscriptionId = :subscriptionId")
     suspend fun deleteSeriesForSubscription(subscriptionId: String)
+
+    @Query("SELECT COUNT(*) FROM series WHERE subscriptionId = :subscriptionId")
+    suspend fun countSeries(subscriptionId: String): Int
 
     @Query("SELECT * FROM episodes WHERE seriesId = :seriesId ORDER BY seasonNumber ASC, episodeNumber ASC")
     fun getEpisodesForSeries(seriesId: String): Flow<List<EpisodeEntity>>

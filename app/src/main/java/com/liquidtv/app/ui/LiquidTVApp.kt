@@ -4,6 +4,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -23,6 +24,8 @@ import com.liquidtv.app.ui.navigation.MirrorBubbleNavigation
 import com.liquidtv.app.ui.navigation.NavDestination
 import com.liquidtv.app.ui.navigation.Screen
 import com.liquidtv.app.ui.navigation.toScreen
+import com.liquidtv.app.ui.screens.home.HomeViewModel
+import com.liquidtv.app.ui.screens.login.LoginViewModel
 import com.liquidtv.app.ui.theme.AppTheme
 import com.liquidtv.app.updater.AppUpdateViewModel
 import com.liquidtv.app.updater.GlassUpdateDialog
@@ -38,6 +41,8 @@ fun LiquidTVApp(
     startupViewModel: StartupViewModel = hiltViewModel(),
     updateViewModel: AppUpdateViewModel = hiltViewModel(),
     splashDurationMs: Long = SONIX_SPLASH_TOTAL_DURATION_MS,
+    loginViewModelProvider: (@Composable () -> LoginViewModel)? = null,
+    homeViewModelProvider: (@Composable () -> HomeViewModel)? = null,
 ) {
     val rootState by startupViewModel.rootState.collectAsStateWithLifecycle()
     val isSplashFinished by startupViewModel.isSplashFinished.collectAsStateWithLifecycle()
@@ -48,6 +53,14 @@ fun LiquidTVApp(
     val gate = rootState.gate
     val sonixState = rootState.sonixState
     val isStartupResolved = gate !is AppStartupGate.Checking
+    var lockedStartDestination by rememberSaveable { mutableStateOf<String?>(null) }
+    if (isStartupResolved && lockedStartDestination == null) {
+        lockedStartDestination = if (gate is AppStartupGate.Ready) {
+            Screen.Home.route
+        } else {
+            Screen.Login.createRoute(allowBack = false)
+        }
+    }
     val showSplash = !isSplashFinished || !isStartupResolved
     val showDestinationUnderlay = isStartupResolved && (isSplashFinished || splashFadeStarted)
 
@@ -78,9 +91,8 @@ fun LiquidTVApp(
                 val navBackStack by navController.currentBackStackEntryAsState()
                 val currentRoute = navBackStack?.destination?.route
 
-                val startDestination = remember(gate is AppStartupGate.Ready) {
-                    if (gate is AppStartupGate.Ready) Screen.Home.route else Screen.Login.createRoute(allowBack = false)
-                }
+                val startDestination = lockedStartDestination
+                    ?: Screen.Login.createRoute(allowBack = false)
 
                 // If active subscriptions are all deleted while using the app, bounce back to Login immediately
                 LaunchedEffect(gate, currentRoute) {
@@ -173,6 +185,8 @@ fun LiquidTVApp(
                         navController = navController,
                         startDestination = startDestination,
                         modifier = Modifier.fillMaxSize(),
+                        loginViewModelProvider = loginViewModelProvider,
+                        homeViewModelProvider = homeViewModelProvider,
                     )
 
                     if (showNavBar) {

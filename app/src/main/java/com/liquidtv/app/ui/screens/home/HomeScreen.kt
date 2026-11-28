@@ -150,11 +150,17 @@ fun HomeScreen(
                     }
                 }
 
+                val hasNoContent = state.allChannels.isEmpty() &&
+                    state.featuredMovies.isEmpty() &&
+                    state.featuredSeries.isEmpty()
+
                 // Loading state
-                if (state.isLoading && state.allChannels.isEmpty()) {
+                if (state.isLoading && hasNoContent) {
                     item {
                         Column(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("home_loading_state"),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             Spacer(Modifier.height(32.dp))
@@ -164,13 +170,71 @@ fun HomeScreen(
                             )
                         }
                     }
-                } else if (state.allChannels.isEmpty() && state.featuredMovies.isEmpty() && state.featuredSeries.isEmpty()) {
+                } else if (hasNoContent && !state.error.isNullOrBlank()) {
                     item {
                         val colors = AppTheme.colors
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = hPad, vertical = 20.dp),
+                                .padding(horizontal = hPad, vertical = 20.dp)
+                                .testTag("home_sync_error_card"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            LiquidGlassSurface(
+                                cornerRadius = 24.dp,
+                                glassAlpha = 0.25f,
+                                borderAlpha = 0.45f,
+                                glassColor = colors.danger,
+                                borderColor = colors.danger,
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(28.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ErrorOutline,
+                                        contentDescription = null,
+                                        tint = colors.danger,
+                                        modifier = Modifier.size(48.dp),
+                                    )
+                                    Text(
+                                        text = "تعذّرت مزامنة الاشتراك",
+                                        style = LiquidTypography.TitleMedium,
+                                        color = colors.text,
+                                    )
+                                    Text(
+                                        text = state.error.orEmpty(),
+                                        style = LiquidTypography.BodySmall,
+                                        color = colors.textSecondary,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        GlassButton(
+                                            text = "إعادة المحاولة",
+                                            icon = Icons.Filled.Refresh,
+                                            isPrimary = true,
+                                            onClick = { viewModel.refreshPlaylists() },
+                                        )
+                                        GlassButton(
+                                            text = "الاشتراكات",
+                                            icon = Icons.Filled.Subscriptions,
+                                            isPrimary = false,
+                                            onClick = onSubscriptionsClick,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if (hasNoContent) {
+                    item {
+                        val colors = AppTheme.colors
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = hPad, vertical = 20.dp)
+                                .testTag("home_empty_state_card"),
                             contentAlignment = Alignment.Center,
                         ) {
                             LiquidGlassSurface(
@@ -195,7 +259,7 @@ fun HomeScreen(
                                         color = colors.text,
                                     )
                                     Text(
-                                        text = state.error ?: "قم بتحديث الاشتراك النشط أو إدارة حسابات IPTV الخاصة بك.",
+                                        text = "قم بتحديث الاشتراك النشط أو إدارة حسابات IPTV الخاصة بك.",
                                         style = LiquidTypography.BodySmall,
                                         color = colors.textSecondary,
                                     )
@@ -292,16 +356,22 @@ fun HomeScreen(
                 }
             }
 
-            // Error state
-            state.error?.let { error ->
-                GlassErrorBanner(
-                    message = error,
-                    onRetry = { viewModel.refreshPlaylists() },
-                    onSubscriptions = onSubscriptionsClick,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(horizontal = hPad, vertical = 20.dp),
-                )
+            val hasAnyContent = state.allChannels.isNotEmpty() ||
+                state.featuredMovies.isNotEmpty() ||
+                state.featuredSeries.isNotEmpty()
+
+            // Error state banner for partial failures when content is present
+            if (hasAnyContent) {
+                state.error?.let { error ->
+                    GlassErrorBanner(
+                        message = error,
+                        onRetry = { viewModel.refreshPlaylists() },
+                        onSubscriptions = onSubscriptionsClick,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = hPad, vertical = 20.dp),
+                    )
+                }
             }
         }
     }

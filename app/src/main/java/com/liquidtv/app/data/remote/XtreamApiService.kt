@@ -1,14 +1,22 @@
 package com.liquidtv.app.data.remote
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.BufferedReader
 import java.io.IOException
 import java.io.Reader
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.coroutines.resumeWithException
 
 /**
  * Real Xtream Codes HTTP/HTTPS API client.
@@ -141,22 +149,26 @@ class XtreamApiService @Inject constructor(
         return "$base/series/$username/$password/$episodeId.$ext"
     }
 
-    fun authenticate(
+    suspend fun authenticate(
         serverUrl: String,
         username: String,
         password: String,
         timeoutSeconds: Int = 15,
     ): XtreamAuthResponse {
+        currentCoroutineContext().ensureActive()
         val url = buildApiUrl(serverUrl, username, password)
         val raw = executeGet(url, timeoutSeconds)
+        currentCoroutineContext().ensureActive()
         val authResponse = try {
             XtreamJsonParser.parseAuth(raw)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            throw IOException("Server returned an unexpected response (not a valid Xtream Codes API)")
+            throw XtreamParseException("Server returned an unexpected response (not a valid Xtream Codes API)", e)
         }
 
         val userInfo = authResponse.userInfo
-            ?: throw IOException("Authentication failed: missing account info from server")
+            ?: throw XtreamParseException("Authentication failed: missing account info from server")
 
         if (userInfo.auth != 1) {
             val statusMsg = userInfo.status?.takeIf { it.isNotBlank() }
@@ -182,53 +194,44 @@ class XtreamApiService @Inject constructor(
         return authResponse
     }
 
-    fun fetchLiveCategories(serverUrl: String, username: String, password: String, timeoutSeconds: Int): List<XtreamCategoryDto> =
-        runCatching {
-            executeGetStream(buildApiUrl(serverUrl, username, password, "get_live_categories"), timeoutSeconds) { reader ->
-                XtreamJsonParser.parseCategories(reader)
-            }
-        }.getOrDefault(emptyList())
-
-    fun fetchLiveStreams(serverUrl: String, username: String, password: String, timeoutSeconds: Int): List<XtreamLiveStreamDto> =
-        executeGetStream(buildApiUrl(serverUrl, username, password, "get_live_streams"), timeoutSeconds) { reader ->
-            XtreamJsonParser.parseLiveStreams(reader)
+    suspend fun fetchLiveCategories(serverUrl: String, username: String, password: String, timeoutSeconds: Int): List<XtreamCategoryDto> =
+        executeGetStream(buildApiUrl(serverUrl, username, password, "get_live_categories"), timeoutSeconds) { reader ->
+            XtreamJsonParser.parseCategoriesStrict(reader)
         }
 
-    fun fetchVodCategories(serverUrl: String, username: String, password: String, timeoutSeconds: Int): List<XtreamCategoryDto> =
-        runCatching {
-            executeGetStream(buildApiUrl(serverUrl, username, password, "get_vod_categories"), timeoutSeconds) { reader ->
-                XtreamJsonParser.parseCategories(reader)
-            }
-        }.getOrDefault(emptyList())
+    suspend fun fetchLiveStreams(serverUrl: String, username: String, password: String, timeoutSeconds: Int): List<XtreamLiveStreamDto> =
+        executeGetStream(buildApiUrl(serverUrl, username, password, "get_live_streams"), timeoutSeconds) { reader ->
+            XtreamJsonParser.parseLiveStreamsStrict(reader)
+        }
 
-    fun fetchVodStreams(serverUrl: String, username: String, password: String, timeoutSeconds: Int): List<XtreamVodStreamDto> =
-        runCatching {
-            executeGetStream(buildApiUrl(serverUrl, username, password, "get_vod_streams"), timeoutSeconds) { reader ->
-                XtreamJsonParser.parseVodStreams(reader)
-            }
-        }.getOrDefault(emptyList())
+    suspend fun fetchVodCategories(serverUrl: String, username: String, password: String, timeoutSeconds: Int): List<XtreamCategoryDto> =
+        executeGetStream(buildApiUrl(serverUrl, username, password, "get_vod_categories"), timeoutSeconds) { reader ->
+            XtreamJsonParser.parseCategoriesStrict(reader)
+        }
 
-    fun fetchSeriesCategories(serverUrl: String, username: String, password: String, timeoutSeconds: Int): List<XtreamCategoryDto> =
-        runCatching {
-            executeGetStream(buildApiUrl(serverUrl, username, password, "get_series_categories"), timeoutSeconds) { reader ->
-                XtreamJsonParser.parseCategories(reader)
-            }
-        }.getOrDefault(emptyList())
+    suspend fun fetchVodStreams(serverUrl: String, username: String, password: String, timeoutSeconds: Int): List<XtreamVodStreamDto> =
+        executeGetStream(buildApiUrl(serverUrl, username, password, "get_vod_streams"), timeoutSeconds) { reader ->
+            XtreamJsonParser.parseVodStreamsStrict(reader)
+        }
 
-    fun fetchSeriesList(serverUrl: String, username: String, password: String, timeoutSeconds: Int): List<XtreamSeriesDto> =
-        runCatching {
-            executeGetStream(buildApiUrl(serverUrl, username, password, "get_series"), timeoutSeconds) { reader ->
-                XtreamJsonParser.parseSeriesList(reader)
-            }
-        }.getOrDefault(emptyList())
+    suspend fun fetchSeriesCategories(serverUrl: String, username: String, password: String, timeoutSeconds: Int): List<XtreamCategoryDto> =
+        executeGetStream(buildApiUrl(serverUrl, username, password, "get_series_categories"), timeoutSeconds) { reader ->
+            XtreamJsonParser.parseCategoriesStrict(reader)
+        }
 
-    fun fetchSeriesInfo(
+    suspend fun fetchSeriesList(serverUrl: String, username: String, password: String, timeoutSeconds: Int): List<XtreamSeriesDto> =
+        executeGetStream(buildApiUrl(serverUrl, username, password, "get_series"), timeoutSeconds) { reader ->
+            XtreamJsonParser.parseSeriesListStrict(reader)
+        }
+
+    suspend fun fetchSeriesInfo(
         serverUrl: String,
         username: String,
         password: String,
         seriesId: String,
         timeoutSeconds: Int,
     ): XtreamSeriesInfoDto {
+        currentCoroutineContext().ensureActive()
         val raw = executeGet(
             buildApiUrl(
                 serverUrl,
@@ -239,17 +242,19 @@ class XtreamApiService @Inject constructor(
             ),
             timeoutSeconds,
         )
+        currentCoroutineContext().ensureActive()
         return XtreamJsonParser.parseSeriesInfo(raw)
     }
 
-    fun fetchShortEpg(
+    suspend fun fetchShortEpg(
         serverUrl: String,
         username: String,
         password: String,
         streamId: String,
         limit: Int = 4,
         timeoutSeconds: Int = 10,
-    ): List<XtreamShortEpgItemDto> = runCatching {
+    ): List<XtreamShortEpgItemDto> = try {
+        currentCoroutineContext().ensureActive()
         val raw = executeGet(
             buildApiUrl(
                 serverUrl,
@@ -260,29 +265,64 @@ class XtreamApiService @Inject constructor(
             ),
             timeoutSeconds,
         )
+        currentCoroutineContext().ensureActive()
         XtreamJsonParser.parseShortEpg(raw)
-    }.getOrDefault(emptyList())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        emptyList()
+    }
 
-    private fun <T> executeGetStream(
+    internal suspend fun awaitCall(call: Call): Response {
+        currentCoroutineContext().ensureActive()
+        return suspendCancellableCoroutine { continuation ->
+            continuation.invokeOnCancellation {
+                call.cancel()
+            }
+            call.enqueue(
+                object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (continuation.isActive) {
+                            continuation.resumeWithException(e)
+                        }
+                    }
+
+                    override fun onResponse(call: Call, response: Response) {
+                        if (!continuation.isActive) {
+                            response.close()
+                            return
+                        }
+                        continuation.resume(response) { _, value, _ ->
+                            value.close()
+                        }
+                    }
+                },
+            )
+        }
+    }
+
+    private suspend fun <T> executeGetStream(
         url: String,
         timeoutSeconds: Int,
         consume: (Reader) -> T,
     ): T {
+        currentCoroutineContext().ensureActive()
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", "LiquidTV/1.1 (Android TV)")
             .get()
             .build()
-        clientWithTimeout(timeoutSeconds).newCall(request).execute().use { response ->
+        awaitCall(clientWithTimeout(timeoutSeconds).newCall(request)).use { response ->
+            currentCoroutineContext().ensureActive()
             if (!response.isSuccessful) {
-                throw IOException("Server returned HTTP ${response.code}")
+                throw XtreamHttpException(response.code)
             }
-            val body = response.body ?: throw IOException("Empty response from server")
+            val body = response.body ?: throw XtreamParseException("Empty response from server")
             return BufferedReader(body.charStream(), 16 * 1024).use { reader ->
-                reader.mark(1024)
+                reader.mark(STREAM_PEEK_MARK_LIMIT)
                 var hasNonWhitespace = false
                 var readCount = 0
-                while (readCount < 1024) {
+                while (readCount < STREAM_PEEK_READ_LIMIT) {
                     val ch = reader.read()
                     if (ch == -1) break
                     readCount++
@@ -291,28 +331,36 @@ class XtreamApiService @Inject constructor(
                         break
                     }
                 }
-                if (!hasNonWhitespace && readCount < 1024) {
-                    throw IOException("Server returned an empty payload")
+                if (!hasNonWhitespace && readCount < STREAM_PEEK_READ_LIMIT) {
+                    throw XtreamParseException("Server returned an empty payload")
                 }
                 reader.reset()
+                currentCoroutineContext().ensureActive()
                 consume(reader)
             }
         }
     }
 
-    private fun executeGet(url: String, timeoutSeconds: Int): String {
+    private suspend fun executeGet(url: String, timeoutSeconds: Int): String {
+        currentCoroutineContext().ensureActive()
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", "LiquidTV/1.1 (Android TV)")
             .get()
             .build()
-        clientWithTimeout(timeoutSeconds).newCall(request).execute().use { response ->
+        awaitCall(clientWithTimeout(timeoutSeconds).newCall(request)).use { response ->
+            currentCoroutineContext().ensureActive()
             if (!response.isSuccessful) {
-                throw IOException("Server returned HTTP ${response.code}")
+                throw XtreamHttpException(response.code)
             }
-            val body = response.body?.string() ?: throw IOException("Empty response from server")
-            if (body.isBlank()) throw IOException("Server returned an empty payload")
+            val body = response.body?.string() ?: throw XtreamParseException("Empty response from server")
+            if (body.isBlank()) throw XtreamParseException("Server returned an empty payload")
             return body
         }
+    }
+
+    companion object {
+        private const val STREAM_PEEK_MARK_LIMIT = 2048
+        private const val STREAM_PEEK_READ_LIMIT = 1024
     }
 }

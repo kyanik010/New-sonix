@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.liquidtv.app.domain.model.Country
 import com.liquidtv.app.domain.repository.ChannelRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -47,7 +48,8 @@ class CountriesViewModel @Inject constructor(
                     isLoading = playlistInfo.isLoading,
                     loadingMessage = message,
                 )
-            }.catch {
+            }.catch { throwable ->
+                if (throwable is CancellationException) throw throwable
                 _uiState.update { it.copy(isLoading = false) }
             }.collect { state ->
                 _uiState.value = state

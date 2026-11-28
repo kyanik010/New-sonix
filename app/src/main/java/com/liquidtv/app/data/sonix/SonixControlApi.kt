@@ -1,7 +1,11 @@
 package com.liquidtv.app.data.sonix
 
 import com.liquidtv.app.BuildConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -9,12 +13,17 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.coroutines.resumeWithException
 
 sealed interface SonixApiResult<out T> {
     data class Success<T>(val data: T) : SonixApiResult<T>
@@ -76,23 +85,52 @@ class HttpSonixControlApi(
         }
 
         try {
-            okHttpClient.newCall(requestBuilder.build()).execute().use { response ->
-                val rawBody = response.body?.string().orEmpty()
+            currentCoroutineContext().ensureActive()
+            val call = okHttpClient.newCall(requestBuilder.build())
+            val response = suspendCancellableCoroutine<Response> { continuation ->
+                continuation.invokeOnCancellation {
+                    call.cancel()
+                }
+                call.enqueue(
+                    object : Callback {
+                        override fun onFailure(call: Call, e: IOException) {
+                            if (continuation.isActive) {
+                                continuation.resumeWithException(e)
+                            }
+                        }
+
+                        override fun onResponse(call: Call, response: Response) {
+                            if (!continuation.isActive) {
+                                response.close()
+                                return
+                            }
+                            continuation.resume(response) { _, value, _ ->
+                                value.close()
+                            }
+                        }
+                    },
+                )
+            }
+            response.use { resp ->
+                currentCoroutineContext().ensureActive()
+                val rawBody = resp.body?.string().orEmpty()
                 val parsed = runCatching {
                     if (rawBody.isNotBlank()) json.parseToJsonElement(rawBody).jsonObject else null
                 }.getOrNull()
                 val errorCode = parsed?.get("error")?.jsonPrimitive?.content.orEmpty()
 
                 return@withContext when {
-                    response.isSuccessful && parsed != null -> SonixApiResult.Success(parsed)
-                    response.code == 401 -> SonixApiResult.Unauthorized(errorCode.ifBlank { "invalid_device_credentials" })
-                    response.code == 403 -> SonixApiResult.Forbidden(errorCode.ifBlank { "access_denied" })
+                    resp.isSuccessful && parsed != null -> SonixApiResult.Success(parsed)
+                    resp.code == 401 -> SonixApiResult.Unauthorized(errorCode.ifBlank { "invalid_device_credentials" })
+                    resp.code == 403 -> SonixApiResult.Forbidden(errorCode.ifBlank { "access_denied" })
                     else -> {
-                        val msg = errorCode.ifBlank { "server_error_${response.code}" }
-                        SonixApiResult.Failure(msg, response.code)
+                        val msg = errorCode.ifBlank { "server_error_${resp.code}" }
+                        SonixApiResult.Failure(msg, resp.code)
                     }
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             runCatching { android.util.Log.w("SonixControlApi", "API call failed", e) }
             SonixApiResult.Failure("network_error")

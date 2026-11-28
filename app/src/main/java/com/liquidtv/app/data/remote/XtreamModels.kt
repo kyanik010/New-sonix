@@ -2,11 +2,24 @@ package com.liquidtv.app.data.remote
 
 import android.util.JsonReader
 import android.util.JsonToken
+import android.util.MalformedJsonException
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.EOFException
+import java.io.IOException
 import java.io.Reader
 import java.io.StringReader
+
+class XtreamHttpException(
+    val code: Int,
+    message: String = "Server returned HTTP $code",
+) : IOException(message)
+
+class XtreamParseException(
+    message: String,
+    cause: Throwable? = null,
+) : IOException(message, cause)
 
 /**
  * Xtream Codes server & user info returned by `player_api.php`.
@@ -156,6 +169,74 @@ object XtreamJsonParser {
         return XtreamAuthResponse(userInfo = userInfo, serverInfo = serverInfo)
     }
 
+    inline fun <T> parseStrict(
+        readerInput: Reader,
+        endpointName: String = "Xtream response",
+        parseArray: (JsonReader) -> List<T>,
+    ): List<T> {
+        val reader = JsonReader(readerInput).apply { isLenient = false }
+        return try {
+            val firstToken = reader.peek()
+            if (firstToken != JsonToken.BEGIN_ARRAY) {
+                throw XtreamParseException("Invalid $endpointName: expected JSON array but got $firstToken")
+            }
+            val items = parseArray(reader)
+            val trailing = reader.peek()
+            if (trailing != JsonToken.END_DOCUMENT) {
+                throw XtreamParseException("Unexpected trailing JSON token in $endpointName: $trailing")
+            }
+            items
+        } catch (e: XtreamParseException) {
+            throw e
+        } catch (e: EOFException) {
+            throw XtreamParseException("Empty or truncated $endpointName JSON", e)
+        } catch (e: MalformedJsonException) {
+            throw XtreamParseException("Malformed $endpointName JSON", e)
+        } catch (e: IllegalStateException) {
+            throw XtreamParseException("Invalid $endpointName JSON structure", e)
+        } catch (e: NumberFormatException) {
+            throw XtreamParseException("Invalid number in $endpointName JSON", e)
+        } catch (e: IOException) {
+            throw XtreamParseException("Failed to parse $endpointName JSON", e)
+        }
+    }
+
+    inline fun <T> parseStrict(
+        rawJson: String,
+        endpointName: String = "Xtream response",
+        parseArray: (JsonReader) -> List<T>,
+    ): List<T> {
+        val trimmed = rawJson.trimStart()
+        if (trimmed.isEmpty()) {
+            throw XtreamParseException("Empty $endpointName payload")
+        }
+        return StringReader(trimmed).use { parseStrict(it, endpointName, parseArray) }
+    }
+
+    fun parseCategoriesStrict(rawJson: String): List<XtreamCategoryDto> =
+        parseStrict(rawJson, "categories") { readCategoriesArray(it) }
+
+    fun parseCategoriesStrict(readerInput: Reader): List<XtreamCategoryDto> =
+        parseStrict(readerInput, "categories") { readCategoriesArray(it) }
+
+    fun parseLiveStreamsStrict(rawJson: String): List<XtreamLiveStreamDto> =
+        parseStrict(rawJson, "live streams") { readLiveStreamsArray(it) }
+
+    fun parseLiveStreamsStrict(readerInput: Reader): List<XtreamLiveStreamDto> =
+        parseStrict(readerInput, "live streams") { readLiveStreamsArray(it) }
+
+    fun parseVodStreamsStrict(rawJson: String): List<XtreamVodStreamDto> =
+        parseStrict(rawJson, "vod streams") { readVodStreamsArray(it) }
+
+    fun parseVodStreamsStrict(readerInput: Reader): List<XtreamVodStreamDto> =
+        parseStrict(readerInput, "vod streams") { readVodStreamsArray(it) }
+
+    fun parseSeriesListStrict(rawJson: String): List<XtreamSeriesDto> =
+        parseStrict(rawJson, "series list") { readSeriesListArray(it) }
+
+    fun parseSeriesListStrict(readerInput: Reader): List<XtreamSeriesDto> =
+        parseStrict(readerInput, "series list") { readSeriesListArray(it) }
+
     fun parseCategories(rawJson: String): List<XtreamCategoryDto> {
         val trimmed = rawJson.trimStart()
         if (!trimmed.startsWith("[")) return emptyList()
@@ -170,6 +251,10 @@ object XtreamJsonParser {
             return emptyList()
         }
         if (firstToken != JsonToken.BEGIN_ARRAY) return emptyList()
+        return readCategoriesArray(reader)
+    }
+
+    fun readCategoriesArray(reader: JsonReader): List<XtreamCategoryDto> {
         val result = ArrayList<XtreamCategoryDto>(64)
         reader.beginArray()
         while (reader.hasNext()) {
@@ -210,6 +295,10 @@ object XtreamJsonParser {
             return emptyList()
         }
         if (firstToken != JsonToken.BEGIN_ARRAY) return emptyList()
+        return readLiveStreamsArray(reader)
+    }
+
+    fun readLiveStreamsArray(reader: JsonReader): List<XtreamLiveStreamDto> {
         val result = ArrayList<XtreamLiveStreamDto>(256)
         reader.beginArray()
         while (reader.hasNext()) {
@@ -269,6 +358,10 @@ object XtreamJsonParser {
             return emptyList()
         }
         if (firstToken != JsonToken.BEGIN_ARRAY) return emptyList()
+        return readVodStreamsArray(reader)
+    }
+
+    fun readVodStreamsArray(reader: JsonReader): List<XtreamVodStreamDto> {
         val result = ArrayList<XtreamVodStreamDto>(256)
         reader.beginArray()
         while (reader.hasNext()) {
@@ -328,6 +421,10 @@ object XtreamJsonParser {
             return emptyList()
         }
         if (firstToken != JsonToken.BEGIN_ARRAY) return emptyList()
+        return readSeriesListArray(reader)
+    }
+
+    fun readSeriesListArray(reader: JsonReader): List<XtreamSeriesDto> {
         val result = ArrayList<XtreamSeriesDto>(256)
         reader.beginArray()
         while (reader.hasNext()) {
@@ -413,7 +510,11 @@ object XtreamJsonParser {
     }
 
     fun parseSeriesInfo(rawJson: String): XtreamSeriesInfoDto {
-        val root = JSONObject(rawJson)
+        val root = try {
+            JSONObject(rawJson)
+        } catch (e: JSONException) {
+            throw XtreamParseException("Invalid series info payload", e)
+        }
         val info = root.optJSONObject("info")
         val episodesList = mutableListOf<XtreamEpisodeDto>()
         val episodesAny = root.opt("episodes")

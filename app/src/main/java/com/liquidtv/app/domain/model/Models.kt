@@ -201,6 +201,23 @@ enum class SortOrder {
     FAVORITES_FIRST,
 }
 
+enum class SyncStage {
+    IDLE,
+    AUTHENTICATING,
+    SYNCING_LIVE,
+    SYNCING_MOVIES,
+    SYNCING_SERIES,
+    SAVING,
+    COMPLETED,
+    FAILED,
+}
+
+enum class SyncSection {
+    LIVE,
+    MOVIE,
+    SERIES,
+}
+
 data class PlaylistInfo(
     val subscriptionId: String? = null,
     val url: String = "",
@@ -213,7 +230,18 @@ data class PlaylistInfo(
     val loadingProgress: Float = 0f,
     val statusMessage: String? = null,
     val error: String? = null,
-)
+    val stage: SyncStage = SyncStage.IDLE,
+    val syncTaskId: String? = null,
+    val failedSections: Set<SyncSection> = emptySet(),
+) {
+    fun errorForSection(section: SyncSection): String? {
+        if (isLoading || error.isNullOrBlank()) return null
+        if (failedSections.isNotEmpty()) {
+            return if (section in failedSections) error else null
+        }
+        return error
+    }
+}
 
 data class UserPreferences(
     val glassIntensity: Float = 0.8f,

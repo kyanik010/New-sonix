@@ -5,9 +5,12 @@ import androidx.lifecycle.viewModelScope
 import com.liquidtv.app.domain.model.Category
 import com.liquidtv.app.domain.model.Channel
 import com.liquidtv.app.domain.model.MediaType
+import com.liquidtv.app.domain.model.PlaylistInfo
+import com.liquidtv.app.domain.model.SyncSection
 import com.liquidtv.app.domain.repository.ChannelRepository
 import com.liquidtv.app.domain.repository.UserPreferencesRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -34,13 +37,16 @@ class MoviesViewModel @Inject constructor(
     private val _selectedCategory = MutableStateFlow<String?>(null)
     private val _favoritesOnly = MutableStateFlow(false)
 
+    private val filterPairFlow = combine(_selectedCategory, _favoritesOnly) { cat, favOnly -> cat to favOnly }
+
     val uiState: StateFlow<MoviesUiState> = combine(
         channelRepository.getMovies(),
         channelRepository.getAllCategories(MediaType.MOVIE),
         channelRepository.getLockedCategoryNames(),
         userPreferencesRepository.userPreferences,
-        combine(_selectedCategory, _favoritesOnly) { cat, favOnly -> cat to favOnly },
-    ) { movies, categories, lockedCats, prefs, (selectedCat, favOnly) ->
+        combine(channelRepository.getPlaylistInfo(), filterPairFlow) { info, filters -> info to filters },
+    ) { movies, categories, lockedCats, prefs, (playlistInfo, filterPair) ->
+        val (selectedCat, favOnly) = filterPair
         val buildState: () -> MoviesUiState = {
             val enforceLock = prefs.parentalControlEnabled && prefs.hasParentalPin && lockedCats.isNotEmpty()
             val unlockedMovies = movies.filter { movie ->
@@ -63,12 +69,13 @@ class MoviesViewModel @Inject constructor(
                 favoritesOnly = favOnly,
                 totalCount = unlockedMovies.size,
                 favoritesCount = unlockedMovies.count { it.isFavorite },
-                isLoading = false,
-                error = null,
+                isLoading = playlistInfo.isLoading,
+                error = playlistInfo.errorForSection(SyncSection.MOVIE),
             )
         }
         if (movies.size >= 200) withContext(Dispatchers.Default) { buildState() } else buildState()
     }.catch { throwable ->
+        if (throwable is CancellationException) throw throwable
         emit(
             MoviesUiState(
                 isLoading = false,
