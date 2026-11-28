@@ -176,13 +176,13 @@ class SonixControlIntegrationTest {
 
         val req3 = server.takeRequest()
         assertNull(req3.getHeader("x-sonix-device-token"))
-        assertTrue(req3.body.readUtf8().contains("\\"action\\":\\"sync\\""))
+        assertTrue(req3.body.readUtf8().contains("\"action\":\"sync\""))
 
         val req4 = server.takeRequest()
         assertEquals("stx_token_rotated", req4.getHeader("x-sonix-device-token"))
         val req4Body = req4.body.readUtf8()
-        assertTrue(req4Body.contains("\\"action\\":\\"message.ack\\""))
-        assertTrue(req4Body.contains("\\"message_id\\":\\"msg-1\\""))
+        assertTrue(req4Body.contains("\"action\":\"message.ack\""))
+        assertTrue(req4Body.contains("\"message_id\":\"msg-1\""))
     }
 
     @Test
@@ -225,10 +225,10 @@ class SonixControlIntegrationTest {
         assertEquals("stx_fresh_install_token", store.getDeviceToken())
         val registration = server.takeRequest()
         assertNull(registration.getHeader("x-sonix-device-token"))
-        assertTrue(registration.body.readUtf8().contains("\\"action\\":\\"sync\\""))
+        assertTrue(registration.body.readUtf8().contains("\"action\":\"sync\""))
         val protectedRequest = server.takeRequest()
         assertEquals("stx_fresh_install_token", protectedRequest.getHeader("x-sonix-device-token"))
-        assertTrue(protectedRequest.body.readUtf8().contains("\\"action\\":\\"audio.sources\\""))
+        assertTrue(protectedRequest.body.readUtf8().contains("\"action\":\"audio.sources\""))
     }
 
     @Test
