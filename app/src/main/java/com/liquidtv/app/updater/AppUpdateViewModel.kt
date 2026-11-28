@@ -8,6 +8,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.io.File
 import javax.inject.Inject
@@ -22,6 +24,8 @@ class AppUpdateViewModel @Inject constructor(
     val updateState: StateFlow<UpdateState> = _updateState.asStateFlow()
 
     private var downloadedApkFile: File? = null
+    private var downloadJob: Job? = null
+    private var activeUpdateInfo: AppUpdateInfo? = null
 
     init {
         checkAutoUpdateOnLaunch()
@@ -62,24 +66,40 @@ class AppUpdateViewModel @Inject constructor(
     }
 
     fun startDownload(updateInfo: AppUpdateInfo) {
-        viewModelScope.launch {
+        if (downloadJob?.isActive == true) return
+        activeUpdateInfo = updateInfo
+        downloadJob = viewModelScope.launch {
             _updateState.value = UpdateState.Downloading(0f, 0L, updateInfo.apkSize)
-            val result = appUpdateManager.downloadUpdate(updateInfo) { progress, downloaded, total ->
-                _updateState.value = UpdateState.Downloading(progress, downloaded, total)
-            }
-
-            if (result.isSuccess) {
-                val file = result.getOrNull()!!
-                downloadedApkFile = file
-                _updateState.value = UpdateState.ReadyToInstall(file.absolutePath)
-                // Trigger installation prompt immediately
-                installCurrentUpdate()
-            } else {
-                val raw = result.exceptionOrNull()
-                runCatching { android.util.Log.w("AppUpdateViewModel", "downloadUpdate failed", raw) }
-                _updateState.value = UpdateState.Error("فشل تحميل التحديث حالياً، يرجى المحاولة لاحقاً.")
+            try {
+                val result = appUpdateManager.downloadUpdate(updateInfo) { progress, downloaded, total ->
+                    _updateState.value = UpdateState.Downloading(progress, downloaded, total)
+                }
+                if (result.isSuccess) {
+                    val file = result.getOrNull()!!
+                    downloadedApkFile = file
+                    _updateState.value = UpdateState.ReadyToInstall(file.absolutePath)
+                    installCurrentUpdate()
+                } else {
+                    val raw = result.exceptionOrNull()
+                    runCatching { android.util.Log.w("AppUpdateViewModel", "downloadUpdate failed", raw) }
+                    _updateState.value = UpdateState.Error("فشل تحميل التحديث حالياً، يرجى المحاولة لاحقاً.")
+                }
+            } catch (cancelled: CancellationException) {
+                _updateState.value = UpdateState.Idle
+                throw cancelled
+            } finally {
+                downloadJob = null
+                activeUpdateInfo = null
             }
         }
+    }
+
+    fun cancelDownload() {
+        if (activeUpdateInfo?.isMandatory == true) return
+        downloadJob?.cancel()
+        downloadJob = null
+        activeUpdateInfo = null
+        _updateState.value = UpdateState.Idle
     }
 
     fun installCurrentUpdate() {
@@ -96,7 +116,9 @@ class AppUpdateViewModel @Inject constructor(
 
     fun dismiss() {
         val current = _updateState.value
-        if (current is UpdateState.Available && current.info.isMandatory) {
+        if (current is UpdateState.Available && current.info.isMandatory) return
+        if (current is UpdateState.Downloading) {
+            cancelDownload()
             return
         }
         _updateState.value = UpdateState.Idle
