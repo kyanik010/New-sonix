@@ -953,7 +953,7 @@ private fun SettingsDetailPane(
                                                 }
                                             }
                                         },
-                                        onClick = { updateViewModel.checkForUpdate(uiState.githubRepo) },
+                                        onClick = { updateViewModel.checkForUpdate() },
                                     )
                                 }
                                 item {
