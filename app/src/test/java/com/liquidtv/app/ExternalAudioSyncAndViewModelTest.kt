@@ -211,6 +211,14 @@ class ExternalAudioSyncAndViewModelTest {
             override val engineState = state.asStateFlow()
             var attachedChannelId: String? = null
             var detachedCount = 0
+            var sessionStartCount = 0
+            var releaseCount = 0
+            override fun startSession() {
+                sessionStartCount++
+            }
+            override fun release() {
+                releaseCount++
+            }
             override fun attach(
                 channel: ExternalAudioChannel, initialVideoPositionMs: Long, isVideoLive: Boolean,
                 initialOffsetMs: Long, volumePercent: Int, loudnessBoostEnabled: Boolean, startPaused: Boolean,
@@ -294,8 +302,10 @@ class ExternalAudioSyncAndViewModelTest {
             assertFalse(viewModel.state.value.externalAudio.isAttached)
             assertEquals(1.0f, primaryVolume, 0.001f)
             assertTrue(fakeAudioCtrl.detachedCount >= 1)
+            assertEquals(2, fakeAudioCtrl.sessionStartCount)
         } finally {
             vmStore.clear()
+            assertEquals(1, fakeAudioCtrl.releaseCount)
         }
     }
 
@@ -511,6 +521,8 @@ class ExternalAudioSyncAndViewModelTest {
         }
         val fakeAudioCtrl = object : ExternalAudioController {
             override val engineState = MutableStateFlow(ExternalAudioEngineState()).asStateFlow()
+            override fun startSession() {}
+            override fun release() {}
             override fun attach(
                 channel: ExternalAudioChannel, initialVideoPositionMs: Long, isVideoLive: Boolean,
                 initialOffsetMs: Long, volumePercent: Int, loudnessBoostEnabled: Boolean, startPaused: Boolean,
