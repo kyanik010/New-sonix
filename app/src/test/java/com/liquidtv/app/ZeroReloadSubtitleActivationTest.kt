@@ -197,6 +197,8 @@ class ZeroReloadSubtitleActivationTest {
                 }
                 val fakeAudioCtrl = object : ExternalAudioController {
                     override val engineState = MutableStateFlow(ExternalAudioEngineState())
+                    override fun startSession() {}
+                    override fun release() {}
                     override fun attach(
                         channel: ExternalAudioChannel, initialVideoPositionMs: Long, isVideoLive: Boolean,
                         initialOffsetMs: Long, volumePercent: Int, loudnessBoostEnabled: Boolean, startPaused: Boolean,
