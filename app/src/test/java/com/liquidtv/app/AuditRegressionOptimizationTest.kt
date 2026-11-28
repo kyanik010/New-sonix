@@ -461,6 +461,8 @@ private class NoOpSubscriptionRepository : SubscriptionRepository {
 
 private class NoOpExternalAudioController : ExternalAudioController {
     override val engineState: StateFlow<ExternalAudioEngineState> = MutableStateFlow(ExternalAudioEngineState())
+    override fun startSession() {}
+    override fun release() {}
     override fun attach(
         channel: ExternalAudioChannel, initialVideoPositionMs: Long, isVideoLive: Boolean,
         initialOffsetMs: Long, volumePercent: Int, loudnessBoostEnabled: Boolean, startPaused: Boolean,
