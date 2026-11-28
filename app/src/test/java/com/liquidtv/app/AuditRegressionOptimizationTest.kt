@@ -1,6 +1,9 @@
 package com.liquidtv.app
 
 import android.content.Context
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
@@ -257,28 +260,40 @@ class AuditRegressionOptimizationTest {
                 recordedHistoryWrites += query
             }
         }
-        val vm = SearchViewModel(
-            channelRepository = AddonTestChannelRepository(),
-            userPreferencesRepository = prefs,
-        )
+        val store = ViewModelStore()
+        val vm = ViewModelProvider(
+            store,
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                    SearchViewModel(
+                        channelRepository = AddonTestChannelRepository(),
+                        userPreferencesRepository = prefs,
+                    ) as T
+            },
+        )[SearchViewModel::class.java]
 
-        // Rapid keystrokes must NOT persist intermediate prefixes
-        vm.setQuery("f")
-        vm.setQuery("fo")
-        vm.setQuery("foo")
-        runCurrent()
-        assertTrue("History must not be written immediately during typing", recordedHistoryWrites.isEmpty())
+        try {
+            // Rapid keystrokes must NOT persist intermediate prefixes
+            vm.setQuery("f")
+            vm.setQuery("fo")
+            vm.setQuery("foo")
+            runCurrent()
+            assertTrue("History must not be written immediately during typing", recordedHistoryWrites.isEmpty())
 
-        advanceTimeBy(350L)
-        runCurrent()
-        assertEquals(listOf("foo"), recordedHistoryWrites)
+            advanceTimeBy(350L)
+            runCurrent()
+            assertEquals(listOf("foo"), recordedHistoryWrites)
 
-        // Single-char settled query must NOT persist
-        recordedHistoryWrites.clear()
-        vm.setQuery(" a ")
-        advanceTimeBy(350L)
-        runCurrent()
-        assertTrue("1-char query must not pollute DataStore search history", recordedHistoryWrites.isEmpty())
+            // Single-char settled query must NOT persist
+            recordedHistoryWrites.clear()
+            vm.setQuery(" a ")
+            advanceTimeBy(350L)
+            runCurrent()
+            assertTrue("1-char query must not pollute DataStore search history", recordedHistoryWrites.isEmpty())
+        } finally {
+            store.clear()
+        }
     }
 
     @Test

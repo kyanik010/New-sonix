@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 enum class ViewMode { GRID, LIST }
@@ -73,37 +74,40 @@ class LiveTVViewModel @Inject constructor(
         channelRepository.getLockedCategoryNames(),
         userPreferencesRepository.userPreferences,
     ) { allChannels, allCategories, filter, lockedCategories, prefs ->
-        val enforceLock = prefs.parentalControlEnabled &&
-            prefs.hasParentalPin &&
-            lockedCategories.isNotEmpty()
+        val buildSnapshot: () -> FilteredCatalogSnapshot = {
+            val enforceLock = prefs.parentalControlEnabled &&
+                prefs.hasParentalPin &&
+                lockedCategories.isNotEmpty()
 
-        val protectAllMode = enforceLock && filter.category.isNullOrBlank()
+            val protectAllMode = enforceLock && filter.category.isNullOrBlank()
 
-        val unlockedChannels = if (protectAllMode) {
-            allChannels.filter { ch ->
-                val cat = ch.groupTitle?.trim()?.lowercase()
-                cat == null || cat !in lockedCategories
+            val unlockedChannels = if (protectAllMode) {
+                allChannels.filter { ch ->
+                    val cat = ch.groupTitle?.trim()?.lowercase()
+                    cat == null || cat !in lockedCategories
+                }
+            } else {
+                allChannels
             }
-        } else {
-            allChannels
+
+            val visibleCategories = if (enforceLock) {
+                allCategories.filter { it.name.trim().lowercase() !in lockedCategories }
+            } else {
+                allCategories
+            }
+
+            val filtered = applyFilter(unlockedChannels, filter)
+
+            FilteredCatalogSnapshot(
+                channels = filtered,
+                categories = visibleCategories,
+                totalChannelsCount = unlockedChannels.size,
+                favoritesCount = unlockedChannels.count { it.isFavorite },
+                filter = filter,
+            )
         }
-
-        val visibleCategories = if (enforceLock) {
-            allCategories.filter { it.name.trim().lowercase() !in lockedCategories }
-        } else {
-            allCategories
-        }
-
-        val filtered = applyFilter(unlockedChannels, filter)
-
-        FilteredCatalogSnapshot(
-            channels = filtered,
-            categories = visibleCategories,
-            totalChannelsCount = unlockedChannels.size,
-            favoritesCount = unlockedChannels.count { it.isFavorite },
-            filter = filter,
-        )
-    }.flowOn(Dispatchers.Default).distinctUntilChanged()
+        if (allChannels.size >= 200) withContext(Dispatchers.Default) { buildSnapshot() } else buildSnapshot()
+    }.distinctUntilChanged()
 
     private val baseStateFlow: Flow<LiveTVUiState> = combine(
         filteredCatalogFlow,

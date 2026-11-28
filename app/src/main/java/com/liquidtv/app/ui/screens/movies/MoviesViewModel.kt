@@ -11,6 +11,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 data class MoviesUiState(
@@ -40,31 +41,34 @@ class MoviesViewModel @Inject constructor(
         userPreferencesRepository.userPreferences,
         combine(_selectedCategory, _favoritesOnly) { cat, favOnly -> cat to favOnly },
     ) { movies, categories, lockedCats, prefs, (selectedCat, favOnly) ->
-        val enforceLock = prefs.parentalControlEnabled && prefs.hasParentalPin && lockedCats.isNotEmpty()
-        val unlockedMovies = movies.filter { movie ->
-            !enforceLock || (movie.groupTitle?.trim()?.lowercase() !in lockedCats)
+        val buildState: () -> MoviesUiState = {
+            val enforceLock = prefs.parentalControlEnabled && prefs.hasParentalPin && lockedCats.isNotEmpty()
+            val unlockedMovies = movies.filter { movie ->
+                !enforceLock || (movie.groupTitle?.trim()?.lowercase() !in lockedCats)
+            }
+            val visibleMovies = unlockedMovies.filter { movie ->
+                val matchesCategory = selectedCat == null || movie.groupTitle.equals(selectedCat, ignoreCase = true)
+                val matchesFav = !favOnly || movie.isFavorite
+                matchesCategory && matchesFav
+            }
+            val visibleCategories = if (enforceLock) {
+                categories.filter { it.name.trim().lowercase() !in lockedCats }
+            } else {
+                categories
+            }
+            MoviesUiState(
+                movies = visibleMovies,
+                categories = visibleCategories,
+                selectedCategory = selectedCat,
+                favoritesOnly = favOnly,
+                totalCount = unlockedMovies.size,
+                favoritesCount = unlockedMovies.count { it.isFavorite },
+                isLoading = false,
+                error = null,
+            )
         }
-        val visibleMovies = unlockedMovies.filter { movie ->
-            val matchesCategory = selectedCat == null || movie.groupTitle.equals(selectedCat, ignoreCase = true)
-            val matchesFav = !favOnly || movie.isFavorite
-            matchesCategory && matchesFav
-        }
-        val visibleCategories = if (enforceLock) {
-            categories.filter { it.name.trim().lowercase() !in lockedCats }
-        } else {
-            categories
-        }
-        MoviesUiState(
-            movies = visibleMovies,
-            categories = visibleCategories,
-            selectedCategory = selectedCat,
-            favoritesOnly = favOnly,
-            totalCount = unlockedMovies.size,
-            favoritesCount = unlockedMovies.count { it.isFavorite },
-            isLoading = false,
-            error = null,
-        )
-    }.flowOn(Dispatchers.Default).catch { throwable ->
+        if (movies.size >= 200) withContext(Dispatchers.Default) { buildState() } else buildState()
+    }.catch { throwable ->
         emit(
             MoviesUiState(
                 isLoading = false,

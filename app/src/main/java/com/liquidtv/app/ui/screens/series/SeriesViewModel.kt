@@ -11,6 +11,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 data class SeriesUiState(
@@ -40,31 +41,34 @@ class SeriesViewModel @Inject constructor(
         userPreferencesRepository.userPreferences,
         combine(_selectedCategory, _favoritesOnly) { cat, favOnly -> cat to favOnly },
     ) { seriesList, categories, lockedCats, prefs, (selectedCat, favOnly) ->
-        val enforceLock = prefs.parentalControlEnabled && prefs.hasParentalPin && lockedCats.isNotEmpty()
-        val unlockedSeries = seriesList.filter { item ->
-            !enforceLock || (item.categoryName?.trim()?.lowercase() !in lockedCats)
+        val buildState: () -> SeriesUiState = {
+            val enforceLock = prefs.parentalControlEnabled && prefs.hasParentalPin && lockedCats.isNotEmpty()
+            val unlockedSeries = seriesList.filter { item ->
+                !enforceLock || (item.categoryName?.trim()?.lowercase() !in lockedCats)
+            }
+            val visibleSeries = unlockedSeries.filter { item ->
+                val matchesCat = selectedCat == null || item.categoryName.equals(selectedCat, ignoreCase = true)
+                val matchesFav = !favOnly || item.isFavorite
+                matchesCat && matchesFav
+            }
+            val visibleCategories = if (enforceLock) {
+                categories.filter { it.name.trim().lowercase() !in lockedCats }
+            } else {
+                categories
+            }
+            SeriesUiState(
+                series = visibleSeries,
+                categories = visibleCategories,
+                selectedCategory = selectedCat,
+                favoritesOnly = favOnly,
+                totalCount = unlockedSeries.size,
+                favoritesCount = unlockedSeries.count { it.isFavorite },
+                isLoading = false,
+                error = null,
+            )
         }
-        val visibleSeries = unlockedSeries.filter { item ->
-            val matchesCat = selectedCat == null || item.categoryName.equals(selectedCat, ignoreCase = true)
-            val matchesFav = !favOnly || item.isFavorite
-            matchesCat && matchesFav
-        }
-        val visibleCategories = if (enforceLock) {
-            categories.filter { it.name.trim().lowercase() !in lockedCats }
-        } else {
-            categories
-        }
-        SeriesUiState(
-            series = visibleSeries,
-            categories = visibleCategories,
-            selectedCategory = selectedCat,
-            favoritesOnly = favOnly,
-            totalCount = unlockedSeries.size,
-            favoritesCount = unlockedSeries.count { it.isFavorite },
-            isLoading = false,
-            error = null,
-        )
-    }.flowOn(Dispatchers.Default).catch { throwable ->
+        if (seriesList.size >= 200) withContext(Dispatchers.Default) { buildState() } else buildState()
+    }.catch { throwable ->
         emit(
             SeriesUiState(
                 isLoading = false,
