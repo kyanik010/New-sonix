@@ -116,7 +116,7 @@ class AppUpdateManager @Inject constructor(
             .build()
 
         return try {
-            val call = okHttpClient.newCall(request).also { activeCall = it }\n            call.execute().use { response ->
+            okHttpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     runCatching { android.util.Log.w("AppUpdateManager", "Release check returned ${response.code}") }
                     return Result.failure(Exception("تعذّر التحقق من توفر تحديثات جديدة حالياً"))
