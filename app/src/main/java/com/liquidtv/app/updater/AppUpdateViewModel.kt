@@ -69,10 +69,10 @@ class AppUpdateViewModel @Inject constructor(
         if (downloadJob?.isActive == true) return
         activeUpdateInfo = updateInfo
         downloadJob = viewModelScope.launch {
-            _updateState.value = UpdateState.Downloading(0f, 0L, updateInfo.apkSize)
+            _updateState.value = UpdateState.Downloading(0f, 0L, updateInfo.apkSize, updateInfo.isMandatory)
             try {
                 val result = appUpdateManager.downloadUpdate(updateInfo) { progress, downloaded, total ->
-                    _updateState.value = UpdateState.Downloading(progress, downloaded, total)
+                    _updateState.value = UpdateState.Downloading(progress, downloaded, total, updateInfo.isMandatory)
                 }
                 if (result.isSuccess) {
                     val file = result.getOrNull()!!
