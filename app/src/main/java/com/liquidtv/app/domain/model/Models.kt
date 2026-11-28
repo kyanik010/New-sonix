@@ -78,6 +78,7 @@ data class Channel(
     val isFavorite: Boolean = false,
     val lastWatchedAt: Long? = null,
     val addedAt: Long = System.currentTimeMillis(),
+    val sourceOrder: Int = 0,
 )
 
 @Serializable
@@ -98,6 +99,7 @@ data class SeriesItem(
     val lastModified: Long? = null,
     val isFavorite: Boolean = false,
     val lastWatchedAt: Long? = null,
+    val sourceOrder: Int = 0,
 )
 
 @Serializable
@@ -186,12 +188,13 @@ data class ChannelFilter(
     val category: String? = null,
     val language: String? = null,
     val country: String? = null,
-    val sortOrder: SortOrder = SortOrder.NAME_ASC,
+    val sortOrder: SortOrder = SortOrder.PROVIDER_ORDER,
     val showFavoritesOnly: Boolean = false,
     val mediaType: MediaType = MediaType.LIVE,
 )
 
 enum class SortOrder {
+    PROVIDER_ORDER,
     NAME_ASC,
     NAME_DESC,
     RECENTLY_WATCHED,

@@ -46,6 +46,7 @@ data class SubscriptionEntity(
         Index(value = ["subscriptionId", "isFavorite"]),
         Index(value = ["subscriptionId", "tvgId"]),
         Index(value = ["subscriptionId", "name"]),
+        Index(value = ["subscriptionId", "mediaType", "sourceOrder"]),
     ],
 )
 data class ChannelEntity(
@@ -73,6 +74,7 @@ data class ChannelEntity(
     val isFavorite: Boolean = false,
     val lastWatchedAt: Long? = null,
     val addedAt: Long = System.currentTimeMillis(),
+    val sourceOrder: Int = 0,
 )
 
 @Entity(
@@ -90,6 +92,7 @@ data class ChannelEntity(
         Index(value = ["subscriptionId", "categoryName"]),
         Index(value = ["subscriptionId", "isFavorite"]),
         Index(value = ["subscriptionId", "name"]),
+        Index(value = ["subscriptionId", "sourceOrder"]),
     ],
 )
 data class SeriesEntity(
@@ -110,6 +113,7 @@ data class SeriesEntity(
     val isFavorite: Boolean = false,
     val lastWatchedAt: Long? = null,
     val addedAt: Long = System.currentTimeMillis(),
+    val sourceOrder: Int = 0,
 )
 
 @Entity(

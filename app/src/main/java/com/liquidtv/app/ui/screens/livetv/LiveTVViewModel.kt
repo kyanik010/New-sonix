@@ -236,6 +236,7 @@ class LiveTVViewModel @Inject constructor(
         }
 
         result = when (filter.sortOrder) {
+            SortOrder.PROVIDER_ORDER -> result.sortedBy { it.sourceOrder }
             SortOrder.NAME_ASC -> result.sortedBy { it.name.lowercase() }
             SortOrder.NAME_DESC -> result.sortedByDescending { it.name.lowercase() }
             SortOrder.RECENTLY_WATCHED -> result.sortedByDescending { it.lastWatchedAt ?: 0L }

@@ -46,6 +46,7 @@ object DatabaseModule {
             .addMigrations(
                 LiquidTVDatabase.MIGRATION_1_2,
                 LiquidTVDatabase.MIGRATION_2_3,
+                LiquidTVDatabase.MIGRATION_3_4,
             )
             .build()
 

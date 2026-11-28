@@ -48,19 +48,19 @@ interface SubscriptionDao {
 
 @Dao
 interface ChannelDao {
-    @Query("SELECT * FROM channels WHERE subscriptionId = :subscriptionId AND mediaType = 'LIVE' ORDER BY COALESCE(channelNumber, 999999), name ASC")
+    @Query("SELECT * FROM channels WHERE subscriptionId = :subscriptionId AND mediaType = 'LIVE' ORDER BY sourceOrder ASC, name ASC")
     fun getLiveChannels(subscriptionId: String): Flow<List<ChannelEntity>>
 
-    @Query("SELECT * FROM channels WHERE subscriptionId = :subscriptionId AND mediaType = 'LIVE' ORDER BY COALESCE(channelNumber, 999999), name ASC LIMIT :limit")
+    @Query("SELECT * FROM channels WHERE subscriptionId = :subscriptionId AND mediaType = 'LIVE' ORDER BY sourceOrder ASC, name ASC LIMIT :limit")
     fun getLiveChannelsLimited(subscriptionId: String, limit: Int): Flow<List<ChannelEntity>>
 
-    @Query("SELECT * FROM channels WHERE subscriptionId = :subscriptionId AND mediaType = 'MOVIE' ORDER BY name ASC")
+    @Query("SELECT * FROM channels WHERE subscriptionId = :subscriptionId AND mediaType = 'MOVIE' ORDER BY sourceOrder ASC, name ASC")
     fun getMovies(subscriptionId: String): Flow<List<ChannelEntity>>
 
-    @Query("SELECT * FROM channels WHERE subscriptionId = :subscriptionId AND mediaType = 'MOVIE' ORDER BY name ASC LIMIT :limit")
+    @Query("SELECT * FROM channels WHERE subscriptionId = :subscriptionId AND mediaType = 'MOVIE' ORDER BY sourceOrder ASC, name ASC LIMIT :limit")
     fun getMoviesLimited(subscriptionId: String, limit: Int): Flow<List<ChannelEntity>>
 
-    @Query("SELECT * FROM channels WHERE subscriptionId = :subscriptionId ORDER BY name ASC")
+    @Query("SELECT * FROM channels WHERE subscriptionId = :subscriptionId ORDER BY sourceOrder ASC, name ASC")
     fun getAllChannels(subscriptionId: String): Flow<List<ChannelEntity>>
 
     @Query("SELECT * FROM channels WHERE subscriptionId = :subscriptionId")
@@ -91,13 +91,13 @@ interface ChannelDao {
     )
     fun getRecentlyWatched(subscriptionId: String): Flow<List<ChannelEntity>>
 
-    @Query("SELECT * FROM channels WHERE subscriptionId = :subscriptionId AND mediaType = :mediaType AND groupTitle = :category ORDER BY name ASC")
+    @Query("SELECT * FROM channels WHERE subscriptionId = :subscriptionId AND mediaType = :mediaType AND groupTitle = :category ORDER BY sourceOrder ASC, name ASC")
     fun getChannelsByCategory(subscriptionId: String, category: String, mediaType: String = "LIVE"): Flow<List<ChannelEntity>>
 
-    @Query("SELECT * FROM channels WHERE subscriptionId = :subscriptionId AND language = :language ORDER BY name ASC")
+    @Query("SELECT * FROM channels WHERE subscriptionId = :subscriptionId AND language = :language ORDER BY sourceOrder ASC, name ASC")
     fun getChannelsByLanguage(subscriptionId: String, language: String): Flow<List<ChannelEntity>>
 
-    @Query("SELECT * FROM channels WHERE subscriptionId = :subscriptionId AND country = :country ORDER BY name ASC")
+    @Query("SELECT * FROM channels WHERE subscriptionId = :subscriptionId AND country = :country ORDER BY sourceOrder ASC, name ASC")
     fun getChannelsByCountry(subscriptionId: String, country: String): Flow<List<ChannelEntity>>
 
     @Query(
@@ -118,7 +118,7 @@ interface ChannelDao {
     )
     fun searchChannels(subscriptionId: String, query: String): Flow<List<ChannelEntity>>
 
-    @Query("SELECT groupTitle, COUNT(*) as count FROM channels WHERE subscriptionId = :subscriptionId AND mediaType = :mediaType AND groupTitle IS NOT NULL AND groupTitle != '' GROUP BY groupTitle ORDER BY count DESC")
+    @Query("SELECT groupTitle, COUNT(*) as count FROM channels WHERE subscriptionId = :subscriptionId AND mediaType = :mediaType AND groupTitle IS NOT NULL AND groupTitle != '' GROUP BY groupTitle ORDER BY MIN(sourceOrder) ASC")
     fun getCategoriesWithCount(subscriptionId: String, mediaType: String = "LIVE"): Flow<List<CategoryCount>>
 
     @Query("SELECT language, COUNT(*) as count FROM channels WHERE subscriptionId = :subscriptionId AND language IS NOT NULL AND language != '' GROUP BY language ORDER BY count DESC")
@@ -171,13 +171,13 @@ interface ChannelDao {
 
 @Dao
 interface SeriesDao {
-    @Query("SELECT * FROM series WHERE subscriptionId = :subscriptionId ORDER BY name ASC")
+    @Query("SELECT * FROM series WHERE subscriptionId = :subscriptionId ORDER BY sourceOrder ASC, name ASC")
     fun getSeries(subscriptionId: String): Flow<List<SeriesEntity>>
 
-    @Query("SELECT * FROM series WHERE subscriptionId = :subscriptionId ORDER BY name ASC LIMIT :limit")
+    @Query("SELECT * FROM series WHERE subscriptionId = :subscriptionId ORDER BY sourceOrder ASC, name ASC LIMIT :limit")
     fun getSeriesLimited(subscriptionId: String, limit: Int): Flow<List<SeriesEntity>>
 
-    @Query("SELECT categoryName AS groupTitle, COUNT(*) AS count FROM series WHERE subscriptionId = :subscriptionId AND categoryName IS NOT NULL AND categoryName != '' GROUP BY categoryName ORDER BY count DESC")
+    @Query("SELECT categoryName AS groupTitle, COUNT(*) AS count FROM series WHERE subscriptionId = :subscriptionId AND categoryName IS NOT NULL AND categoryName != '' GROUP BY categoryName ORDER BY MIN(sourceOrder) ASC")
     fun getSeriesCategoryCounts(subscriptionId: String): Flow<List<CategoryCount>>
 
     @Query("SELECT * FROM series WHERE subscriptionId = :subscriptionId AND name LIKE '%' || :query || '%' ORDER BY name ASC LIMIT 100")

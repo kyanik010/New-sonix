@@ -17,7 +17,7 @@ import com.liquidtv.app.data.local.entity.*
         WatchHistoryEntity::class,
         EpgProgramEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class LiquidTVDatabase : RoomDatabase() {
@@ -301,6 +301,20 @@ abstract class LiquidTVDatabase : RoomDatabase() {
                 db.execSQL("DROP TABLE `_bak_episodes`")
                 db.execSQL("DROP TABLE `_bak_categories`")
                 db.execSQL("DROP TABLE `_bak_epg_programs`")
+            }
+        }
+
+        /**
+         * Safe non-destructive migration from v3 to v4:
+         * - Adds `sourceOrder` column (default 0) and indices on `channels` and `series`
+         *   to preserve Xtream IPTV provider ordering without dropping existing user data.
+         */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `channels` ADD COLUMN `sourceOrder` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `series` ADD COLUMN `sourceOrder` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_channels_subscriptionId_mediaType_sourceOrder` ON `channels` (`subscriptionId`, `mediaType`, `sourceOrder`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_series_subscriptionId_sourceOrder` ON `series` (`subscriptionId`, `sourceOrder`)")
             }
         }
     }

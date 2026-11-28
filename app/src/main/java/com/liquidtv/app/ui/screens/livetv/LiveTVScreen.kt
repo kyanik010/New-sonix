@@ -343,6 +343,7 @@ private fun LiveTVHeader(
     val colors = AppTheme.colors
     val sortOrders = remember {
         listOf(
+            "ترتيب المزود" to SortOrder.PROVIDER_ORDER,
             "أ - ي" to SortOrder.NAME_ASC,
             "ي - أ" to SortOrder.NAME_DESC,
             "المفضلة" to SortOrder.FAVORITES_FIRST,

@@ -376,7 +376,11 @@ class SubscriptionAndDatabaseTest {
         v2Helper.close()
 
         val migratedDb = Room.databaseBuilder(context, LiquidTVDatabase::class.java, dbFile.absolutePath)
-            .addMigrations(LiquidTVDatabase.MIGRATION_1_2, LiquidTVDatabase.MIGRATION_2_3)
+            .addMigrations(
+                LiquidTVDatabase.MIGRATION_1_2,
+                LiquidTVDatabase.MIGRATION_2_3,
+                LiquidTVDatabase.MIGRATION_3_4,
+            )
             .allowMainThreadQueries()
             .build()
 

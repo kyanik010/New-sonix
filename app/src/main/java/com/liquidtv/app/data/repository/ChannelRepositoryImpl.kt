@@ -190,83 +190,87 @@ class ChannelRepositoryImpl @Inject constructor(
     override fun getAllCategories(mediaType: MediaType): Flow<List<Category>> =
         activeSubIdFlow().flatMapLatest { subId ->
             if (subId == null) flowOf(emptyList())
-            else if (mediaType == MediaType.SERIES_EPISODE) {
-                combine(
-                    seriesDao.getSeriesCategoryCounts(subId),
-                    categoryDao.getCategories(subId, MediaType.SERIES_EPISODE.name),
-                    categoryDao.getLockedCategoryNames(subId),
-                ) { seriesCounts, categoryEntities, locked ->
-                    val lockedSet = locked.map { it.trim().lowercase() }.toSet()
-                    val countByName = mutableMapOf<String, Int>()
-                    val displayNameByKey = mutableMapOf<String, String>()
-                    for (row in seriesCounts) {
-                        val rawName = row.groupTitle.trim()
-                        if (rawName.isNotEmpty()) {
-                            val key = rawName.lowercase()
-                            countByName[key] = (countByName[key] ?: 0) + row.count
-                            displayNameByKey.putIfAbsent(key, rawName)
-                        }
-                    }
-                    val orderByKey = categoryEntities.associateBy { it.name.trim().lowercase() }
-                    val result = mutableListOf<Category>()
-                    val seenKeys = mutableSetOf<String>()
-
-                    // Preserve backend/database sort order for categories that actually contain series
-                    for (cat in categoryEntities) {
-                        val key = cat.name.trim().lowercase()
-                        val count = countByName[key] ?: 0
-                        if (count > 0 && seenKeys.add(key)) {
-                            result += Category(
-                                id = "${subId}_${mediaType.name}_$key",
-                                subscriptionId = subId,
-                                contentType = mediaType,
-                                name = cat.name,
-                                channelCount = count,
-                                iconName = categoryIconName(cat.name),
-                                isLocked = key in lockedSet,
-                            )
-                        }
-                    }
-
-                    // Include any series category names not present in categories table
-                    for ((key, count) in countByName) {
-                        if (seenKeys.add(key)) {
-                            val name = displayNameByKey[key] ?: continue
-                            result += Category(
-                                id = "${subId}_${mediaType.name}_$key",
-                                subscriptionId = subId,
-                                contentType = mediaType,
-                                name = name,
-                                channelCount = count,
-                                iconName = categoryIconName(name),
-                                isLocked = key in lockedSet,
-                            )
-                        }
-                    }
-
-                    if (orderByKey.isEmpty()) result.sortedByDescending { it.channelCount } else result
+            else {
+                val countsFlow = if (mediaType == MediaType.SERIES_EPISODE) {
+                    seriesDao.getSeriesCategoryCounts(subId)
+                } else {
+                    channelDao.getCategoriesWithCount(subId, mediaType.name)
                 }
-            } else {
                 combine(
-                    channelDao.getCategoriesWithCount(subId, mediaType.name),
+                    countsFlow,
+                    categoryDao.getCategories(subId, mediaType.name),
                     categoryDao.getLockedCategoryNames(subId),
-                ) { counts, locked ->
-                    val lockedSet = locked.map { it.trim().lowercase() }.toSet()
-                    counts.map { row ->
-                        val key = row.groupTitle.trim().lowercase()
-                        Category(
-                            id = "${subId}_${mediaType.name}_$key",
-                            subscriptionId = subId,
-                            contentType = mediaType,
-                            name = row.groupTitle,
-                            channelCount = row.count,
-                            iconName = categoryIconName(row.groupTitle),
-                            isLocked = key in lockedSet,
-                        )
-                    }
+                ) { itemCounts, categoryEntities, locked ->
+                    buildOrderedCategories(
+                        subId = subId,
+                        mediaType = mediaType,
+                        itemCounts = itemCounts,
+                        categoryEntities = categoryEntities,
+                        lockedNames = locked,
+                    )
                 }
             }
         }
+
+    private fun buildOrderedCategories(
+        subId: String,
+        mediaType: MediaType,
+        itemCounts: List<CategoryCount>,
+        categoryEntities: List<CategoryEntity>,
+        lockedNames: List<String>,
+    ): List<Category> {
+        val lockedSet = lockedNames.map { it.trim().lowercase() }.toSet()
+        val countByName = linkedMapOf<String, Int>()
+        val displayNameByKey = mutableMapOf<String, String>()
+        for (row in itemCounts) {
+            val rawName = row.groupTitle.trim()
+            if (rawName.isNotEmpty()) {
+                val key = rawName.lowercase()
+                countByName[key] = (countByName[key] ?: 0) + row.count
+                displayNameByKey.putIfAbsent(key, rawName)
+            }
+        }
+
+        val result = mutableListOf<Category>()
+        val seenKeys = mutableSetOf<String>()
+
+        // Preserve exact provider sortOrder from categories table for non-empty categories
+        for (cat in categoryEntities) {
+            val key = cat.name.trim().lowercase()
+            if (key.isEmpty()) continue
+            val count = countByName[key] ?: 0
+            if (count > 0 && seenKeys.add(key)) {
+                result += Category(
+                    id = "${subId}_${mediaType.name}_$key",
+                    subscriptionId = subId,
+                    externalCategoryId = cat.externalCategoryId,
+                    contentType = mediaType,
+                    name = cat.name,
+                    channelCount = count,
+                    iconName = categoryIconName(cat.name),
+                    isLocked = key in lockedSet,
+                )
+            }
+        }
+
+        // Include any item categories absent from categories table in source appearance order
+        for ((key, count) in countByName) {
+            if (seenKeys.add(key)) {
+                val name = displayNameByKey[key] ?: continue
+                result += Category(
+                    id = "${subId}_${mediaType.name}_$key",
+                    subscriptionId = subId,
+                    contentType = mediaType,
+                    name = name,
+                    channelCount = count,
+                    iconName = categoryIconName(name),
+                    isLocked = key in lockedSet,
+                )
+            }
+        }
+
+        return result
+    }
 
     override fun getAllLanguages(): Flow<List<Language>> =
         activeSubIdFlow().flatMapLatest { subId ->
@@ -479,6 +483,7 @@ class ChannelRepositoryImpl @Inject constructor(
             isFavorite = isFavorite,
             lastWatchedAt = lastWatchedAt,
             addedAt = addedAt,
+            sourceOrder = sourceOrder,
         )
     }
 
@@ -499,6 +504,7 @@ class ChannelRepositoryImpl @Inject constructor(
         lastModified = lastModified,
         isFavorite = isFavorite,
         lastWatchedAt = lastWatchedAt,
+        sourceOrder = sourceOrder,
     )
 
     private fun EpisodeEntity.toDomain() = EpisodeItem(

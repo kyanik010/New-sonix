@@ -966,7 +966,7 @@ class SubscriptionRepositoryImpl @Inject constructor(
             return SectionOutcome.Failure(SyncSection.LIVE, e, sanitizeError(e))
         }
 
-        val entities = streams.map { dto ->
+        val entities = streams.mapIndexed { index, dto ->
             val id = "${subId}_live_${dto.streamId}"
             val prev = preservedChannels[id]
             val streamUrl = xtreamApi.buildLiveStreamUrl(
@@ -993,6 +993,7 @@ class SubscriptionRepositoryImpl @Inject constructor(
                 isFavorite = prev?.isFavorite ?: false,
                 lastWatchedAt = prev?.lastWatchedAt,
                 resumePositionMs = prev?.resumePositionMs ?: 0L,
+                sourceOrder = index,
             )
         }
 
@@ -1048,7 +1049,7 @@ class SubscriptionRepositoryImpl @Inject constructor(
             return SectionOutcome.Failure(SyncSection.MOVIE, e, sanitizeError(e))
         }
 
-        val entities = streams.map { dto ->
+        val entities = streams.mapIndexed { index, dto ->
             val id = "${subId}_movie_${dto.streamId}"
             val prev = preservedChannels[id]
             val streamUrl = xtreamApi.buildVodStreamUrl(
@@ -1074,6 +1075,7 @@ class SubscriptionRepositoryImpl @Inject constructor(
                 isFavorite = prev?.isFavorite ?: false,
                 lastWatchedAt = prev?.lastWatchedAt,
                 resumePositionMs = prev?.resumePositionMs ?: 0L,
+                sourceOrder = index,
             )
         }
 
@@ -1129,7 +1131,7 @@ class SubscriptionRepositoryImpl @Inject constructor(
             return SectionOutcome.Failure(SyncSection.SERIES, e, sanitizeError(e))
         }
 
-        val entities = seriesList.map { dto ->
+        val entities = seriesList.mapIndexed { index, dto ->
             val id = "${subId}_series_${dto.seriesId}"
             val prev = preservedSeries[id]
             SeriesEntity(
@@ -1149,6 +1151,7 @@ class SubscriptionRepositoryImpl @Inject constructor(
                 lastModified = dto.lastModified,
                 isFavorite = prev?.isFavorite ?: false,
                 lastWatchedAt = prev?.lastWatchedAt,
+                sourceOrder = index,
             )
         }
 
