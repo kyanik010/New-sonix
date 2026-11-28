@@ -492,6 +492,6 @@ class AppUpdateManager @Inject constructor(
     }
 
     companion object {
-        const val DEFAULT_REPO = "kyanik010/LiquidTV"
+        const val DEFAULT_REPO = "kyanik010/New-sonix"
     }
 }
