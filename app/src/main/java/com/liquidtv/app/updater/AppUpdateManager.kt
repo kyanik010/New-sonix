@@ -13,7 +13,11 @@ import com.liquidtv.app.BuildConfig
 import com.liquidtv.app.domain.repository.SonixControlRepository
 import com.liquidtv.app.domain.repository.UserPreferencesRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -222,7 +226,14 @@ class AppUpdateManager @Inject constructor(
             }
         }
 
+        val coroutineContext = currentCoroutineContext()
+        var activeCall: okhttp3.Call? = null
+        val cancellationHandle = coroutineContext.job.invokeOnCompletion { cause ->
+            if (cause is CancellationException) activeCall?.cancel()
+        }
+
         try {
+            coroutineContext.ensureActive()
             if (tempFile.exists()) tempFile.delete()
             if (apkFile.exists()) apkFile.delete()
 
@@ -231,7 +242,9 @@ class AppUpdateManager @Inject constructor(
                 .header("User-Agent", "LiquidTV/${BuildConfig.VERSION_NAME}")
                 .build()
 
-            okHttpClient.newCall(request).execute().use { response ->
+            val call = okHttpClient.newCall(request).also { activeCall = it }
+            coroutineContext.ensureActive()
+            call.execute().use { response ->
                 if (!response.isSuccessful) {
                     return@withContext Result.failure(Exception("تعذّر تنزيل ملف التحديث من الخادم"))
                 }
@@ -252,7 +265,10 @@ class AppUpdateManager @Inject constructor(
                         var bytesRead: Int
                         var downloadedBytes = 0L
 
-                        while (input.read(buffer).also { bytesRead = it } != -1) {
+                        while (true) {
+                            coroutineContext.ensureActive()
+                            bytesRead = input.read(buffer)
+                            if (bytesRead == -1) break
                             output.write(buffer, 0, bytesRead)
                             digest.update(buffer, 0, bytesRead)
                             downloadedBytes += bytesRead
@@ -293,9 +309,16 @@ class AppUpdateManager @Inject constructor(
             }
 
             Result.success(apkFile)
+        } catch (e: CancellationException) {
+            activeCall?.cancel()
+            tempFile.delete()
+            throw e
         } catch (e: Exception) {
             tempFile.delete()
             Result.failure(e)
+        } finally {
+            cancellationHandle.dispose()
+            activeCall?.cancel()
         }
     }
 
@@ -492,6 +515,6 @@ class AppUpdateManager @Inject constructor(
     }
 
     companion object {
-        const val DEFAULT_REPO = "kyanik010/LiquidTV"
+        const val DEFAULT_REPO = "kyanik010/New-sonix"
     }
 }
