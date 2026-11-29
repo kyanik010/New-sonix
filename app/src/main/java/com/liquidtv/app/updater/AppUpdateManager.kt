@@ -170,7 +170,7 @@ class AppUpdateManager @Inject constructor(
             val url = "https://raw.githubusercontent.com/$repo/$branch/version.json"
             val request = Request.Builder()
                 .url(url)
-                .header("User-Agent", "LiquidTV/${BuildConfig.VERSION_NAME}")
+                .header("User-Agent", "SONIX/${BuildConfig.VERSION_NAME}")
                 .build()
 
             try {
@@ -228,7 +228,7 @@ class AppUpdateManager @Inject constructor(
 
             val request = Request.Builder()
                 .url(updateInfo.apkDownloadUrl)
-                .header("User-Agent", "LiquidTV/${BuildConfig.VERSION_NAME}")
+                .header("User-Agent", "SONIX/${BuildConfig.VERSION_NAME}")
                 .build()
 
             okHttpClient.newCall(request).execute().use { response ->
