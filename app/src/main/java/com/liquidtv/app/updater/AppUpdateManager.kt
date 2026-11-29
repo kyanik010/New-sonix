@@ -14,6 +14,7 @@ import com.liquidtv.app.domain.repository.SonixControlRepository
 import com.liquidtv.app.domain.repository.UserPreferencesRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -206,6 +207,7 @@ class AppUpdateManager @Inject constructor(
         return Result.failure(Exception("لا توجد تحديثات جديدة متاحة حالياً"))
     }
 
+    @OptIn(InternalCoroutinesApi::class)
     suspend fun downloadUpdate(
         updateInfo: AppUpdateInfo,
         onProgress: (Float, Long, Long) -> Unit,
@@ -228,7 +230,7 @@ class AppUpdateManager @Inject constructor(
 
         val coroutineContext = currentCoroutineContext()
         var activeCall: okhttp3.Call? = null
-        val cancellationHandle = coroutineContext.job.invokeOnCompletion { cause ->
+        val cancellationHandle = coroutineContext.job.invokeOnCompletion(onCancelling = true) { cause ->
             if (cause is CancellationException) activeCall?.cancel()
         }
 
