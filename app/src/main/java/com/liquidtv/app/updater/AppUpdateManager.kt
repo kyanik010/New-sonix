@@ -103,6 +103,8 @@ class AppUpdateManager @Inject constructor(
             }
 
             Result.success(null)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -164,6 +166,8 @@ class AppUpdateManager @Inject constructor(
                     )
                 )
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -201,7 +205,10 @@ class AppUpdateManager @Inject constructor(
                         }
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
+                // Try the next supported default branch when a metadata request fails.
             }
         }
         return Result.failure(Exception("لا توجد تحديثات جديدة متاحة حالياً"))
