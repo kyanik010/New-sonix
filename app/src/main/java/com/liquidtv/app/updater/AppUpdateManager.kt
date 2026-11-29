@@ -66,7 +66,7 @@ class AppUpdateManager @Inject constructor(
 
             val userPrefs = userPreferencesRepository.userPreferences.firstOrNull()
             val rawRepo = repoOverride ?: userPrefs?.githubRepo ?: DEFAULT_REPO
-            val repo = sanitizeRepo(rawRepo)
+            val repo = normalizeRepo(rawRepo)
 
             if (!isValidRepoFormat(repo)) {
                 return@withContext Result.failure(IllegalArgumentException("تعذّر التحقق من إعدادات التحديثات"))
@@ -108,7 +108,7 @@ class AppUpdateManager @Inject constructor(
         val request = Request.Builder()
             .url(url)
             .header("Accept", "application/vnd.github.v3+json")
-            .header("User-Agent", "LiquidTV/${BuildConfig.VERSION_NAME}")
+            .header("User-Agent", "SONIX/${BuildConfig.VERSION_NAME}")
             .build()
 
         return try {
@@ -212,8 +212,8 @@ class AppUpdateManager @Inject constructor(
 
         val updateDir = File(context.cacheDir, "updates").apply { if (!exists()) mkdirs() }
         val safeVersion = updateInfo.versionName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-        val tempFile = File(updateDir, "liquidtv-v$safeVersion.apk.tmp")
-        val apkFile = File(updateDir, "liquidtv-v$safeVersion.apk")
+        val tempFile = File(updateDir, "sonix-v$safeVersion.apk.tmp")
+        val apkFile = File(updateDir, "sonix-v$safeVersion.apk")
 
         // Prune stale APK / temp update packages so repeated updates don't bloat cacheDir
         updateDir.listFiles()?.forEach { existing ->
@@ -406,6 +406,11 @@ class AppUpdateManager @Inject constructor(
             .trim('/')
     }
 
+    private fun normalizeRepo(input: String): String {
+        val sanitized = sanitizeRepo(input)
+        return if (sanitized.equals(LEGACY_REPO, ignoreCase = true)) DEFAULT_REPO else sanitized
+    }
+
     private fun isValidRepoFormat(repo: String): Boolean {
         return Regex("^[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+$").matches(repo)
     }
@@ -492,6 +497,7 @@ class AppUpdateManager @Inject constructor(
     }
 
     companion object {
-        const val DEFAULT_REPO = "kyanik010/LiquidTV"
+        const val DEFAULT_REPO = "kyanik010/New-sonix"
+        private const val LEGACY_REPO = "kyanik010/LiquidTV"
     }
 }
