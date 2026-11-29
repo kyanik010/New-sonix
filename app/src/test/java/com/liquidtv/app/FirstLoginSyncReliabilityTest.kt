@@ -1,6 +1,7 @@
 package com.liquidtv.app
 
 import android.content.Context
+import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
@@ -9,14 +10,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -111,7 +115,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class FirstLoginSyncReliabilityTest {
 
     @get:Rule
-    val composeRule = createComposeRule()
+    val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     private lateinit var context: Context
     private lateinit var server: MockWebServer
@@ -124,6 +128,22 @@ class FirstLoginSyncReliabilityTest {
     private lateinit var channelRepository: ChannelRepositoryImpl
 
     private val testDispatcher = UnconfinedTestDispatcher()
+    private val vmStore = ViewModelStore()
+    private var vmSeq = 0
+    private var composeUsed = false
+
+    private fun <T : ViewModel> trackVm(vm: T): T {
+        val owner = object : ViewModelStoreOwner {
+            override val viewModelStore: ViewModelStore = vmStore
+        }
+        return ViewModelProvider(
+            owner,
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <V : ViewModel> create(modelClass: Class<V>): V = vm as V
+            },
+        )["vm_${vmSeq++}", vm::class.java]
+    }
 
     private val passThroughCrypto = object : CredentialCrypto {
         override fun encrypt(plaintext: String): String = "enc:$plaintext"
@@ -132,6 +152,7 @@ class FirstLoginSyncReliabilityTest {
 
     @Before
     fun setUp() {
+        composeUsed = false
         context = ApplicationProvider.getApplicationContext()
         server = MockWebServer()
         server.start()
@@ -181,6 +202,16 @@ class FirstLoginSyncReliabilityTest {
 
     @After
     fun tearDown() {
+        if (composeUsed) {
+            runCatching {
+                composeRule.setContent { }
+                composeRule.waitForIdle()
+                composeRule.runOnUiThread { composeRule.activity.viewModelStore.clear() }
+            }
+        }
+        vmStore.clear()
+        runCatching { subscriptionRepository.shutdownForTesting() }
+        runCatching { org.robolectric.shadows.ShadowLooper.idleMainLooper() }
         runCatching { database.close() }
         runCatching { server.shutdown() }
     }
@@ -190,6 +221,8 @@ class FirstLoginSyncReliabilityTest {
         try {
             block()
         } finally {
+            vmStore.clear()
+            testDispatcher.scheduler.advanceUntilIdle()
             Dispatchers.resetMain()
         }
     }
@@ -263,7 +296,7 @@ class FirstLoginSyncReliabilityTest {
     @Test
     fun `test 01 first login loads LIVE, MOVIE, and SERIES on the first attempt`() = withUnconfinedMain {
         server.dispatcher = standardDispatcher()
-        val vm = LoginViewModel(subscriptionRepository, fakeSonixRepo)
+        val vm = trackVm(LoginViewModel(subscriptionRepository, fakeSonixRepo))
         vm.selectServerMode(SubscriptionOrigin.NORMAL_URL)
         vm.setDisplayName("First Login Sub")
         vm.setServerUrl("http://${server.hostName}:${server.port}")
@@ -440,9 +473,9 @@ class FirstLoginSyncReliabilityTest {
         assertEquals("BeIN Sports 1", preservedLive[0].name)
 
         // Section error isolation across LiveTVViewModel / MoviesViewModel / SeriesViewModel
-        val liveVm = LiveTVViewModel(channelRepository, prefs, SavedStateHandle())
-        val moviesVm = MoviesViewModel(channelRepository, prefs)
-        val seriesVm = SeriesViewModel(channelRepository, prefs)
+        val liveVm = trackVm(LiveTVViewModel(channelRepository, prefs, SavedStateHandle()))
+        val moviesVm = trackVm(MoviesViewModel(channelRepository, prefs))
+        val seriesVm = trackVm(SeriesViewModel(channelRepository, prefs))
 
         val liveState = withTimeout(5_000) { liveVm.uiState.first { !it.isLoading } }
         val moviesState = withTimeout(5_000) { moviesVm.uiState.first { !it.isLoading } }
@@ -656,7 +689,7 @@ class FirstLoginSyncReliabilityTest {
             Result.success(SonixResolvedServer(id = "srv-panel-1", name = "SONIX VIP", region = "ME", serverUrl = url))
         }
 
-        val vm = LoginViewModel(subscriptionRepository, fakeSonixRepo)
+        val vm = trackVm(LoginViewModel(subscriptionRepository, fakeSonixRepo))
         vm.selectServerMode(SubscriptionOrigin.PANEL_SERVER)
         vm.selectPanelServer("srv-panel-1", "SONIX VIP")
         vm.setDisplayName("لوحة التحكم")
@@ -707,28 +740,32 @@ class FirstLoginSyncReliabilityTest {
             sonixControlRepository = fakeSonixRepo,
         )
 
-        val vm = LoginViewModel(localSubRepo, fakeSonixRepo)
-        vm.selectServerMode(SubscriptionOrigin.NORMAL_URL)
-        vm.setDisplayName("Timeout Retry")
-        vm.setServerUrl("http://${server.hostName}:${server.port}")
-        vm.setUsername("demo")
-        vm.setPassword("secret")
-        vm.connect()
+        val vm = trackVm(LoginViewModel(localSubRepo, fakeSonixRepo))
+        try {
+            vm.selectServerMode(SubscriptionOrigin.NORMAL_URL)
+            vm.setDisplayName("Timeout Retry")
+            vm.setServerUrl("http://${server.hostName}:${server.port}")
+            vm.setUsername("demo")
+            vm.setPassword("secret")
+            vm.connect()
 
-        val failedState = withTimeout(5_000) {
-            vm.uiState.first { !it.isConnecting && it.errorMessage != null }
-        }
-        assertFalse(failedState.isSuccess)
-        assertFalse(localSubRepo.hasAnySubscription())
+            val failedState = withTimeout(5_000) {
+                vm.uiState.first { !it.isConnecting && it.errorMessage != null }
+            }
+            assertFalse(failedState.isSuccess)
+            assertFalse(localSubRepo.hasAnySubscription())
 
-        shouldTimeout.set(false)
-        vm.connect()
-        val okState = withTimeout(5_000) {
-            vm.uiState.first { !it.isConnecting && it.isSuccess }
+            shouldTimeout.set(false)
+            vm.connect()
+            val okState = withTimeout(5_000) {
+                vm.uiState.first { !it.isConnecting && it.isSuccess }
+            }
+            assertTrue(okState.isSuccess)
+            val sub = localSubRepo.getActiveSubscriptionOnce()!!
+            assertEquals(1, database.channelDao().getLiveChannels(sub.id).first().size)
+        } finally {
+            localSubRepo.shutdownForTesting()
         }
-        assertTrue(okState.isSuccess)
-        val sub = localSubRepo.getActiveSubscriptionOnce()!!
-        assertEquals(1, database.channelDao().getLiveChannels(sub.id).first().size)
     }
 
     // 13. HTML response is NOT treated as empty list (throws XtreamParseException)
@@ -790,7 +827,7 @@ class FirstLoginSyncReliabilityTest {
         val fakeChannels = TestControlChannelRepository(playlistFlow)
         val fakeSubRepo = TestControlSubscriptionRepository(activeSubFlow, playlistFlow)
 
-        val homeVm = HomeViewModel(fakeChannels, fakeSubRepo, prefs)
+        val homeVm = trackVm(HomeViewModel(fakeChannels, fakeSubRepo, prefs))
 
         // 1) Loading state
         val loadingState = withTimeout(5_000) { homeVm.state.first { it.isLoading } }
@@ -864,12 +901,13 @@ class FirstLoginSyncReliabilityTest {
             ) { real, synthetic -> real ?: synthetic }
         }
 
-        val startupVm = StartupViewModel(delegatingRepo, prefs, fakeSonixRepo)
-        val updateVm = AppUpdateViewModel(AppUpdateManager(context, okHttpClient, prefs), prefs)
+        val startupVm = trackVm(StartupViewModel(delegatingRepo, prefs, fakeSonixRepo))
+        val updateVm = trackVm(AppUpdateViewModel(AppUpdateManager(context, okHttpClient, prefs), prefs))
         val loginFactoryCount = AtomicInteger(0)
         var capturedLoginVm: LoginViewModel? = null
-        val homeVm = HomeViewModel(channelRepository, subscriptionRepository, prefs)
+        val homeVm = trackVm(HomeViewModel(channelRepository, subscriptionRepository, prefs))
 
+        composeUsed = true
         composeRule.setContent {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 LiquidTVTheme {
@@ -1037,8 +1075,9 @@ class FirstLoginSyncReliabilityTest {
         )
         val fakeChannels = TestControlChannelRepository(playlistFlow)
         val fakeSubRepo = TestControlSubscriptionRepository(activeSubFlow, playlistFlow)
-        val homeVm = HomeViewModel(fakeChannels, fakeSubRepo, prefs)
+        val homeVm = trackVm(HomeViewModel(fakeChannels, fakeSubRepo, prefs))
 
+        composeUsed = true
         composeRule.setContent {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 LiquidTVTheme {
@@ -1111,7 +1150,7 @@ class FirstLoginSyncReliabilityTest {
             }
 
             // Initial PANEL_SERVER login: MOVIE + SERIES succeed on server 1, LIVE fails with 500
-            val vm = LoginViewModel(subscriptionRepository, fakeSonixRepo)
+            val vm = trackVm(LoginViewModel(subscriptionRepository, fakeSonixRepo))
             vm.selectServerMode(SubscriptionOrigin.PANEL_SERVER)
             vm.selectPanelServer("srv-dyn", "Dynamic Panel")
             vm.setDisplayName("Dynamic Panel Sub")

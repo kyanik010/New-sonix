@@ -1,6 +1,10 @@
 package com.liquidtv.app
 
 import android.content.Context
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.liquidtv.app.data.datastore.UserPreferencesDataStore
@@ -60,6 +64,21 @@ class LoginAndXtreamAuthTest {
     private lateinit var fakeSonixRepo: FakeSonixControlRepository
     private lateinit var repository: SubscriptionRepositoryImpl
     private val testDispatcher = UnconfinedTestDispatcher()
+    private val vmStore = ViewModelStore()
+    private var vmSeq = 0
+
+    private fun <T : ViewModel> trackVm(vm: T): T {
+        val owner = object : ViewModelStoreOwner {
+            override val viewModelStore: ViewModelStore = vmStore
+        }
+        return ViewModelProvider(
+            owner,
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <V : ViewModel> create(modelClass: Class<V>): V = vm as V
+            },
+        )["vm_${vmSeq++}", vm::class.java]
+    }
 
     private val passThroughCrypto = object : CredentialCrypto {
         override fun encrypt(plaintext: String): String = "enc:$plaintext"
@@ -103,6 +122,9 @@ class LoginAndXtreamAuthTest {
 
     @After
     fun tearDown() {
+        vmStore.clear()
+        repository.shutdownForTesting()
+        testDispatcher.scheduler.advanceUntilIdle()
         database.close()
         server.shutdown()
         Dispatchers.resetMain()
@@ -208,7 +230,7 @@ class LoginAndXtreamAuthTest {
             Result.success(SonixResolvedServer(id = "srv-panel-1", name = "VIP Arab", region = "ME", serverUrl = httpUrl))
         }
 
-        val vm = LoginViewModel(repository, fakeSonixRepo)
+        val vm = trackVm(LoginViewModel(repository, fakeSonixRepo))
         testDispatcher.scheduler.advanceUntilIdle()
         vm.selectServerMode(SubscriptionOrigin.PANEL_SERVER)
         vm.selectPanelServer("srv-panel-1", "VIP Arab")
@@ -229,7 +251,7 @@ class LoginAndXtreamAuthTest {
         assertEquals("VIP Arab", saved.panelServerName)
 
         // When loading panel subscription for edit, Host URL MUST stay empty/hidden
-        val editVm = LoginViewModel(repository, fakeSonixRepo)
+        val editVm = trackVm(LoginViewModel(repository, fakeSonixRepo))
         editVm.loadForEdit(saved.id)
         val editState = kotlinx.coroutines.runBlocking {
             withTimeout(5_000) {
@@ -243,7 +265,7 @@ class LoginAndXtreamAuthTest {
 
     @Test
     fun `LoginViewModel validates Normal URL and Control Panel Servers modes`() = runTest {
-        val vm = LoginViewModel(repository, fakeSonixRepo)
+        val vm = trackVm(LoginViewModel(repository, fakeSonixRepo))
         vm.selectServerMode(SubscriptionOrigin.NORMAL_URL)
         vm.setDisplayName("Test")
         vm.setUsername("user")
@@ -261,9 +283,8 @@ class LoginAndXtreamAuthTest {
 
     @Test
     fun `StartupViewModel enforces Login gate when zero subscriptions exist and opens Home after Xtream login`() = runBlocking {
-        Dispatchers.setMain(UnconfinedTestDispatcher())
         val prefsRepo = UserPreferencesDataStore(ApplicationProvider.getApplicationContext())
-        val startupVm = StartupViewModel(repository, prefsRepo, fakeSonixRepo)
+        val startupVm = trackVm(StartupViewModel(repository, prefsRepo, fakeSonixRepo))
         val collectorJob = launch { startupVm.rootState.collect { } }
 
         val initialGate = withTimeout(5_000) {
@@ -295,7 +316,7 @@ class LoginAndXtreamAuthTest {
 
         configureXtreamDispatcher()
         val httpUrl = "http://${server.hostName}:${server.port}"
-        val vm = LoginViewModel(repository, fakeSonixRepo)
+        val vm = trackVm(LoginViewModel(repository, fakeSonixRepo))
 
         // Toggle URL عادي open, test HTTPS validation passes input validation
         vm.toggleNormalUrlSection()
@@ -379,7 +400,7 @@ class LoginAndXtreamAuthTest {
                 SonixAssignedServer(id = "srv-2", name = "Node Beta", region = "US"),
             ),
         )
-        val vm = LoginViewModel(repository, fakeSonixRepo)
+        val vm = trackVm(LoginViewModel(repository, fakeSonixRepo))
         testDispatcher.scheduler.advanceUntilIdle()
 
         // Initially collapsed

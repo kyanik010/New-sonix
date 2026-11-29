@@ -82,6 +82,7 @@ class SubscriptionAndDatabaseTest {
 
     @After
     fun tearDown() {
+        repo.shutdownForTesting()
         db.close()
         server.shutdown()
     }

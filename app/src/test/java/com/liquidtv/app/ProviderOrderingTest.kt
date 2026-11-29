@@ -13,6 +13,10 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
 import androidx.room.Room
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
@@ -72,6 +76,21 @@ class ProviderOrderingTest {
     private lateinit var server: MockWebServer
     private lateinit var okHttp: OkHttpClient
     private lateinit var prefs: UserPreferencesDataStore
+    private val vmStore = ViewModelStore()
+    private var vmSeq = 0
+
+    private fun <T : ViewModel> trackVm(vm: T): T {
+        val owner = object : ViewModelStoreOwner {
+            override val viewModelStore: ViewModelStore = vmStore
+        }
+        return ViewModelProvider(
+            owner,
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <V : ViewModel> create(modelClass: Class<V>): V = vm as V
+            },
+        )["vm_${vmSeq++}", vm::class.java]
+    }
 
     private val passThroughCrypto = object : CredentialCrypto {
         override fun encrypt(plaintext: String): String = plaintext
@@ -89,6 +108,7 @@ class ProviderOrderingTest {
 
     @After
     fun tearDown() {
+        vmStore.clear()
         server.shutdown()
     }
 
@@ -278,35 +298,38 @@ class ProviderOrderingTest {
         channelRepo1.toggleFavorite(bravoChannel.id)
 
         // 5. Simulate app restart by closing and reopening DB
+        subRepo1.shutdownForTesting()
         db.close()
         db = openDb()
         val (subRepo2, channelRepo2) = createRepos(db)
+        try {
+            assertEquals(
+                listOf("Zeta News", "Alpha Sports", "Middle Kids"),
+                channelRepo2.getAllCategories(MediaType.LIVE).first().map { it.name },
+            )
+            assertEquals(
+                listOf("Zulu One", "Bravo Three", "Alpha Two", "Echo Kid", "Delta Four"),
+                channelRepo2.getAllChannels().first().map { it.name },
+            )
 
-        assertEquals(
-            listOf("Zeta News", "Alpha Sports", "Middle Kids"),
-            channelRepo2.getAllCategories(MediaType.LIVE).first().map { it.name },
-        )
-        assertEquals(
-            listOf("Zulu One", "Bravo Three", "Alpha Two", "Echo Kid", "Delta Four"),
-            channelRepo2.getAllChannels().first().map { it.name },
-        )
-
-        // 6. Re-sync with reordered provider payload; verify new provider order AND preserved favorite
-        version = 2
-        assertTrue(subRepo2.syncSubscription(sub.id).isSuccess)
-        assertEquals(
-            listOf("Middle Kids", "Zeta News", "Alpha Sports"),
-            channelRepo2.getAllCategories(MediaType.LIVE).first().map { it.name },
-        )
-        val resyncedChannels = channelRepo2.getAllChannels().first()
-        assertEquals(
-            listOf("Delta Four", "Echo Kid", "Zulu One", "Alpha Two", "Bravo Three"),
-            resyncedChannels.map { it.name },
-        )
-        assertTrue(resyncedChannels.first { it.name == "Bravo Three" }.isFavorite)
-
-        db.close()
-        dbFile.delete()
+            // 6. Re-sync with reordered provider payload; verify new provider order AND preserved favorite
+            version = 2
+            assertTrue(subRepo2.syncSubscription(sub.id).isSuccess)
+            assertEquals(
+                listOf("Middle Kids", "Zeta News", "Alpha Sports"),
+                channelRepo2.getAllCategories(MediaType.LIVE).first().map { it.name },
+            )
+            val resyncedChannels = channelRepo2.getAllChannels().first()
+            assertEquals(
+                listOf("Delta Four", "Echo Kid", "Zulu One", "Alpha Two", "Bravo Three"),
+                resyncedChannels.map { it.name },
+            )
+            assertTrue(resyncedChannels.first { it.name == "Bravo Three" }.isFavorite)
+        } finally {
+            subRepo2.shutdownForTesting()
+            db.close()
+            dbFile.delete()
+        }
     }
 
     @Test
@@ -507,7 +530,7 @@ class ProviderOrderingTest {
             ),
         )
         val fakeRepo = OrderingFakeChannelRepository(channels)
-        val liveVm = LiveTVViewModel(fakeRepo, prefs, SavedStateHandle())
+        val liveVm = trackVm(LiveTVViewModel(fakeRepo, prefs, SavedStateHandle()))
 
         composeRule.setContent {
             LiquidTVTheme {

@@ -318,6 +318,7 @@ class SonixControlIntegrationTest {
         )
         val blockedRes = subRepo.syncSubscription("sub-panel")
         assertTrue(blockedRes.isFailure)
+        subRepo.shutdownForTesting()
         db.close()
     }
 

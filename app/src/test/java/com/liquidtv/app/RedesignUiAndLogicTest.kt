@@ -250,6 +250,7 @@ class RedesignUiAndLogicTest {
         val afterToggle = channelRepo.getSeriesById("sr-1").first()
         assertEquals(true, afterToggle?.isFavorite)
 
+        subRepo.shutdownForTesting()
         db.close()
     }
 

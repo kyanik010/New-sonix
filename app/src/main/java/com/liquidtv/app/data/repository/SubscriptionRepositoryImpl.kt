@@ -115,6 +115,11 @@ class SubscriptionRepositoryImpl @Inject constructor(
     override suspend fun hasAnySubscription(): Boolean =
         subscriptionDao.getAllSubscriptionsOnce().isNotEmpty()
 
+    @androidx.annotation.VisibleForTesting
+    internal fun shutdownForTesting() {
+        syncJob.cancel()
+    }
+
     override suspend fun addOrUpdateXtreamSubscription(
         existingId: String?,
         displayName: String,
