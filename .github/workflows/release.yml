@@ -45,6 +45,7 @@ jobs:
           JSON_VERSION_CODE="$(jq -r '.versionCode // empty' version.json)"
           APK_URL="$(jq -r '.apkUrl // empty' version.json)"
           echo "version_name=$APP_VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "version_code=$APP_VERSION_CODE" >> "$GITHUB_OUTPUT"
           test -n "$APP_VERSION_NAME"
           test -n "$APP_VERSION_CODE"
           test "$APP_VERSION_NAME" = "$JSON_VERSION_NAME"
@@ -83,13 +84,16 @@ jobs:
           test -s app/build/outputs/apk/release/app-release.apk
 
       - name: Verify APK signature and package metadata
+        env:
+          APP_VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          APP_VERSION_CODE: ${{ steps.version.outputs.version_code }}
         shell: bash
         run: |
           set -euo pipefail
           APK="app/build/outputs/apk/release/app-release.apk"
           BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n1)"
           "$BUILD_TOOLS/apksigner" verify --verbose "$APK"
-          "$BUILD_TOOLS/aapt" dump badging "$APK" | grep -F "package: name='com.liquidtv.app' versionCode='5' versionName='1.1.1'"
+          "$BUILD_TOOLS/aapt" dump badging "$APK" | grep -F "package: name='com.liquidtv.app' versionCode='$APP_VERSION_CODE' versionName='$APP_VERSION_NAME'"
 
       - name: Calculate APK SHA-256
         shell: bash
