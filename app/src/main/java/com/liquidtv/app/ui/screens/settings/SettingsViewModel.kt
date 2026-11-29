@@ -43,7 +43,7 @@ data class SettingsUiState(
     val parentalControlEnabled: Boolean = false,
     val hasParentalPin: Boolean = false,
     // Updates & GitHub
-    val githubRepo: String = "kyanik010/LiquidTV",
+    val githubRepo: String = "kyanik010/New-sonix",
     val autoCheckUpdates: Boolean = true,
     // State
     val isLoading: Boolean = false,
