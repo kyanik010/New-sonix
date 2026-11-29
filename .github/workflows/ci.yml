@@ -76,6 +76,18 @@ jobs:
           test -s app/build/outputs/apk/release/app-release.apk
           echo "signed=true" >> "$GITHUB_OUTPUT"
 
+      - name: Verify signed APK signature and package identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
+          BUILD_TOOLS="$(find "${ANDROID_HOME}/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n1)"
+          test -x "$BUILD_TOOLS/apksigner"
+          test -x "$BUILD_TOOLS/aapt"
+          "$BUILD_TOOLS/apksigner" verify --verbose "$APK"
+          "$BUILD_TOOLS/aapt" dump badging "$APK" | grep -F "package: name='com.liquidtv.app'"
+          sha256sum "$APK"
+
       - name: Upload Signed Release APK artifact
         if: success() && steps.release-signing.outputs.signed == 'true'
         uses: actions/upload-artifact@v4
