@@ -1,4 +1,4 @@
-name: Release LiquidTV APK
+name: SONIX Android Release
 
 on:
   push:
@@ -9,35 +9,110 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: sonix-release-\${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
-    name: Build & Release APK
+    name: Build, verify and publish signed SONIX APK
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout Repository
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
-          distribution: 'zulu'
-          java-version: '17'
-          cache: 'gradle'
+          distribution: temurin
+          java-version: '21'
 
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@v4
 
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug --stacktrace
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
 
-      - name: Create GitHub Release and Upload APK
-        uses: softprops/action-gh-release@v2
-        if: startsWith(github.ref, 'refs/tags/')
+      - name: Validate release version metadata
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP_VERSION_NAME="$(sed -nE 's/^[[:space:]]*versionName = "([^"]+)".*/\1/p' app/build.gradle.kts | head -n1)"
+          APP_VERSION_CODE="$(sed -nE 's/^[[:space:]]*versionCode = ([0-9]+).*/\1/p' app/build.gradle.kts | head -n1)"
+          JSON_VERSION_NAME="$(jq -r '.versionName // empty' version.json)"
+          JSON_VERSION_CODE="$(jq -r '.versionCode // empty' version.json)"
+          APK_URL="$(jq -r '.apkUrl // empty' version.json)"
+          echo "version_name=$APP_VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "version_code=$APP_VERSION_CODE" >> "$GITHUB_OUTPUT"
+          test -n "$APP_VERSION_NAME"
+          test -n "$APP_VERSION_CODE"
+          test "$APP_VERSION_NAME" = "$JSON_VERSION_NAME"
+          test "$APP_VERSION_CODE" = "$JSON_VERSION_CODE"
+          test "$APK_URL" = "https://github.com/kyanik010/New-sonix/releases/download/v\${APP_VERSION_NAME}/app-release.apk"
+          if [[ "\${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG_VERSION="\${GITHUB_REF_NAME#v}"
+            test "$TAG_VERSION" = "$APP_VERSION_NAME"
+          fi
+
+      - name: Decode release signing key
+        env:
+          KEYSTORE_BASE64: \${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: \${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: \${{ secrets.KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$KEYSTORE_BASE64" || -z "$STORE_PASSWORD" || -z "$KEY_PASSWORD" ]]; then
+            echo "::error::Missing release signing secrets. No APK will be published."
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 --decode > my-upload-key.jks
+          test -s my-upload-key.jks
+          keytool -list -keystore my-upload-key.jks -storepass "$STORE_PASSWORD" -alias upload >/dev/null
+          echo "Release keystore and upload alias verified."
+
+      - name: Build signed Release APK
+        env:
+          STORE_PASSWORD: \${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: \${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew --no-daemon clean assembleRelease --stacktrace
+          test -s app/build/outputs/apk/release/app-release.apk
+
+      - name: Verify APK signature and package metadata
+        env:
+          APP_VERSION_NAME: \${{ steps.version.outputs.version_name }}
+          APP_VERSION_CODE: \${{ steps.version.outputs.version_code }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
+          BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n1)"
+          "$BUILD_TOOLS/apksigner" verify --verbose "$APK"
+          "$BUILD_TOOLS/aapt" dump badging "$APK" | grep -F "package: name='com.liquidtv.app' versionCode='$APP_VERSION_CODE' versionName='$APP_VERSION_NAME'"
+
+      - name: Calculate APK SHA-256
+        shell: bash
+        run: sha256sum app/build/outputs/apk/release/app-release.apk
+
+      - name: Upload signed APK artifact
+        uses: actions/upload-artifact@v4
         with:
-          name: LIQUID TV ${{ github.ref_name }}
-          files: app/build/outputs/apk/debug/app-debug.apk
+          name: sonix-release-v\${{ steps.version.outputs.version_name }}
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: SONIX IPTV \${{ github.ref_name }}
+          files: app/build/outputs/apk/release/app-release.apk
           draft: false
           prerelease: false
           generate_release_notes: true
-

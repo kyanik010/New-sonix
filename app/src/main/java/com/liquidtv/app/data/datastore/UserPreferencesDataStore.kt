@@ -52,6 +52,21 @@ class UserPreferencesDataStore @Inject constructor(
 
     private val store get() = context.dataStore
 
+    private fun resolveUpdateRepository(savedValue: String?): String {
+        val raw = savedValue?.trim().orEmpty()
+        val normalized = raw
+            .removePrefix("https://github.com/")
+            .removePrefix("http://github.com/")
+            .removePrefix("github.com/")
+            .removeSuffix(".git")
+            .trim('/')
+        return if (normalized.equals("kyanik010/LiquidTV", ignoreCase = true)) {
+            "kyanik010/New-sonix"
+        } else {
+            normalized.ifBlank { "kyanik010/New-sonix" }
+        }
+    }
+
     private fun <T> Flow<Preferences>.safeMap(default: T, transform: (Preferences) -> T): Flow<T> =
         catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
             .map { prefs -> transform(prefs) }
@@ -80,7 +95,7 @@ class UserPreferencesDataStore @Inject constructor(
                 maxRetries = (prefs[Keys.RETRY_ATTEMPTS] ?: 3).coerceIn(0, 10),
                 parentalControlEnabled = (prefs[Keys.PARENTAL_CONTROL] ?: false) && !pinHash.isNullOrBlank(),
                 hasParentalPin = !pinHash.isNullOrBlank(),
-                githubRepo = prefs[Keys.GITHUB_REPO] ?: "kyanik010/LiquidTV",
+                githubRepo = resolveUpdateRepository(prefs[Keys.GITHUB_REPO]),
                 autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
             )
         }
