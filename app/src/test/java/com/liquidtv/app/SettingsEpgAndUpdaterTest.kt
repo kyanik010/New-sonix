@@ -64,6 +64,14 @@ class SettingsEpgAndUpdaterTest {
     }
 
     @Test
+    fun `legacy LiquidTV update repository preference resolves to New-sonix`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = UserPreferencesDataStore(context)
+        store.setGithubRepo("kyanik010/LiquidTV")
+        assertEquals("kyanik010/New-sonix", store.userPreferences.first().githubRepo)
+    }
+
+    @Test
     fun `PinHasher and LogSanitizer protect credentials and secrets`() {
         val hash1 = PinHasher.hashPin("1234")
         val hash2 = PinHasher.hashPin("1234")
@@ -127,10 +135,12 @@ class SettingsEpgAndUpdaterTest {
         assertFalse(manager.isNewer("1.1.0-beta.1", "1.1.0"))
         assertFalse(manager.isNewer("1.1.0", "1.1.0"))
 
+        assertEquals("kyanik010/New-sonix", manager.javaClass.getDeclaredField("Companion").let { AppUpdateManager.DEFAULT_REPO })
+
         // Trusted GitHub HTTPS hosts only
-        assertTrue(manager.isTrustedGithubDownloadUrl("https://github.com/kyanik010/LiquidTV/releases/download/v1.1.0/app-debug.apk"))
+        assertTrue(manager.isTrustedGithubDownloadUrl("https://github.com/kyanik010/New-sonix/releases/download/v1.1.1/app-release.apk"))
         assertTrue(manager.isTrustedGithubDownloadUrl("https://objects.githubusercontent.com/github-production-release-asset/123/app.apk"))
-        assertFalse(manager.isTrustedGithubDownloadUrl("http://github.com/kyanik010/LiquidTV/releases/download/v1.1.0/app-debug.apk"))
+        assertFalse(manager.isTrustedGithubDownloadUrl("http://github.com/kyanik010/New-sonix/releases/download/v1.1.1/app-release.apk"))
         assertFalse(manager.isTrustedGithubDownloadUrl("https://evil.example.com/app.apk"))
     }
 }
