@@ -1534,7 +1534,7 @@ class RedesignUiAndLogicTest {
             .let { assertEquals(0, it.fetchSemanticsNodes().size) }
         composeRule.onAllNodesWithText("SONIX-CONTROL", substring = true, ignoreCase = true)
             .let { assertEquals(0, it.fetchSemanticsNodes().size) }
-        assertEquals("kyanik010/LiquidTV", vm.uiState.value.githubRepo)
+        assertEquals("kyanik010/New-sonix", vm.uiState.value.githubRepo)
 
         composeRule.onNodeWithTag("settings_section_about").assertIsDisplayed().performClick()
         composeRule.waitForIdle()

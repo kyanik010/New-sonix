@@ -266,6 +266,6 @@ data class UserPreferences(
     val maxRetries: Int = 3,
     val parentalControlEnabled: Boolean = false,
     val hasParentalPin: Boolean = false,
-    val githubRepo: String = "kyanik010/LiquidTV",
+    val githubRepo: String = "kyanik010/New-sonix",
     val autoCheckUpdates: Boolean = true,
 )

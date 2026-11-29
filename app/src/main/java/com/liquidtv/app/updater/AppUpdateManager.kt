@@ -13,7 +13,12 @@ import com.liquidtv.app.BuildConfig
 import com.liquidtv.app.domain.repository.SonixControlRepository
 import com.liquidtv.app.domain.repository.UserPreferencesRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -66,7 +71,7 @@ class AppUpdateManager @Inject constructor(
 
             val userPrefs = userPreferencesRepository.userPreferences.firstOrNull()
             val rawRepo = repoOverride ?: userPrefs?.githubRepo ?: DEFAULT_REPO
-            val repo = sanitizeRepo(rawRepo)
+            val repo = normalizeRepo(rawRepo)
 
             if (!isValidRepoFormat(repo)) {
                 return@withContext Result.failure(IllegalArgumentException("تعذّر التحقق من إعدادات التحديثات"))
@@ -108,7 +113,7 @@ class AppUpdateManager @Inject constructor(
         val request = Request.Builder()
             .url(url)
             .header("Accept", "application/vnd.github.v3+json")
-            .header("User-Agent", "LiquidTV/${BuildConfig.VERSION_NAME}")
+            .header("User-Agent", "SONIX/${BuildConfig.VERSION_NAME}")
             .build()
 
         return try {
@@ -170,7 +175,7 @@ class AppUpdateManager @Inject constructor(
             val url = "https://raw.githubusercontent.com/$repo/$branch/version.json"
             val request = Request.Builder()
                 .url(url)
-                .header("User-Agent", "LiquidTV/${BuildConfig.VERSION_NAME}")
+                .header("User-Agent", "SONIX/${BuildConfig.VERSION_NAME}")
                 .build()
 
             try {
@@ -202,6 +207,7 @@ class AppUpdateManager @Inject constructor(
         return Result.failure(Exception("لا توجد تحديثات جديدة متاحة حالياً"))
     }
 
+    @OptIn(InternalCoroutinesApi::class)
     suspend fun downloadUpdate(
         updateInfo: AppUpdateInfo,
         onProgress: (Float, Long, Long) -> Unit,
@@ -212,8 +218,8 @@ class AppUpdateManager @Inject constructor(
 
         val updateDir = File(context.cacheDir, "updates").apply { if (!exists()) mkdirs() }
         val safeVersion = updateInfo.versionName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-        val tempFile = File(updateDir, "liquidtv-v$safeVersion.apk.tmp")
-        val apkFile = File(updateDir, "liquidtv-v$safeVersion.apk")
+        val tempFile = File(updateDir, "sonix-v$safeVersion.apk.tmp")
+        val apkFile = File(updateDir, "sonix-v$safeVersion.apk")
 
         // Prune stale APK / temp update packages so repeated updates don't bloat cacheDir
         updateDir.listFiles()?.forEach { existing ->
@@ -222,16 +228,25 @@ class AppUpdateManager @Inject constructor(
             }
         }
 
+        val coroutineContext = currentCoroutineContext()
+        var activeCall: okhttp3.Call? = null
+        val cancellationHandle = coroutineContext.job.invokeOnCompletion(onCancelling = true) { cause ->
+            if (cause is CancellationException) activeCall?.cancel()
+        }
+
         try {
+            coroutineContext.ensureActive()
             if (tempFile.exists()) tempFile.delete()
             if (apkFile.exists()) apkFile.delete()
 
             val request = Request.Builder()
                 .url(updateInfo.apkDownloadUrl)
-                .header("User-Agent", "LiquidTV/${BuildConfig.VERSION_NAME}")
+                .header("User-Agent", "SONIX/${BuildConfig.VERSION_NAME}")
                 .build()
 
-            okHttpClient.newCall(request).execute().use { response ->
+            val call = okHttpClient.newCall(request).also { activeCall = it }
+            coroutineContext.ensureActive()
+            call.execute().use { response ->
                 if (!response.isSuccessful) {
                     return@withContext Result.failure(Exception("تعذّر تنزيل ملف التحديث من الخادم"))
                 }
@@ -252,7 +267,10 @@ class AppUpdateManager @Inject constructor(
                         var bytesRead: Int
                         var downloadedBytes = 0L
 
-                        while (input.read(buffer).also { bytesRead = it } != -1) {
+                        while (true) {
+                            coroutineContext.ensureActive()
+                            bytesRead = input.read(buffer)
+                            if (bytesRead == -1) break
                             output.write(buffer, 0, bytesRead)
                             digest.update(buffer, 0, bytesRead)
                             downloadedBytes += bytesRead
@@ -293,9 +311,16 @@ class AppUpdateManager @Inject constructor(
             }
 
             Result.success(apkFile)
+        } catch (e: CancellationException) {
+            activeCall?.cancel()
+            tempFile.delete()
+            throw e
         } catch (e: Exception) {
             tempFile.delete()
             Result.failure(e)
+        } finally {
+            cancellationHandle.dispose()
+            activeCall?.cancel()
         }
     }
 
@@ -406,6 +431,11 @@ class AppUpdateManager @Inject constructor(
             .trim('/')
     }
 
+    private fun normalizeRepo(input: String): String {
+        val sanitized = sanitizeRepo(input)
+        return if (sanitized.equals(LEGACY_REPO, ignoreCase = true)) DEFAULT_REPO else sanitized
+    }
+
     private fun isValidRepoFormat(repo: String): Boolean {
         return Regex("^[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+$").matches(repo)
     }
@@ -492,6 +522,7 @@ class AppUpdateManager @Inject constructor(
     }
 
     companion object {
-        const val DEFAULT_REPO = "kyanik010/LiquidTV"
+        const val DEFAULT_REPO = "kyanik010/New-sonix"
+        private const val LEGACY_REPO = "kyanik010/LiquidTV"
     }
 }
