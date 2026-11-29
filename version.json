@@ -1,7 +1,7 @@
 {
-  "versionName": "1.1.0",
-  "versionCode": 4,
-  "releaseTitle": "LIQUID TV v1.1.0 — Production IPTV Engine",
-  "changelog": "- Real Xtream Codes & M3U subscription login with multi-account isolation\n- Movies (VOD), Series & Seasons, XMLTV EPG, and Audio/Subtitle track selection\n- Unified Media3 playback service, exponential backoff retries, parental PIN, and secure OTA updates",
-  "apkUrl": "https://github.com/kyanik010/LiquidTV/releases/download/v1.1.0/app-debug.apk"
+  "versionName": "1.1.1",
+  "versionCode": 5,
+  "releaseTitle": "SONIX IPTV v1.1.1",
+  "changelog": "- توحيد مصدر تحديثات التطبيق مع مستودع New-sonix\n- إصلاح فحص التحديثات اليدوي والتلقائي\n- تحسين مسار بناء ونشر نسخة Release الموقعة",
+  "apkUrl": "https://github.com/kyanik010/New-sonix/releases/download/v1.1.1/app-release.apk"
 }
