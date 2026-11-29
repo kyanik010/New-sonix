@@ -135,7 +135,7 @@ class SettingsEpgAndUpdaterTest {
         assertFalse(manager.isNewer("1.1.0-beta.1", "1.1.0"))
         assertFalse(manager.isNewer("1.1.0", "1.1.0"))
 
-        assertEquals("kyanik010/New-sonix", manager.javaClass.getDeclaredField("Companion").let { AppUpdateManager.DEFAULT_REPO })
+        assertEquals("kyanik010/New-sonix", AppUpdateManager.DEFAULT_REPO)
 
         // Trusted GitHub HTTPS hosts only
         assertTrue(manager.isTrustedGithubDownloadUrl("https://github.com/kyanik010/New-sonix/releases/download/v1.1.1/app-release.apk"))
