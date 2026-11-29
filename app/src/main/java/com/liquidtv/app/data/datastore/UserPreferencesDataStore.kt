@@ -80,7 +80,9 @@ class UserPreferencesDataStore @Inject constructor(
                 maxRetries = (prefs[Keys.RETRY_ATTEMPTS] ?: 3).coerceIn(0, 10),
                 parentalControlEnabled = (prefs[Keys.PARENTAL_CONTROL] ?: false) && !pinHash.isNullOrBlank(),
                 hasParentalPin = !pinHash.isNullOrBlank(),
-                githubRepo = prefs[Keys.GITHUB_REPO] ?: "kyanik010/LiquidTV",
+                githubRepo = (prefs[Keys.GITHUB_REPO] ?: "kyanik010/New-sonix").let { saved ->
+                    if (saved.trim().equals("kyanik010/LiquidTV", ignoreCase = true)) "kyanik010/New-sonix" else saved
+                },
                 autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
             )
         }
