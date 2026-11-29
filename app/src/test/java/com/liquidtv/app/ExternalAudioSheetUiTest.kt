@@ -487,4 +487,51 @@ class ExternalAudioSheetUiTest {
             )
         }
     }
+
+    @Test
+    fun `ExternalAudioSheet distinguishes buffering states from reconnecting`() {
+        val ch = ExternalAudioChannel(
+            id = "1",
+            name = "beIN SPORTS 1 HD",
+            number = "1",
+            streamUrl = "http://audio.example.com/1.m3u8",
+            brand = AudioChannelBrand.BEIN_SPORTS,
+            categoryName = "beIN SPORTS",
+        )
+        var status by mutableStateOf(ExternalAudioStatus.BUFFERING)
+        var pcmVerified by mutableStateOf(true)
+        composeRule.setContent {
+            LiquidTVTheme {
+                ExternalAudioSheet(
+                    state = ExternalAudioUiState(
+                        isSheetVisible = true,
+                        channels = listOf(ch),
+                        activeChannel = ch,
+                        status = status,
+                        isPcmVerified = pcmVerified,
+                    ),
+                    onSelectChannel = {},
+                    onDetachAudio = {},
+                    onRefreshCatalog = {},
+                    onSearchQueryChange = {},
+                    onSelectBrandFilter = {},
+                    onVolumeChange = {},
+                    onToggleLoudnessBoost = {},
+                    onAdjustSyncOffset = {},
+                    onResetSyncOffset = {},
+                    onClose = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("تخزين مؤقت").assertIsDisplayed()
+
+        pcmVerified = false
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("جارٍ التحميل").assertIsDisplayed()
+
+        status = ExternalAudioStatus.RECOVERING
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("جارٍ الاتصال").assertIsDisplayed()
+    }
 }

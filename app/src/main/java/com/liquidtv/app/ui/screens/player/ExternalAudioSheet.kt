@@ -487,8 +487,8 @@ private fun ConnectionStatusPill(state: ExternalAudioUiState) {
     val colors = AppTheme.colors
     val (label, dotColor) = when (state.status) {
         ExternalAudioStatus.ACTIVE -> "متصل" to colors.success
+        ExternalAudioStatus.BUFFERING -> (if (state.isPcmVerified) "تخزين مؤقت" else "جارٍ التحميل") to colors.accent
         ExternalAudioStatus.CONNECTING,
-        ExternalAudioStatus.BUFFERING,
         ExternalAudioStatus.RECOVERING -> "جارٍ الاتصال" to colors.accent
         ExternalAudioStatus.ERROR -> "خطأ اتصال" to colors.danger
         ExternalAudioStatus.LOADING_CATALOG -> "مزامنة" to colors.accent

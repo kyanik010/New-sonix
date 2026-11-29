@@ -3,6 +3,7 @@ package com.liquidtv.app.player
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import androidx.annotation.VisibleForTesting
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -18,6 +19,8 @@ import com.liquidtv.app.data.remote.LoadedExternalSubtitle
 import com.liquidtv.app.data.audio.AudioSourceClassifier
 import com.liquidtv.app.data.audio.ExternalAudioCatalogRepository
 import com.liquidtv.app.data.remote.StremioAddonClient
+import com.liquidtv.app.data.remote.XtreamUrlBuilder
+import com.liquidtv.app.data.security.LogSanitizer
 import com.liquidtv.app.domain.model.AudioBrandFilter
 import com.liquidtv.app.domain.model.Channel
 import com.liquidtv.app.domain.model.ChannelEpgSummary
@@ -127,6 +130,19 @@ class PlayerViewModel @Inject constructor(
     private var activeItemKey: String? = null
     private var lastSubmittedUrl: String? = null
     private var pendingStartRequest: (() -> Unit)? = null
+    private var activeCandidateChannelId: String? = null
+    private var activeCandidates: MutableList<PlaybackCandidate> = mutableListOf()
+    private var activeCandidateIndex: Int = 0
+    private var activeInitialResumeMs: Long = 0L
+    private var candidatesResolvedFromRepo: Boolean = false
+    private var uaFallbackInjected: Boolean = false
+
+    private data class PlaybackCandidate(
+        val url: String,
+        val explicitExtension: String?,
+        val forceAutoSniff: Boolean = false,
+        val headers: Map<String, String> = emptyMap(),
+    )
 
     private val playerListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -506,18 +522,43 @@ class PlayerViewModel @Inject constructor(
     private fun startPlayback(
         channel: Channel,
         resumeMs: Long = 0L,
+        resetCandidatePlan: Boolean = true,
     ) {
-        lastSubmittedUrl = channel.streamUrl
+        if (resetCandidatePlan || activeCandidateChannelId != channel.id || activeCandidates.isEmpty()) {
+            activeCandidateChannelId = channel.id
+            activeInitialResumeMs = if (channel.mediaType != MediaType.LIVE) resumeMs.coerceAtLeast(0L) else 0L
+            activeCandidates = buildInitialCandidates(channel)
+            activeCandidateIndex = 0
+            candidatesResolvedFromRepo = false
+            uaFallbackInjected = false
+        }
+        startCandidateAt(channel, activeCandidateIndex, resumeMs)
+    }
+
+    private fun startCandidateAt(
+        channel: Channel,
+        candidateIndex: Int,
+        resumeMs: Long,
+    ) {
+        val candidate = activeCandidates.getOrNull(candidateIndex)
+            ?: PlaybackCandidate(
+                url = channel.streamUrl,
+                explicitExtension = channel.containerExtension,
+                forceAutoSniff = false,
+                headers = channel.httpHeaders,
+            )
+        lastSubmittedUrl = candidate.url
         val action = {
             val controller = activePlayer
             if (controller != null) {
                 val mediaItem = PlayerMediaHelper.buildMediaItem(
                     mediaId = channel.id,
                     title = channel.name,
-                    streamUrl = channel.streamUrl,
+                    streamUrl = candidate.url,
                     logoUrl = channel.logoUrl,
-                    explicitExtension = channel.containerExtension,
-                    headers = channel.httpHeaders,
+                    explicitExtension = candidate.explicitExtension,
+                    headers = candidate.headers,
+                    forceAutoSniff = candidate.forceAutoSniff,
                 )
                 controller.stop()
                 controller.clearMediaItems()
@@ -537,6 +578,144 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
+    private fun buildInitialCandidates(channel: Channel): MutableList<PlaybackCandidate> {
+        val list = mutableListOf<PlaybackCandidate>()
+        val seen = HashSet<String>()
+
+        fun addCandidate(url: String, ext: String?, autoSniff: Boolean, headers: Map<String, String>) {
+            val clean = url.trim()
+            if (clean.isEmpty()) return
+            val ua = headers.entries.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value.orEmpty()
+            val key = "$clean|${if (autoSniff) "AUTO" else ext.orEmpty()}|$ua"
+            if (seen.add(key) && list.size < MAX_PLAYBACK_CANDIDATES) {
+                list += PlaybackCandidate(clean, ext, autoSniff, headers)
+            }
+        }
+
+        // Primary candidate always runs first with exact stored URL & declared extension
+        addCandidate(channel.streamUrl, channel.containerExtension, autoSniff = false, headers = channel.httpHeaders)
+
+        // Secondary quick candidate: let Media3 sniff container without explicit extension hint
+        if (PlayerMediaHelper.detectMimeType(channel.streamUrl, channel.containerExtension) != null) {
+            addCandidate(channel.streamUrl, null, autoSniff = true, headers = channel.httpHeaders)
+        }
+
+        return list
+    }
+
+    private suspend fun resolveAndAppendFallbackCandidates(
+        channel: Channel,
+        httpStatusCode: Int?,
+    ) {
+        fun addUnique(candidate: PlaybackCandidate) {
+            if (activeCandidates.size >= MAX_PLAYBACK_CANDIDATES) return
+            val ua = candidate.headers.entries.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value.orEmpty()
+            val exists = activeCandidates.any { existing ->
+                existing.url == candidate.url &&
+                    existing.forceAutoSniff == candidate.forceAutoSniff &&
+                    (existing.forceAutoSniff || existing.explicitExtension == candidate.explicitExtension) &&
+                    existing.headers.entries.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value.orEmpty() == ua
+            }
+            if (!exists) {
+                activeCandidates += candidate
+            }
+        }
+
+        if (!candidatesResolvedFromRepo) {
+            candidatesResolvedFromRepo = true
+            val extId = channel.externalId?.trim()?.takeIf { it.isNotEmpty() }
+            if (channel.subscriptionId.isNotBlank() && extId != null) {
+                runCatching {
+                    val sub = subscriptionRepository.getSubscriptionById(channel.subscriptionId)
+                    val password = subscriptionRepository.getDecryptedXtreamPassword(channel.subscriptionId)
+                    val username = sub?.username?.takeIf { it.isNotBlank() }
+                    if (sub != null && username != null && !password.isNullOrBlank()) {
+                        val xtreamCandidates = when (channel.mediaType) {
+                            MediaType.LIVE -> XtreamUrlBuilder.buildLiveStreamCandidates(
+                                serverUrl = sub.serverUrl,
+                                username = username,
+                                password = password,
+                                streamId = extId,
+                                allowedFormats = listOf("m3u8", "ts"),
+                                storedPrimaryUrl = channel.streamUrl,
+                            )
+                            MediaType.MOVIE -> XtreamUrlBuilder.buildVodOrSeriesCandidates(
+                                isSeries = false,
+                                serverUrl = sub.serverUrl,
+                                username = username,
+                                password = password,
+                                externalId = extId,
+                                containerExtension = channel.containerExtension,
+                                storedPrimaryUrl = channel.streamUrl,
+                            )
+                            MediaType.SERIES_EPISODE -> XtreamUrlBuilder.buildVodOrSeriesCandidates(
+                                isSeries = true,
+                                serverUrl = sub.serverUrl,
+                                username = username,
+                                password = password,
+                                externalId = extId,
+                                containerExtension = channel.containerExtension,
+                                storedPrimaryUrl = channel.streamUrl,
+                            )
+                        }
+                        xtreamCandidates.forEach { xc ->
+                            addUnique(
+                                PlaybackCandidate(
+                                    url = xc.url,
+                                    explicitExtension = xc.explicitExtension,
+                                    forceAutoSniff = xc.forceAutoSniff,
+                                    headers = channel.httpHeaders,
+                                ),
+                            )
+                        }
+                    }
+                }
+            } else if (channel.mediaType == MediaType.LIVE) {
+                // Lightweight URL suffix swap even when subscription credentials are absent
+                val cleanUrl = channel.streamUrl.trim()
+                val lower = cleanUrl.lowercase()
+                when {
+                    lower.endsWith(".ts") -> {
+                        val base = cleanUrl.dropLast(3)
+                        addUnique(PlaybackCandidate("$base.m3u8", "m3u8", false, channel.httpHeaders))
+                        addUnique(PlaybackCandidate(base, null, true, channel.httpHeaders))
+                    }
+                    lower.endsWith(".m3u8") -> {
+                        val base = cleanUrl.dropLast(5)
+                        addUnique(PlaybackCandidate("$base.ts", "ts", false, channel.httpHeaders))
+                        addUnique(PlaybackCandidate(base, null, true, channel.httpHeaders))
+                    }
+                }
+            }
+        }
+
+        val hasCustomUa = channel.httpHeaders.keys.any { it.equals("User-Agent", ignoreCase = true) }
+        val shouldTryUa = httpStatusCode != null && httpStatusCode in setOf(400, 403, 405, 406, 503)
+        if (shouldTryUa && !hasCustomUa && !uaFallbackInjected) {
+            uaFallbackInjected = true
+            val fallbackHeaders = channel.httpHeaders + ("User-Agent" to FALLBACK_IPTV_USER_AGENT)
+            addUnique(
+                PlaybackCandidate(
+                    url = channel.streamUrl,
+                    explicitExtension = null,
+                    forceAutoSniff = true,
+                    headers = fallbackHeaders,
+                ),
+            )
+            val canonicalAlternate = activeCandidates.firstOrNull {
+                it.url != channel.streamUrl &&
+                    !it.headers.keys.any { k -> k.equals("User-Agent", ignoreCase = true) }
+            }
+            if (canonicalAlternate != null) {
+                addUnique(
+                    canonicalAlternate.copy(
+                        headers = canonicalAlternate.headers + ("User-Agent" to FALLBACK_IPTV_USER_AGENT),
+                    ),
+                )
+            }
+        }
+    }
+
     private fun handlePlaybackError(error: PlaybackException) {
         val currentState = _state.value
         val activeChannel = currentState.channel ?: return
@@ -549,13 +728,46 @@ class PlayerViewModel @Inject constructor(
             return
         }
 
+        val httpStatusCode = PlayerMediaHelper.extractHttpStatusCode(error)
+        Log.w(
+            TAG,
+            "Playback failed: item=${activeChannel.id} type=${activeChannel.mediaType} " +
+                "candidate=${activeCandidateIndex + 1}/${activeCandidates.size.coerceAtLeast(1)} " +
+                "url=${LogSanitizer.sanitizeUrl(lastSubmittedUrl)} cause=${PlayerMediaHelper.describeRootCause(error)}",
+        )
+
+        val playerPos = activePlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
+        val resumeAt = if (activeChannel.mediaType != MediaType.LIVE) {
+            if (playerPos > 5_000L) playerPos else activeInitialResumeMs
+        } else 0L
+
         val maxRetries = currentPrefs.maxRetries.coerceIn(0, 5)
         val permanent = PlayerMediaHelper.isPermanentError(error)
-        val nextAttempt = currentState.retryAttempt + 1
+        val tryAlternate = PlayerMediaHelper.shouldTryAlternateCandidate(error)
 
-        if (!permanent && nextAttempt <= maxRetries) {
-            retryJob?.cancel()
-            retryJob = viewModelScope.launch {
+        retryJob?.cancel()
+        retryJob = viewModelScope.launch {
+            if (tryAlternate) {
+                resolveAndAppendFallbackCandidates(activeChannel, httpStatusCode)
+                if (isActive && _state.value.channel?.id == activeChannel.id &&
+                    activeCandidateIndex + 1 < activeCandidates.size
+                ) {
+                    activeCandidateIndex++
+                    _state.update {
+                        it.copy(
+                            isRetrying = true,
+                            isBuffering = true,
+                            isError = false,
+                            errorMessage = "جارٍ تجربة صيغة بث بديلة...",
+                        )
+                    }
+                    startCandidateAt(activeChannel, activeCandidateIndex, resumeAt)
+                    return@launch
+                }
+            }
+
+            val nextAttempt = currentState.retryAttempt + 1
+            if (!permanent && nextAttempt <= maxRetries) {
                 _state.update {
                     it.copy(
                         isRetrying = true,
@@ -568,20 +780,18 @@ class PlayerViewModel @Inject constructor(
                 }
                 delay(PlayerMediaHelper.backoffDelayMs(nextAttempt))
                 if (isActive && _state.value.channel?.id == activeChannel.id) {
-                    val resumeAt = if (activeChannel.mediaType != MediaType.LIVE) {
-                        activePlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
-                    } else 0L
-                    startPlayback(activeChannel, resumeMs = resumeAt)
+                    activeCandidateIndex = 0
+                    startCandidateAt(activeChannel, activeCandidateIndex, resumeAt)
                 }
-            }
-        } else {
-            _state.update {
-                it.copy(
-                    isRetrying = false,
-                    isBuffering = false,
-                    isError = true,
-                    errorMessage = PlayerMediaHelper.formatPlaybackError(error),
-                )
+            } else {
+                _state.update {
+                    it.copy(
+                        isRetrying = false,
+                        isBuffering = false,
+                        isError = true,
+                        errorMessage = PlayerMediaHelper.formatPlaybackError(error),
+                    )
+                }
             }
         }
     }
@@ -681,10 +891,11 @@ class PlayerViewModel @Inject constructor(
                 errorMessage = null,
             )
         }
+        val playerPos = activePlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
         val resumeAt = if (channel.mediaType != MediaType.LIVE) {
-            activePlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
+            if (playerPos > 5_000L) playerPos else activeInitialResumeMs
         } else 0L
-        startPlayback(channel, resumeMs = resumeAt)
+        startPlayback(channel, resumeMs = resumeAt, resetCandidatePlan = true)
     }
 
     fun selectAudioTrack(track: TrackInfo) {
@@ -1414,5 +1625,11 @@ class PlayerViewModel @Inject constructor(
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
         super.onCleared()
+    }
+
+    companion object {
+        private const val TAG = "PlayerViewModel"
+        private const val MAX_PLAYBACK_CANDIDATES = 6
+        private const val FALLBACK_IPTV_USER_AGENT = "VLC/3.0.20 LibVLC/3.0.20"
     }
 }

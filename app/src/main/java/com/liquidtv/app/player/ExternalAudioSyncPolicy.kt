@@ -24,6 +24,20 @@ object ExternalAudioSyncPolicy {
     const val VOD_SEEK_COOLDOWN_MS = 1_500L
     const val MAX_RETRY_ATTEMPTS = 6
     const val BUFFERING_WATCHDOG_MS = 25_000L
+    const val STABILITY_RESET_MS = 30_000L
+    const val MAX_RAPID_LIVE_ENDED_REFRESHES = 2
+    const val RAPID_LIVE_ENDED_WINDOW_MS = 20_000L
+
+    fun shouldResetRetryAfterStability(continuousActiveMs: Long): Boolean =
+        continuousActiveMs >= STABILITY_RESET_MS
+
+    fun shouldRefreshLiveEndedInPlace(
+        recentRefreshCount: Int,
+        windowElapsedMs: Long,
+    ): Boolean {
+        val effectiveCount = if (windowElapsedMs > RAPID_LIVE_ENDED_WINDOW_MS) 0 else recentRefreshCount
+        return effectiveCount < MAX_RAPID_LIVE_ENDED_REFRESHES
+    }
 
     fun clampOffsetMs(offsetMs: Long): Long =
         offsetMs.coerceIn(MIN_OFFSET_MS, MAX_OFFSET_MS)

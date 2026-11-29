@@ -27,29 +27,7 @@ import kotlin.coroutines.resumeWithException
 class XtreamApiService @Inject constructor(
     private val baseOkHttpClient: OkHttpClient,
 ) {
-    fun normalizeServerUrl(rawInput: String): String {
-        val trimmed = rawInput.trim()
-        require(trimmed.isNotBlank()) { "Server URL cannot be empty" }
-        require(
-            trimmed.startsWith("http://", ignoreCase = true) ||
-                trimmed.startsWith("https://", ignoreCase = true),
-        ) {
-            "Server URL must start with http:// or https://"
-        }
-
-        val parsed = trimmed.toHttpUrlOrNull()
-            ?: throw IllegalArgumentException("Invalid server URL format")
-
-        // Strip trailing player_api.php / get.php / xmltv.php if user pasted a full endpoint
-        val cleanPath = parsed.encodedPath
-            .replace(Regex("/(player_api\\.php|get\\.php|xmltv\\.php).*$", RegexOption.IGNORE_CASE), "")
-            .trimEnd('/')
-
-        val defaultPort = (parsed.scheme == "http" && parsed.port == 80) ||
-            (parsed.scheme == "https" && parsed.port == 443)
-        val portPart = if (defaultPort) "" else ":${parsed.port}"
-        return "${parsed.scheme}://${parsed.host}$portPart$cleanPath"
-    }
+    fun normalizeServerUrl(rawInput: String): String = XtreamUrlBuilder.normalizeServerUrl(rawInput)
 
     private fun clientWithTimeout(timeoutSeconds: Int): OkHttpClient {
         val sec = timeoutSeconds.coerceIn(5, 60).toLong()
@@ -98,20 +76,14 @@ class XtreamApiService @Inject constructor(
         streamId: String,
         allowedFormats: List<String>,
         directSource: String? = null,
-    ): String {
-        if (!directSource.isNullOrBlank() &&
-            (directSource.startsWith("http://", true) || directSource.startsWith("https://", true))
-        ) {
-            return directSource
-        }
-        val base = normalizeServerUrl(serverUrl)
-        val ext = when {
-            allowedFormats.any { it.equals("ts", true) } -> "ts"
-            allowedFormats.any { it.equals("m3u8", true) } -> "m3u8"
-            else -> "ts"
-        }
-        return "$base/live/$username/$password/$streamId.$ext"
-    }
+    ): String = XtreamUrlBuilder.buildLiveStreamUrl(
+        serverUrl = serverUrl,
+        username = username,
+        password = password,
+        streamId = streamId,
+        allowedFormats = allowedFormats,
+        directSource = directSource,
+    )
 
     fun buildVodStreamUrl(
         serverUrl: String,
@@ -120,16 +92,14 @@ class XtreamApiService @Inject constructor(
         streamId: String,
         containerExtension: String?,
         directSource: String? = null,
-    ): String {
-        if (!directSource.isNullOrBlank() &&
-            (directSource.startsWith("http://", true) || directSource.startsWith("https://", true))
-        ) {
-            return directSource
-        }
-        val base = normalizeServerUrl(serverUrl)
-        val ext = containerExtension?.trimStart('.')?.takeIf { it.isNotBlank() } ?: "mp4"
-        return "$base/movie/$username/$password/$streamId.$ext"
-    }
+    ): String = XtreamUrlBuilder.buildVodStreamUrl(
+        serverUrl = serverUrl,
+        username = username,
+        password = password,
+        streamId = streamId,
+        containerExtension = containerExtension,
+        directSource = directSource,
+    )
 
     fun buildSeriesStreamUrl(
         serverUrl: String,
@@ -138,16 +108,14 @@ class XtreamApiService @Inject constructor(
         episodeId: String,
         containerExtension: String?,
         directSource: String? = null,
-    ): String {
-        if (!directSource.isNullOrBlank() &&
-            (directSource.startsWith("http://", true) || directSource.startsWith("https://", true))
-        ) {
-            return directSource
-        }
-        val base = normalizeServerUrl(serverUrl)
-        val ext = containerExtension?.trimStart('.')?.takeIf { it.isNotBlank() } ?: "mp4"
-        return "$base/series/$username/$password/$episodeId.$ext"
-    }
+    ): String = XtreamUrlBuilder.buildSeriesStreamUrl(
+        serverUrl = serverUrl,
+        username = username,
+        password = password,
+        episodeId = episodeId,
+        containerExtension = containerExtension,
+        directSource = directSource,
+    )
 
     suspend fun authenticate(
         serverUrl: String,
@@ -309,7 +277,6 @@ class XtreamApiService @Inject constructor(
         currentCoroutineContext().ensureActive()
         val request = Request.Builder()
             .url(url)
-            .header("User-Agent", "LiquidTV/1.1 (Android TV)")
             .get()
             .build()
         awaitCall(clientWithTimeout(timeoutSeconds).newCall(request)).use { response ->
@@ -345,7 +312,6 @@ class XtreamApiService @Inject constructor(
         currentCoroutineContext().ensureActive()
         val request = Request.Builder()
             .url(url)
-            .header("User-Agent", "LiquidTV/1.1 (Android TV)")
             .get()
             .build()
         awaitCall(clientWithTimeout(timeoutSeconds).newCall(request)).use { response ->
@@ -362,5 +328,254 @@ class XtreamApiService @Inject constructor(
     companion object {
         private const val STREAM_PEEK_MARK_LIMIT = 2048
         private const val STREAM_PEEK_READ_LIMIT = 1024
+    }
+}
+
+data class XtreamStreamCandidate(
+    val url: String,
+    val explicitExtension: String?,
+    val forceAutoSniff: Boolean = false,
+)
+
+/**
+ * Pure URL builder and fallback candidate resolver for Xtream Codes streams.
+ *
+ * Key behavior:
+ * - Safely percent-encodes username, password, and streamId via OkHttp's HttpUrl.Builder
+ *   so special characters in credentials never break playback URLs.
+ * - Uses canonical Xtream endpoints (`/live/`, `/movie/`, `/series/`) as primary instead of
+ *   unconditionally letting `direct_source` override playback (many panels populate `direct_source`
+ *   with internal origin/IP-locked/broken URLs), while keeping valid `direct_source` as a candidate.
+ * - Respects provider `allowed_output_formats` order and produces alternate extension + auto-sniff
+ *   candidates for runtime fallback without changing DB schema.
+ */
+object XtreamUrlBuilder {
+
+    fun normalizeServerUrl(rawInput: String): String {
+        val trimmed = rawInput.trim()
+        require(trimmed.isNotBlank()) { "Server URL cannot be empty" }
+        require(
+            trimmed.startsWith("http://", ignoreCase = true) ||
+                trimmed.startsWith("https://", ignoreCase = true),
+        ) {
+            "Server URL must start with http:// or https://"
+        }
+
+        val parsed = trimmed.toHttpUrlOrNull()
+            ?: throw IllegalArgumentException("Invalid server URL format")
+
+        val cleanPath = parsed.encodedPath
+            .replace(Regex("/(player_api\\.php|get\\.php|xmltv\\.php).*$", RegexOption.IGNORE_CASE), "")
+            .trimEnd('/')
+
+        val defaultPort = (parsed.scheme == "http" && parsed.port == 80) ||
+            (parsed.scheme == "https" && parsed.port == 443)
+        val portPart = if (defaultPort) "" else ":${parsed.port}"
+        return "${parsed.scheme}://${parsed.host}$portPart$cleanPath"
+    }
+
+    private fun buildPathUrl(
+        serverUrl: String,
+        section: String,
+        username: String,
+        password: String,
+        itemId: String,
+        extension: String?,
+    ): String? {
+        val base = runCatching { normalizeServerUrl(serverUrl) }.getOrNull() ?: return null
+        val parsed = base.toHttpUrlOrNull() ?: return null
+        val cleanId = itemId.trim()
+        if (cleanId.isEmpty()) return null
+        val cleanExt = extension?.trim()?.trimStart('.')?.lowercase()?.takeIf { it.isNotEmpty() }
+        val leaf = if (cleanExt != null) "$cleanId.$cleanExt" else cleanId
+        return parsed.newBuilder()
+            .addPathSegment(section)
+            .addPathSegment(username)
+            .addPathSegment(password)
+            .addPathSegment(leaf)
+            .build()
+            .toString()
+    }
+
+    private fun validHttpUrlOrNull(raw: String?): String? {
+        val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (!trimmed.startsWith("http://", true) && !trimmed.startsWith("https://", true)) {
+            return null
+        }
+        return trimmed.toHttpUrlOrNull()?.toString() ?: trimmed
+    }
+
+    fun buildLiveStreamUrl(
+        serverUrl: String,
+        username: String,
+        password: String,
+        streamId: String,
+        allowedFormats: List<String>,
+        directSource: String? = null,
+    ): String {
+        val primaryExt = pickPrimaryLiveExtension(allowedFormats)
+        return buildPathUrl(serverUrl, "live", username, password, streamId, primaryExt)
+            ?: validHttpUrlOrNull(directSource)
+            ?: "${normalizeServerUrl(serverUrl)}/live/$username/$password/$streamId.$primaryExt"
+    }
+
+    fun buildVodStreamUrl(
+        serverUrl: String,
+        username: String,
+        password: String,
+        streamId: String,
+        containerExtension: String?,
+        directSource: String? = null,
+    ): String {
+        val ext = containerExtension?.trim()?.trimStart('.')?.takeIf { it.isNotBlank() } ?: "mp4"
+        return buildPathUrl(serverUrl, "movie", username, password, streamId, ext)
+            ?: validHttpUrlOrNull(directSource)
+            ?: "${normalizeServerUrl(serverUrl)}/movie/$username/$password/$streamId.$ext"
+    }
+
+    fun buildSeriesStreamUrl(
+        serverUrl: String,
+        username: String,
+        password: String,
+        episodeId: String,
+        containerExtension: String?,
+        directSource: String? = null,
+    ): String {
+        val ext = containerExtension?.trim()?.trimStart('.')?.takeIf { it.isNotBlank() } ?: "mp4"
+        return buildPathUrl(serverUrl, "series", username, password, episodeId, ext)
+            ?: validHttpUrlOrNull(directSource)
+            ?: "${normalizeServerUrl(serverUrl)}/series/$username/$password/$episodeId.$ext"
+    }
+
+    fun buildLiveStreamCandidates(
+        serverUrl: String,
+        username: String,
+        password: String,
+        streamId: String,
+        allowedFormats: List<String>,
+        directSource: String? = null,
+        storedPrimaryUrl: String? = null,
+    ): List<XtreamStreamCandidate> {
+        val result = mutableListOf<XtreamStreamCandidate>()
+        val seen = HashSet<String>()
+
+        fun addCandidate(url: String?, ext: String?, autoSniff: Boolean = false) {
+            val clean = url?.trim()?.takeIf { it.isNotBlank() } ?: return
+            val key = "$clean|${if (autoSniff) "AUTO" else ext.orEmpty()}"
+            if (seen.add(key)) {
+                result += XtreamStreamCandidate(clean, ext, forceAutoSniff = autoSniff)
+            }
+        }
+
+        val primaryUrl = storedPrimaryUrl?.takeIf { it.isNotBlank() }
+        val primaryExtFromUrl = primaryUrl?.let(::extractPathExtension)
+        if (primaryUrl != null) {
+            addCandidate(primaryUrl, primaryExtFromUrl, autoSniff = false)
+            addCandidate(primaryUrl, null, autoSniff = true)
+        }
+
+        val orderedExts = orderedLiveExtensions(allowedFormats)
+        for (ext in orderedExts) {
+            val url = buildPathUrl(serverUrl, "live", username, password, streamId, ext)
+            addCandidate(url, ext, autoSniff = false)
+            addCandidate(url, null, autoSniff = true)
+        }
+
+        // Extensionless canonical Xtream live endpoint (works on panels rejecting .ts/.m3u8 suffix)
+        val extensionless = buildPathUrl(serverUrl, "live", username, password, streamId, null)
+        addCandidate(extensionless, null, autoSniff = true)
+
+        // Direct source as last-resort candidate if canonical URLs fail
+        validHttpUrlOrNull(directSource)?.let { ds ->
+            val dsExt = extractPathExtension(ds)
+            addCandidate(ds, dsExt, autoSniff = false)
+            addCandidate(ds, null, autoSniff = true)
+        }
+
+        return result
+    }
+
+    fun buildVodOrSeriesCandidates(
+        isSeries: Boolean,
+        serverUrl: String,
+        username: String,
+        password: String,
+        externalId: String,
+        containerExtension: String?,
+        directSource: String? = null,
+        storedPrimaryUrl: String? = null,
+    ): List<XtreamStreamCandidate> {
+        val section = if (isSeries) "series" else "movie"
+        val result = mutableListOf<XtreamStreamCandidate>()
+        val seen = HashSet<String>()
+
+        fun addCandidate(url: String?, ext: String?, autoSniff: Boolean = false) {
+            val clean = url?.trim()?.takeIf { it.isNotBlank() } ?: return
+            val key = "$clean|${if (autoSniff) "AUTO" else ext.orEmpty()}"
+            if (seen.add(key)) {
+                result += XtreamStreamCandidate(clean, ext, forceAutoSniff = autoSniff)
+            }
+        }
+
+        val cleanDeclaredExt = containerExtension?.trim()?.trimStart('.')?.lowercase()?.takeIf { it.isNotBlank() }
+        val primaryUrl = storedPrimaryUrl?.takeIf { it.isNotBlank() }
+        if (primaryUrl != null) {
+            val urlExt = extractPathExtension(primaryUrl) ?: cleanDeclaredExt
+            addCandidate(primaryUrl, urlExt, autoSniff = false)
+            addCandidate(primaryUrl, null, autoSniff = true)
+        }
+
+        val extCandidates = buildList {
+            if (cleanDeclaredExt != null) add(cleanDeclaredExt)
+            add("mp4")
+            add("mkv")
+            add("m3u8")
+            add("ts")
+        }.distinct()
+
+        for (ext in extCandidates) {
+            val canonical = buildPathUrl(serverUrl, section, username, password, externalId, ext)
+            addCandidate(canonical, ext, autoSniff = false)
+            addCandidate(canonical, null, autoSniff = true)
+        }
+
+        val extensionless = buildPathUrl(serverUrl, section, username, password, externalId, null)
+        addCandidate(extensionless, null, autoSniff = true)
+
+        validHttpUrlOrNull(directSource)?.let { ds ->
+            val dsExt = extractPathExtension(ds) ?: cleanDeclaredExt
+            addCandidate(ds, dsExt, autoSniff = false)
+            addCandidate(ds, null, autoSniff = true)
+        }
+
+        return result
+    }
+
+    internal fun pickPrimaryLiveExtension(allowedFormats: List<String>): String {
+        val normalized = allowedFormats.map { it.trim().lowercase().trimStart('.') }
+        for (fmt in normalized) {
+            if (fmt == "m3u8" || fmt == "ts") return fmt
+        }
+        return "ts"
+    }
+
+    private fun orderedLiveExtensions(allowedFormats: List<String>): List<String> {
+        val normalized = allowedFormats.map { it.trim().lowercase().trimStart('.') }
+        val list = mutableListOf<String>()
+        for (fmt in normalized) {
+            if ((fmt == "m3u8" || fmt == "ts") && fmt !in list) {
+                list += fmt
+            }
+        }
+        if ("m3u8" !in list) list += "m3u8"
+        if ("ts" !in list) list += "ts"
+        return list
+    }
+
+    private fun extractPathExtension(url: String): String? {
+        val path = url.toHttpUrlOrNull()?.encodedPath ?: url.substringBefore('?').substringBefore('#')
+        val last = path.substringAfterLast('/', "")
+        if (!last.contains('.')) return null
+        return last.substringAfterLast('.', "").lowercase().takeIf { it.matches(Regex("[a-z0-9]{1,8}")) }
     }
 }

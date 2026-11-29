@@ -8,6 +8,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.OptIn
+import androidx.annotation.VisibleForTesting
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -17,6 +18,7 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -24,8 +26,14 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.mp3.Mp3Extractor
+import androidx.media3.extractor.ts.AdtsExtractor
+import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import com.liquidtv.app.data.audio.AudioNetworkSecurityValidator
 import com.liquidtv.app.data.security.LogSanitizer
+import com.liquidtv.app.di.NetworkModule
 import com.liquidtv.app.domain.model.ExternalAudioChannel
 import com.liquidtv.app.domain.model.ExternalAudioStatus
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -122,12 +130,30 @@ class Media3ExternalAudioController @Inject constructor(
     private var retryAttempt: Int = 0
     private var lastVodSeekRealtimeMs: Long = 0L
     private var sourceAttemptStartedRealtimeMs: Long = 0L
+    private var pcmActiveStartedRealtimeMs: Long = 0L
     private var sourceAttemptNumber: Int = 0
     private var firstPcmLoggedForAttempt: Boolean = false
+    private var liveEndedRefreshCount: Int = 0
+    private var liveEndedWindowStartMs: Long = 0L
+
+    private var audioCandidates: MutableList<AudioStreamCandidate> = mutableListOf()
+    private var candidateIndex: Int = 0
+    private var uaFallbackAdded: Boolean = false
+
+    @Volatile
+    private var activeAudioHeaders: Map<String, String> = emptyMap()
 
     private var retryRunnable: Runnable? = null
     private var watchdogRunnable: Runnable? = null
+    private var stabilityResetRunnable: Runnable? = null
     private var holdResumeRunnable: Runnable? = null
+
+    private data class AudioStreamCandidate(
+        val url: String,
+        val explicitExtension: String?,
+        val forceAutoSniff: Boolean = false,
+        val userAgentOverride: String? = null,
+    )
 
     override fun startSession() {
         runOnMain {
@@ -168,6 +194,13 @@ class Media3ExternalAudioController @Inject constructor(
             this.retryAttempt = 0
             this.lastVodSeekRealtimeMs = 0L
             this.sourceAttemptNumber = 0
+            this.pcmActiveStartedRealtimeMs = 0L
+            this.liveEndedRefreshCount = 0
+            this.liveEndedWindowStartMs = 0L
+            this.audioCandidates = buildAudioCandidates(channel)
+            this.candidateIndex = 0
+            this.uaFallbackAdded = false
+            this.activeAudioHeaders = emptyMap()
 
             _engineState.value = ExternalAudioEngineState(
                 channelId = channel.id,
@@ -229,7 +262,7 @@ class Media3ExternalAudioController @Inject constructor(
             val activePlayer = player ?: return@runOnMain
             if (activePlayer.playbackState != Player.STATE_READY) return@runOnMain
 
-            if (!isVideoLive) {
+            if (!isVideoLive && canSeekAsVod(activePlayer)) {
                 val target = ExternalAudioSyncPolicy.targetVodPositionMs(
                     videoPositionMs = lastKnownVideoPosMs,
                     offsetMs = desiredOffsetMs,
@@ -254,7 +287,7 @@ class Media3ExternalAudioController @Inject constructor(
             val activePlayer = player ?: return@runOnMain
             if (activePlayer.playbackState != Player.STATE_READY) return@runOnMain
 
-            if (!isVideoLive) {
+            if (!isVideoLive && canSeekAsVod(activePlayer)) {
                 val duration = activePlayer.duration.coerceAtLeast(0L)
                 val target = ExternalAudioSyncPolicy.targetVodPositionMs(
                     videoPositionMs = lastKnownVideoPosMs,
@@ -272,7 +305,7 @@ class Media3ExternalAudioController @Inject constructor(
                 ) {
                     seekPlayerVod(activePlayer, target)
                 }
-            } else {
+            } else if (isVideoLive) {
                 val audioLiveOffset = activePlayer.currentLiveOffset
                 val speed = ExternalAudioSyncPolicy.livePlaybackSpeed(
                     videoLiveOffsetMs = videoLiveOffsetMs,
@@ -284,6 +317,14 @@ class Media3ExternalAudioController @Inject constructor(
                 }
             }
         }
+    }
+
+    private fun canSeekAsVod(activePlayer: ExoPlayer): Boolean {
+        if (activePlayer.isCurrentMediaItemLive || !activePlayer.isCurrentMediaItemSeekable) {
+            return false
+        }
+        val dur = activePlayer.duration
+        return dur > 0L && dur != C.TIME_UNSET
     }
 
     override fun detach() {
@@ -349,11 +390,21 @@ class Media3ExternalAudioController @Inject constructor(
         audioHttpClient = audioClient
 
         val dataSourceFactory = OkHttpDataSource.Factory(audioClient)
-            .setUserAgent("LiquidTV/1.1 (Android TV; ExternalAudio)")
+            .setUserAgent(NetworkModule.DEFAULT_MEDIA_USER_AGENT)
         httpDataSourceFactory = dataSourceFactory
 
+        val resolvingDataSourceFactory = ResolvingDataSource.Factory(dataSourceFactory) { dataSpec ->
+            val headers = activeAudioHeaders
+            if (headers.isEmpty()) dataSpec else dataSpec.withAdditionalHeaders(headers)
+        }
+
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(4_000, 25_000, 1_200, 3_000)
+            .setBufferDurationsMs(
+                /* minBufferMs = */ 10_000,
+                /* maxBufferMs = */ 35_000,
+                /* bufferForPlaybackMs = */ 2_500,
+                /* bufferForPlaybackAfterRebufferMs = */ 2_500,
+            )
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
@@ -366,8 +417,20 @@ class Media3ExternalAudioController @Inject constructor(
 
         val renderersFactory = DefaultRenderersFactory(context)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+            .setEnableDecoderFallback(true)
 
-        val sourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+        val extractorsFactory = DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(true)
+            .setConstantBitrateSeekingAlwaysEnabled(true)
+            .setAdtsExtractorFlags(AdtsExtractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING)
+            .setMp3ExtractorFlags(Mp3Extractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING)
+            .setTsExtractorFlags(
+                DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
+                    DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS,
+            )
+
+        val sourceFactory = DefaultMediaSourceFactory(resolvingDataSourceFactory, extractorsFactory)
+            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(4))
         mediaSourceFactory = sourceFactory
 
         // Secondary audio must not request audio focus or interrupt the primary video player.
@@ -381,6 +444,7 @@ class Media3ExternalAudioController @Inject constructor(
             .setLoadControl(loadControl)
             .setMediaSourceFactory(sourceFactory)
             .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ false)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
 
         player = createdPlayer
@@ -419,12 +483,12 @@ class Media3ExternalAudioController @Inject constructor(
                                 activeGen,
                                 "مصدر الصوت المختار لا يحتوي على مسار صوتي قابل للتشغيل",
                                 isPermanent = true,
+                                tryAlternateCandidate = true,
                             )
                             return
                         }
                         cancelRetry()
                         cancelWatchdog()
-                        retryAttempt = 0
                         applyLoudnessEnhancer(audioPlayer)
                         if (pcmVerified && audioPlayer.playWhenReady) {
                             _engineState.value = _engineState.value.copy(
@@ -432,11 +496,11 @@ class Media3ExternalAudioController @Inject constructor(
                                 isPcmVerified = true,
                                 statusMessage = "نشط: ${channel.name}",
                                 errorMessage = null,
-                                retryAttempt = 0,
+                                retryAttempt = retryAttempt,
                             )
                         }
 
-                        if (!isVideoLive && !vodInitialSeekApplied) {
+                        if (!isVideoLive && !vodInitialSeekApplied && canSeekAsVod(audioPlayer)) {
                             vodInitialSeekApplied = true
                             val target = ExternalAudioSyncPolicy.targetVodPositionMs(
                                 videoPositionMs = lastKnownVideoPosMs,
@@ -446,15 +510,58 @@ class Media3ExternalAudioController @Inject constructor(
                             if (target > 500L) {
                                 seekPlayerVod(audioPlayer, target)
                             }
-                        } else if (isVideoLive && desiredOffsetMs != appliedLiveOffsetMs) {
+                        } else if ((isVideoLive || audioPlayer.isCurrentMediaItemLive) && desiredOffsetMs != appliedLiveOffsetMs) {
                             applyLiveAdjustment(audioPlayer)
                         }
                     }
                     Player.STATE_ENDED -> {
+                        cancelStabilityReset()
+                        val now = SystemClock.elapsedRealtime()
+                        val playDurationMs = if (pcmActiveStartedRealtimeMs > 0L) {
+                            (now - pcmActiveStartedRealtimeMs).coerceAtLeast(0L)
+                        } else {
+                            0L
+                        }
+                        val isLiveStream = audioPlayer.isCurrentMediaItemLive ||
+                            !audioPlayer.isCurrentMediaItemSeekable ||
+                            isVideoLive
+                        if (liveEndedWindowStartMs == 0L ||
+                            (now - liveEndedWindowStartMs) > ExternalAudioSyncPolicy.RAPID_LIVE_ENDED_WINDOW_MS
+                        ) {
+                            liveEndedWindowStartMs = now
+                            liveEndedRefreshCount = 0
+                        }
+                        if (isLiveStream &&
+                            ExternalAudioSyncPolicy.shouldRefreshLiveEndedInPlace(
+                                recentRefreshCount = liveEndedRefreshCount,
+                                windowElapsedMs = now - liveEndedWindowStartMs,
+                            )
+                        ) {
+                            liveEndedRefreshCount++
+                            sourceAttemptStartedRealtimeMs = now
+                            pcmActiveStartedRealtimeMs = 0L
+                            firstPcmLoggedForAttempt = false
+                            Log.i(
+                                TAG,
+                                "External audio live STATE_ENDED in-place refresh #$liveEndedRefreshCount: " +
+                                    "channelId=${channel.id}, playDurationMs=$playDurationMs, attempt=$sourceAttemptNumber",
+                            )
+                            audioPlayer.seekToDefaultPosition()
+                            audioPlayer.prepare()
+                            audioPlayer.playWhenReady = !pausedByPrimary
+                            scheduleWatchdog(activeGen)
+                            return
+                        }
+                        Log.w(
+                            TAG,
+                            "External audio STATE_ENDED escalating to retry: channelId=${channel.id}, " +
+                                "playDurationMs=$playDurationMs, liveRefreshes=$liveEndedRefreshCount, isLive=$isLiveStream",
+                        )
                         scheduleRetry(
                             activeGen,
                             "انقطع بث الصوت الخارجي؛ جارٍ إعادة الاتصال...",
                             isPermanent = false,
+                            tryAlternateCandidate = true,
                         )
                     }
                     Player.STATE_IDLE -> Unit
@@ -468,19 +575,59 @@ class Media3ExternalAudioController @Inject constructor(
 
             override fun onPlayerError(error: PlaybackException) {
                 if (!isCurrentPlayer(activeGen, audioPlayer) || activeChannel?.id != channel.id) return
+                cancelStabilityReset()
+                cancelWatchdog()
+
+                if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                    Log.i(
+                        TAG,
+                        "External audio BEHIND_LIVE_WINDOW in-place recovery: channelId=${channel.id}, attempt=$sourceAttemptNumber",
+                    )
+                    sourceAttemptStartedRealtimeMs = SystemClock.elapsedRealtime()
+                    pcmActiveStartedRealtimeMs = 0L
+                    firstPcmLoggedForAttempt = false
+                    audioPlayer.seekToDefaultPosition()
+                    audioPlayer.prepare()
+                    audioPlayer.playWhenReady = !pausedByPrimary
+                    scheduleWatchdog(activeGen)
+                    return
+                }
+
+                val activeUrl = currentCandidate()?.url ?: channel.streamUrl
+                val httpErr = PlayerMediaHelper.findCause<HttpDataSource.InvalidResponseCodeException>(error)
+                val playDurationMs = if (pcmActiveStartedRealtimeMs > 0L) {
+                    (SystemClock.elapsedRealtime() - pcmActiveStartedRealtimeMs).coerceAtLeast(0L)
+                } else {
+                    0L
+                }
                 Log.w(
                     TAG,
-                    "External audio failed for ${LogSanitizer.sanitizeUrl(channel.streamUrl)}: ${error.errorCodeName}",
+                    "External audio error: channelId=${channel.id}, attempt=$sourceAttemptNumber, " +
+                        "candidate=${candidateIndex + 1}/${audioCandidates.size.coerceAtLeast(1)}, " +
+                        "playDurationMs=$playDurationMs, state=${audioPlayer.playbackState}, " +
+                        "url=${LogSanitizer.sanitizeUrl(activeUrl)}, cause=${PlayerMediaHelper.describeRootCause(error)}",
                 )
-                val cause = error.cause
-                val httpErr = cause as? HttpDataSource.InvalidResponseCodeException
-                val permanent = PlayerMediaHelper.isPermanentError(error)
-                val message = if (httpErr != null) {
-                    "تعذّر تشغيل مصدر الصوت الخارجي. تحقق من صلاحية الرابط وحالة المزود."
-                } else {
-                    PlayerMediaHelper.formatPlaybackError(error)
+
+                val httpCode = httpErr?.responseCode
+                if (httpCode != null && httpCode in setOf(400, 403, 405, 406, 503) && !uaFallbackAdded) {
+                    uaFallbackAdded = true
+                    audioCandidates += AudioStreamCandidate(
+                        url = channel.streamUrl,
+                        explicitExtension = null,
+                        forceAutoSniff = true,
+                        userAgentOverride = FALLBACK_AUDIO_USER_AGENT,
+                    )
                 }
-                scheduleRetry(activeGen, message, isPermanent = permanent)
+
+                val permanent = PlayerMediaHelper.isPermanentError(error)
+                val tryAlternate = PlayerMediaHelper.shouldTryAlternateCandidate(error)
+                val message = PlayerMediaHelper.formatPlaybackError(error)
+                scheduleRetry(
+                    activeGen = activeGen,
+                    message = message,
+                    isPermanent = permanent,
+                    tryAlternateCandidate = tryAlternate,
+                )
             }
         }
         playerListener = listener
@@ -493,13 +640,15 @@ class Media3ExternalAudioController @Inject constructor(
             ) {
                 if (!isCurrentPlayer(activeGen, audioPlayer) || activeChannel?.id != channel.id) return
                 cancelWatchdog()
+                val now = SystemClock.elapsedRealtime()
                 if (!firstPcmLoggedForAttempt) {
                     firstPcmLoggedForAttempt = true
-                    val firstPcmElapsedMs =
-                        (SystemClock.elapsedRealtime() - sourceAttemptStartedRealtimeMs).coerceAtLeast(0L)
+                    pcmActiveStartedRealtimeMs = now
+                    val firstPcmElapsedMs = (now - sourceAttemptStartedRealtimeMs).coerceAtLeast(0L)
                     Log.i(
                         TAG,
-                        "External audio first PCM: channelId=${channel.id}, attempt=$sourceAttemptNumber, elapsedMs=$firstPcmElapsedMs",
+                        "External audio first PCM: channelId=${channel.id}, attempt=$sourceAttemptNumber, " +
+                            "candidate=${candidateIndex + 1}/${audioCandidates.size.coerceAtLeast(1)}, elapsedMs=$firstPcmElapsedMs",
                     )
                 }
                 val alreadyVerified = pcmVerified
@@ -510,8 +659,11 @@ class Media3ExternalAudioController @Inject constructor(
                         isPcmVerified = true,
                         statusMessage = "نشط: ${channel.name}",
                         errorMessage = null,
-                        retryAttempt = 0,
+                        retryAttempt = retryAttempt,
                     )
+                }
+                if (retryAttempt > 0 && stabilityResetRunnable == null) {
+                    scheduleStabilityReset(activeGen, audioPlayer, channel)
                 }
             }
         }
@@ -524,23 +676,78 @@ class Media3ExternalAudioController @Inject constructor(
         try {
             val audioPlayer = ensurePlayer()
             installPlayerListeners(audioPlayer, activeGen, channel)
+            val candidate = currentCandidate()
+                ?: AudioStreamCandidate(channel.streamUrl, channel.containerExtension)
+            activeAudioHeaders = if (candidate.userAgentOverride != null) {
+                mapOf("User-Agent" to candidate.userAgentOverride)
+            } else {
+                emptyMap()
+            }
             sourceAttemptNumber++
             sourceAttemptStartedRealtimeMs = SystemClock.elapsedRealtime()
+            pcmActiveStartedRealtimeMs = 0L
             firstPcmLoggedForAttempt = false
             audioPlayer.volume = volumeFloat
-            audioPlayer.setMediaItem(buildAudioMediaItem(channel))
+            audioPlayer.setMediaItem(buildAudioMediaItem(channel, candidate))
             audioPlayer.prepare()
             audioPlayer.playWhenReady = !pausedByPrimary
             scheduleWatchdog(activeGen)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to prepare Media3 external audio source", e)
-            scheduleRetry(activeGen, e.message ?: "تعذّر بدء مشغل الصوت الخارجي", isPermanent = false)
+            scheduleRetry(activeGen, e.message ?: "تعذّر بدء مشغل الصوت الخارجي", isPermanent = false, tryAlternateCandidate = true)
         }
     }
 
-    private fun buildAudioMediaItem(channel: ExternalAudioChannel): MediaItem {
-        val uri = Uri.parse(channel.streamUrl)
-        val mimeType = detectAudioStreamMimeType(channel.streamUrl, channel.containerExtension)
+    private fun buildAudioCandidates(channel: ExternalAudioChannel): MutableList<AudioStreamCandidate> {
+        val list = mutableListOf<AudioStreamCandidate>()
+        val seen = HashSet<String>()
+
+        fun addCandidate(url: String, ext: String?, autoSniff: Boolean, ua: String? = null) {
+            val clean = url.trim()
+            if (clean.isEmpty()) return
+            val key = "$clean|${if (autoSniff) "AUTO" else ext.orEmpty()}|${ua.orEmpty()}"
+            if (seen.add(key) && list.size < MAX_AUDIO_CANDIDATES) {
+                list += AudioStreamCandidate(clean, ext, autoSniff, ua)
+            }
+        }
+
+        val cleanUrl = channel.streamUrl.trim()
+        val extHint = channel.containerExtension.takeIf { it.isNotBlank() }
+        addCandidate(cleanUrl, extHint, autoSniff = false)
+
+        if (detectAudioStreamMimeType(cleanUrl, extHint) != null) {
+            addCandidate(cleanUrl, null, autoSniff = true)
+        }
+
+        val lower = cleanUrl.lowercase()
+        when {
+            lower.endsWith(".m3u8") -> {
+                val base = cleanUrl.dropLast(5)
+                addCandidate("$base.ts", "ts", autoSniff = false)
+                addCandidate(base, null, autoSniff = true)
+            }
+            lower.endsWith(".ts") -> {
+                val base = cleanUrl.dropLast(3)
+                addCandidate("$base.m3u8", "m3u8", autoSniff = false)
+                addCandidate(base, null, autoSniff = true)
+            }
+        }
+        return list
+    }
+
+    private fun currentCandidate(): AudioStreamCandidate? =
+        audioCandidates.getOrNull(candidateIndex)
+
+    private fun buildAudioMediaItem(
+        channel: ExternalAudioChannel,
+        candidate: AudioStreamCandidate,
+    ): MediaItem {
+        val uri = Uri.parse(candidate.url)
+        val mimeType = if (candidate.forceAutoSniff) {
+            null
+        } else {
+            detectAudioStreamMimeType(candidate.url, candidate.explicitExtension)
+        }
         return MediaItem.Builder()
             .setMediaId("ext-audio:${channel.id}")
             .setUri(uri)
@@ -638,6 +845,7 @@ class Media3ExternalAudioController @Inject constructor(
                     activeGen,
                     "انتهت مهلة التخزين المؤقت للصوت الخارجي؛ جارٍ إعادة المحاولة...",
                     isPermanent = false,
+                    tryAlternateCandidate = true,
                 )
             }
         }
@@ -645,13 +853,68 @@ class Media3ExternalAudioController @Inject constructor(
         mainHandler.postDelayed(runnable, ExternalAudioSyncPolicy.BUFFERING_WATCHDOG_MS)
     }
 
-    private fun scheduleRetry(activeGen: Long, message: String, isPermanent: Boolean) {
+    private fun scheduleStabilityReset(
+        activeGen: Long,
+        audioPlayer: ExoPlayer,
+        channel: ExternalAudioChannel,
+    ) {
+        cancelStabilityReset()
+        val runnable = Runnable {
+            stabilityResetRunnable = null
+            if (!isCurrentPlayer(activeGen, audioPlayer) || activeChannel?.id != channel.id) {
+                return@Runnable
+            }
+            if (pcmVerified && audioPlayer.playbackState == Player.STATE_READY) {
+                val continuousMs = (SystemClock.elapsedRealtime() - pcmActiveStartedRealtimeMs).coerceAtLeast(0L)
+                if (ExternalAudioSyncPolicy.shouldResetRetryAfterStability(continuousMs) && retryAttempt > 0) {
+                    Log.i(
+                        TAG,
+                        "External audio stability reached (${continuousMs}ms): resetting retryAttempt from $retryAttempt to 0",
+                    )
+                    retryAttempt = 0
+                    _engineState.value = _engineState.value.copy(retryAttempt = 0)
+                }
+            }
+        }
+        stabilityResetRunnable = runnable
+        mainHandler.postDelayed(runnable, ExternalAudioSyncPolicy.STABILITY_RESET_MS)
+    }
+
+    private fun scheduleRetry(
+        activeGen: Long,
+        message: String,
+        isPermanent: Boolean,
+        tryAlternateCandidate: Boolean = false,
+    ) {
         if (!isCurrentGeneration(activeGen)) return
         val channel = activeChannel ?: return
         cancelWatchdog()
         cancelRetry()
+        cancelStabilityReset()
         stopCurrentSourceInternal()
         pcmVerified = false
+
+        if (tryAlternateCandidate && candidateIndex + 1 < audioCandidates.size) {
+            candidateIndex++
+            _engineState.value = ExternalAudioEngineState(
+                channelId = channel.id,
+                status = ExternalAudioStatus.RECOVERING,
+                isPcmVerified = false,
+                statusMessage = "تجربة مسار صوت بديل...",
+                errorMessage = message,
+                retryAttempt = retryAttempt,
+                maxRetries = ExternalAudioSyncPolicy.MAX_RETRY_ATTEMPTS,
+            )
+            val runnable = Runnable {
+                retryRunnable = null
+                if (isCurrentGeneration(activeGen)) {
+                    startPlayer(activeGen, channel)
+                }
+            }
+            retryRunnable = runnable
+            mainHandler.postDelayed(runnable, 150L)
+            return
+        }
 
         val nextAttempt = retryAttempt + 1
         if (isPermanent || nextAttempt > ExternalAudioSyncPolicy.MAX_RETRY_ATTEMPTS) {
@@ -660,7 +923,12 @@ class Media3ExternalAudioController @Inject constructor(
         }
 
         retryAttempt = nextAttempt
+        candidateIndex = 0
         val delayMs = ExternalAudioSyncPolicy.backoffDelayMs(nextAttempt)
+        Log.i(
+            TAG,
+            "Scheduling external audio retry: channelId=${channel.id}, attempt=$nextAttempt/${ExternalAudioSyncPolicy.MAX_RETRY_ATTEMPTS}, delayMs=$delayMs",
+        )
         _engineState.value = ExternalAudioEngineState(
             channelId = channel.id,
             status = ExternalAudioStatus.RECOVERING,
@@ -698,6 +966,9 @@ class Media3ExternalAudioController @Inject constructor(
         )
     }
 
+    @VisibleForTesting
+    internal fun getRetryAttemptForTesting(): Int = retryAttempt
+
     private fun isCurrentGeneration(targetGen: Long): Boolean =
         generation == targetGen && activeChannel != null
 
@@ -714,9 +985,15 @@ class Media3ExternalAudioController @Inject constructor(
         watchdogRunnable = null
     }
 
+    private fun cancelStabilityReset() {
+        stabilityResetRunnable?.let(mainHandler::removeCallbacks)
+        stabilityResetRunnable = null
+    }
+
     private fun cancelAllRunnables() {
         cancelRetry()
         cancelWatchdog()
+        cancelStabilityReset()
         holdResumeRunnable?.let(mainHandler::removeCallbacks)
         holdResumeRunnable = null
     }
@@ -760,6 +1037,7 @@ class Media3ExternalAudioController @Inject constructor(
         mediaSourceFactory = null
         httpDataSourceFactory = null
         audioHttpClient = null
+        activeAudioHeaders = emptyMap()
     }
 
     private fun runOnMain(block: () -> Unit) {
@@ -772,5 +1050,7 @@ class Media3ExternalAudioController @Inject constructor(
 
     companion object {
         private const val TAG = "ExternalAudioCtrl"
+        private const val MAX_AUDIO_CANDIDATES = 6
+        private const val FALLBACK_AUDIO_USER_AGENT = "VLC/3.0.20 LibVLC/3.0.20"
     }
 }

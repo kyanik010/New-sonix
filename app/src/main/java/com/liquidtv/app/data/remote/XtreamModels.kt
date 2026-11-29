@@ -129,20 +129,19 @@ object XtreamJsonParser {
         val userObj = root.optJSONObject("user_info")
         val serverObj = root.optJSONObject("server_info")
 
+        val userFormats = userObj?.optStringList("allowed_output_formats").orEmpty()
+        val serverFormats = serverObj?.optStringList("allowed_output_formats").orEmpty()
+        val effectiveFormats = (userFormats + serverFormats)
+            .map { it.trim().lowercase() }
+            .filter { it.isNotEmpty() && it != "null" }
+            .distinct()
+
         val userInfo = userObj?.let { u ->
             val authInt = u.optFlexibleInt("auth") ?: 0
             val expSec = u.optFlexibleLong("exp_date")?.takeIf { it > 0 }
             val trial = u.optFlexibleInt("is_trial")?.let { it == 1 }
             val activeCons = u.optFlexibleInt("active_cons")
             val maxCons = u.optFlexibleInt("max_connections")
-            val formats = mutableListOf<String>()
-            val arr = u.optJSONArray("allowed_output_formats")
-            if (arr != null) {
-                for (i in 0 until arr.length()) {
-                    val f = arr.optString(i).trim()
-                    if (f.isNotEmpty() && f != "null") formats.add(f)
-                }
-            }
             XtreamUserInfo(
                 username = u.optCleanString("username"),
                 status = u.optCleanString("status"),
@@ -151,7 +150,7 @@ object XtreamJsonParser {
                 isTrial = trial,
                 activeConnections = activeCons,
                 maxConnections = maxCons,
-                allowedOutputFormats = formats,
+                allowedOutputFormats = effectiveFormats,
             )
         }
 
@@ -635,5 +634,23 @@ object XtreamJsonParser {
     private fun JSONObject.optFlexibleLong(key: String): Long? {
         val s = optCleanString(key) ?: return null
         return s.toLongOrNull() ?: s.toDoubleOrNull()?.toLong()
+    }
+
+    private fun JSONObject.optStringList(key: String): List<String> {
+        if (!has(key) || isNull(key)) return emptyList()
+        val raw = opt(key) ?: return emptyList()
+        return when (raw) {
+            is JSONArray -> buildList {
+                for (i in 0 until raw.length()) {
+                    val value = raw.optString(i).trim()
+                    if (value.isNotEmpty() && !value.equals("null", ignoreCase = true)) {
+                        add(value)
+                    }
+                }
+            }
+            is String -> raw.split(',').map { it.trim() }
+                .filter { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+            else -> emptyList()
+        }
     }
 }

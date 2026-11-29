@@ -11,7 +11,12 @@ import androidx.media3.common.Tracks
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.source.UnrecognizedInputFormatException
 import com.liquidtv.app.domain.model.TrackInfo
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 
 @OptIn(UnstableApi::class)
 object PlayerMediaHelper {
@@ -33,14 +38,19 @@ object PlayerMediaHelper {
                 MimeTypes.APPLICATION_MPD
             ext == "ism" || path.endsWith(".ism") || path.endsWith(".isml") ->
                 MimeTypes.APPLICATION_SS
-            ext == "ts" || path.endsWith(".ts") ->
+            ext == "ts" || ext == "mpegts" || path.endsWith(".ts") ->
                 MimeTypes.VIDEO_MP2T
-            ext == "mp4" || ext == "m4v" || path.endsWith(".mp4") || path.endsWith(".m4v") ->
+            ext == "mp4" || ext == "m4v" || ext == "mov" ||
+                path.endsWith(".mp4") || path.endsWith(".m4v") || path.endsWith(".mov") ->
                 MimeTypes.VIDEO_MP4
             ext == "mkv" || path.endsWith(".mkv") ->
                 MimeTypes.VIDEO_MATROSKA
             ext == "webm" || path.endsWith(".webm") ->
                 MimeTypes.VIDEO_WEBM
+            ext == "aac" || path.endsWith(".aac") ->
+                MimeTypes.AUDIO_AAC
+            ext == "mp3" || path.endsWith(".mp3") ->
+                MimeTypes.AUDIO_MPEG
             else -> null
         }
     }
@@ -63,8 +73,9 @@ object PlayerMediaHelper {
         headers: Map<String, String> = emptyMap(),
         externalSubtitleUrl: String? = null,
         externalSubtitleLang: String = "und",
+        forceAutoSniff: Boolean = false,
     ): MediaItem {
-        val mimeType = detectMimeType(streamUrl, explicitExtension)
+        val mimeType = if (forceAutoSniff) null else detectMimeType(streamUrl, explicitExtension)
         val headersBundle = Bundle().apply {
             headers.forEach { (k, v) -> putString(k, v) }
         }
@@ -152,12 +163,58 @@ object PlayerMediaHelper {
         return result
     }
 
-    fun isPermanentError(error: PlaybackException): Boolean {
-        val cause = error.cause
-        if (cause is HttpDataSource.InvalidResponseCodeException) {
-            if (cause.responseCode in listOf(401, 403, 404, 410, 451)) {
-                return true
+    inline fun <reified T : Throwable> findCause(error: Throwable?): T? {
+        var current: Throwable? = error
+        var depth = 0
+        while (current != null && depth < 16) {
+            if (current is T) return current
+            val next = current.cause
+            if (next === current) break
+            current = next
+            depth++
+        }
+        return null
+    }
+
+    fun extractHttpStatusCode(error: PlaybackException): Int? =
+        findCause<HttpDataSource.InvalidResponseCodeException>(error)?.responseCode
+
+    fun shouldTryAlternateCandidate(error: PlaybackException): Boolean {
+        val code = extractHttpStatusCode(error)
+        if (code != null) {
+            return code !in setOf(401, 451)
+        }
+        return error.errorCode != PlaybackException.ERROR_CODE_DRM_CONTENT_ERROR &&
+            error.errorCode != PlaybackException.ERROR_CODE_DRM_LICENSE_ACQUISITION_FAILED
+    }
+
+    fun describeRootCause(error: PlaybackException): String {
+        val httpCode = extractHttpStatusCode(error)
+        var leaf: Throwable = error
+        var depth = 0
+        while (leaf.cause != null && leaf.cause !== leaf && depth < 16) {
+            leaf = leaf.cause!!
+            depth++
+        }
+        return buildString {
+            append(error.errorCodeName)
+            if (httpCode != null) {
+                append("(http=")
+                append(httpCode)
+                append(')')
             }
+            append(" -> ")
+            append(leaf::class.java.simpleName)
+        }
+    }
+
+    fun isPermanentError(error: PlaybackException): Boolean {
+        val httpCode = extractHttpStatusCode(error)
+        if (httpCode != null && httpCode in listOf(401, 403, 404, 410, 451)) {
+            return true
+        }
+        if (findCause<UnrecognizedInputFormatException>(error) != null) {
+            return true
         }
         return when (error.errorCode) {
             PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
@@ -170,24 +227,35 @@ object PlayerMediaHelper {
     }
 
     fun formatPlaybackError(error: PlaybackException): String {
-        val cause = error.cause
+        val httpErr = findCause<HttpDataSource.InvalidResponseCodeException>(error)
         return when {
-            cause is HttpDataSource.InvalidResponseCodeException -> {
-                when (cause.responseCode) {
+            httpErr != null -> {
+                when (httpErr.responseCode) {
                     401, 403 -> "تم رفض الوصول للبث. تحقق من اشتراكك أو عدد الأجهزة المتصلة."
                     404, 410 -> "البث غير متوفر على الخادم حالياً."
+                    429 -> "تم تجاوز حد الاتصالات المسموح به على خادم البث."
+                    406, 415 -> "تعذّر تشغيل صيغة البث أو ترويسة الطلب على الخادم."
                     else -> "تعذّر تشغيل البث من الخادم حالياً، يرجى المحاولة لاحقاً."
                 }
             }
-            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ->
-                "تعذّر الوصول إلى خادم البث. تحقق من اتصال الإنترنت أو رابط الاشتراك."
-            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
+            findCause<UnknownHostException>(error) != null ->
+                "تعذّر حل عنوان خادم البث (DNS). تحقق من اتصال الإنترنت أو رابط الاشتراك."
+            findCause<SocketTimeoutException>(error) != null ||
+                error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
                 "انتهت مهلة الاتصال أثناء تحميل البث."
+            findCause<SSLException>(error) != null ->
+                "تعذّر إنشاء اتصال آمن (SSL/TLS) مع خادم البث."
+            findCause<ConnectException>(error) != null ||
+                error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ->
+                "تعذّر الوصول إلى خادم البث. تحقق من اتصال الإنترنت أو رابط الاشتراك."
             error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW ->
                 "تأخر البث المباشر؛ جارٍ إعادة المزامنة."
-            error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+            findCause<UnrecognizedInputFormatException>(error) != null ||
+                error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
                 error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED ->
                 "صيغة البث غير مدعومة أو استجابة غير صالحة."
+            error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ->
+                "ترميز الصوت أو الفيديو غير مدعوم على هذا الجهاز."
             else -> "البث غير متاح مؤقتاً، يرجى المحاولة لاحقاً."
         }
     }

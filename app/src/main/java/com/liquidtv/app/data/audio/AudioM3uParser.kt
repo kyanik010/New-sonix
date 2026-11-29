@@ -117,7 +117,8 @@ object AudioM3uParser {
                                     val cleanName = name.ifBlank { "قناة صوتية $channelNumber" }
                                     val qRank = AudioSourceClassifier.qualityRank(cleanName, group)
                                     val extension = uri.path.substringAfterLast('.', "").lowercase()
-                                        .takeIf { it.matches(Regex("[a-z0-9]{1,8}")) } ?: "m3u8"
+                                        .takeIf { it.matches(Regex("[a-z0-9]{1,8}")) && it != "php" && it != "asp" }
+                                        .orEmpty()
                                     rawChannels += ExternalAudioChannel(
                                         id = resolved,
                                         name = cleanName,

@@ -147,11 +147,14 @@ object LogSanitizer {
         Regex("([?&](?:password|pass|pwd|token|auth|username|user)=)([^&\\s]+)", RegexOption.IGNORE_CASE)
     private val BASIC_AUTH_URL_REGEX =
         Regex("(https?://)([^:/@\\s]+):([^@\\s]+)@", RegexOption.IGNORE_CASE)
+    private val XTREAM_PATH_CREDENTIAL_REGEX =
+        Regex("(/(?:live|movie|series)/)([^/\\s]+)/([^/\\s]+)/", RegexOption.IGNORE_CASE)
 
     fun sanitizeUrl(url: String?): String {
         if (url.isNullOrBlank()) return ""
         return url
             .replace(CREDENTIAL_QUERY_REGEX, "$1***")
             .replace(BASIC_AUTH_URL_REGEX, "$1***:***@")
+            .replace(XTREAM_PATH_CREDENTIAL_REGEX, "$1***/***/")
     }
 }

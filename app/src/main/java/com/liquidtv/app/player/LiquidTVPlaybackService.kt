@@ -15,11 +15,17 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.mp3.Mp3Extractor
+import androidx.media3.extractor.ts.AdtsExtractor
+import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.liquidtv.app.MainActivity
+import com.liquidtv.app.di.NetworkModule
 import com.liquidtv.app.domain.model.UserPreferences
 import com.liquidtv.app.domain.repository.UserPreferencesRepository
 import dagger.hilt.android.AndroidEntryPoint
@@ -35,8 +41,8 @@ import javax.inject.Inject
 
 /**
  * Single ExoPlayer + MediaSession owner for LIQUID TV.
- * Handles dynamic connection timeouts, per-stream HTTP headers,
- * quality/subtitle TrackSelectionParameters, and TV-tuned buffering.
+ * Handles dynamic connection timeouts, per-stream HTTP headers preserved across redirects/HLS segments,
+ * cookie persistence, TS/ADTS extractor tolerances, decoder fallback, and TV-tuned buffering.
  */
 @AndroidEntryPoint
 class LiquidTVPlaybackService : MediaSessionService() {
@@ -57,6 +63,9 @@ class LiquidTVPlaybackService : MediaSessionService() {
 
     private val streamHeadersByUri = ConcurrentHashMap<String, Map<String, String>>()
     private val streamHeadersByHost = ConcurrentHashMap<String, Map<String, String>>()
+    private val redirectedHostHeaders = ConcurrentHashMap<String, Map<String, String>>()
+    @Volatile
+    private var activeStreamHeaders: Map<String, String> = emptyMap()
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
@@ -72,31 +81,64 @@ class LiquidTVPlaybackService : MediaSessionService() {
             .followSslRedirects(true)
             .addInterceptor { chain ->
                 val timeout = dynamicTimeoutMs.coerceIn(5_000, 60_000)
-                chain
+                val req = chain.request()
+                val response = chain
                     .withConnectTimeout(timeout, TimeUnit.MILLISECONDS)
-                    .withReadTimeout(timeout + 5_000, TimeUnit.MILLISECONDS)
-                    .proceed(chain.request())
+                    .withReadTimeout((timeout + 10_000).coerceAtLeast(25_000), TimeUnit.MILLISECONDS)
+                    .proceed(req)
+                val finalHost = response.request.url.host.lowercase()
+                val originHost = req.url.host.lowercase()
+                if (finalHost != originHost) {
+                    val inherited = streamHeadersByHost[originHost] ?: activeStreamHeaders
+                    val safeInherited = inherited.filterKeys { key ->
+                        !key.equals("Host", ignoreCase = true) &&
+                            !key.equals("Authorization", ignoreCase = true) &&
+                            !key.equals("Cookie", ignoreCase = true)
+                    }
+                    if (safeInherited.isNotEmpty()) {
+                        redirectedHostHeaders[finalHost] = safeInherited
+                    }
+                }
+                response
             }
             .build()
 
         val okHttpDataSourceFactory = OkHttpDataSource.Factory(playerClient)
-            .setUserAgent("LiquidTV/1.1 (Android TV; Media3)")
+            .setUserAgent(NetworkModule.DEFAULT_MEDIA_USER_AGENT)
 
         val resolvingDataSourceFactory = ResolvingDataSource.Factory(okHttpDataSourceFactory) { dataSpec ->
             val uriString = dataSpec.uri.toString()
             val host = dataSpec.uri.host?.lowercase()
             val headers = streamHeadersByUri[uriString]
-                ?: host?.let { streamHeadersByHost[it] }
-                ?: emptyMap()
+                ?: host?.let { streamHeadersByHost[it] ?: redirectedHostHeaders[it] }
+                ?: activeStreamHeaders
             if (headers.isEmpty()) {
                 dataSpec
             } else {
-                dataSpec.withAdditionalHeaders(headers)
+                val merged = LinkedHashMap<String, String>(headers.size)
+                val existingKeysLower = dataSpec.httpRequestHeaders.keys.map { it.lowercase() }.toSet()
+                for ((k, v) in headers) {
+                    val lower = k.lowercase()
+                    if (lower != "host" && (lower == "user-agent" || lower !in existingKeysLower)) {
+                        merged[k] = v
+                    }
+                }
+                if (merged.isEmpty()) dataSpec else dataSpec.withAdditionalHeaders(merged)
             }
         }
 
-        val mediaSourceFactory = DefaultMediaSourceFactory(this)
+        val extractorsFactory = DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(true)
+            .setTsExtractorFlags(
+                DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
+                    DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS,
+            )
+            .setAdtsExtractorFlags(AdtsExtractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING)
+            .setMp3ExtractorFlags(Mp3Extractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING)
+
+        val mediaSourceFactory = DefaultMediaSourceFactory(this, extractorsFactory)
             .setDataSourceFactory(resolvingDataSourceFactory)
+            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(4))
 
         val isLowRam = (getSystemService(ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true
         val loadControlBuilder = DefaultLoadControl.Builder()
@@ -117,6 +159,7 @@ class LiquidTVPlaybackService : MediaSessionService() {
 
         val renderersFactory = DefaultRenderersFactory(this)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+            .setEnableDecoderFallback(true)
 
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
@@ -127,6 +170,7 @@ class LiquidTVPlaybackService : MediaSessionService() {
             .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, /* handleAudioFocus= */ true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
             .apply {
                 playWhenReady = true
@@ -170,6 +214,7 @@ class LiquidTVPlaybackService : MediaSessionService() {
     }
 
     private fun cacheHeaders(mediaItems: List<MediaItem>) {
+        var latestHeaders: Map<String, String> = emptyMap()
         mediaItems.forEach { item ->
             val headers = PlayerMediaHelper.extractHeaders(item)
             val uri = item.localConfiguration?.uri ?: item.requestMetadata.mediaUri
@@ -179,11 +224,17 @@ class LiquidTVPlaybackService : MediaSessionService() {
                     uri.host?.lowercase()?.let { host ->
                         streamHeadersByHost[host] = headers
                     }
+                    latestHeaders = headers
                 } else {
                     streamHeadersByUri.remove(uri.toString())
+                    uri.host?.lowercase()?.let { host ->
+                        streamHeadersByHost.remove(host)
+                    }
                 }
             }
         }
+        activeStreamHeaders = latestHeaders
+        redirectedHostHeaders.clear()
     }
 
     private fun observePreferences() {
