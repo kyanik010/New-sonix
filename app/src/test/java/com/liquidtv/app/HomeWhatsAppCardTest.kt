@@ -108,7 +108,7 @@ class HomeWhatsAppCardTest {
         val numberBounds = composeRule.onNodeWithTag("home_whatsapp_number", useUnmergedTree = true).getUnclippedBoundsInRoot()
         composeRule.onNodeWithTag("home_whatsapp_icon", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("للاستفسار أو لتفعيل اشتراك IPTV").assertIsDisplayed()
-        composeRule.onNodeWithText("+966548295936").assertIsDisplayed()
+        composeRule.onNodeWithText("+966597030263").assertIsDisplayed()
 
         // In RTL on wide/landscape: Status+Clock is on the left, WhatsApp card is in the middle, Logo+Version is on the right
         assertTrue(
@@ -169,7 +169,7 @@ class HomeWhatsAppCardTest {
 
         composeRule.onNodeWithTag("home_whatsapp_card").assertIsDisplayed()
         composeRule.onNodeWithText("للاستفسار أو لتفعيل اشتراك IPTV").assertIsDisplayed()
-        composeRule.onNodeWithText("+966548295936").assertIsDisplayed()
+        composeRule.onNodeWithText("+966597030263").assertIsDisplayed()
         assertTrue(
             "On compact screens card sits cleanly below top header row without overlapping logo",
             whatsappBounds.top.value >= logoBounds.bottom.value - 1f,
@@ -212,7 +212,7 @@ class HomeWhatsAppCardTest {
         val startedIntent = shadowApp.nextStartedActivity
         assertNotNull(startedIntent)
         assertEquals(Intent.ACTION_VIEW, startedIntent.action)
-        assertEquals(Uri.parse("https://wa.me/966548295936"), startedIntent.data)
+        assertEquals(Uri.parse("https://wa.me/966597030263"), startedIntent.data)
         assertNull("Fallback browser intent should not pin com.whatsapp when absent", startedIntent.`package`)
         assertTrue((startedIntent.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0)
     }
@@ -240,7 +240,7 @@ class HomeWhatsAppCardTest {
         val startedIntent = shadowApp.nextStartedActivity
         assertNotNull(startedIntent)
         assertEquals("com.whatsapp", startedIntent.`package`)
-        assertEquals("https://wa.me/966548295936", startedIntent.dataString)
+        assertEquals("https://wa.me/966597030263", startedIntent.dataString)
     }
 
     @Test
