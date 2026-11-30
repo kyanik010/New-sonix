@@ -10,6 +10,7 @@ import com.liquidtv.app.domain.model.ExternalAudioChannel
  */
 object AudioSourceClassifier {
     private val diacritics = Regex("[\\u064B-\\u065F\\u0670]")
+    private val alefVariants = Regex("[أإآٱ]")
     private val separators = Regex("[^a-z0-9\\u0600-\\u06FF]+")
     private val firstDigits = Regex("""(\d+)""")
 
@@ -31,6 +32,10 @@ object AudioSourceClassifier {
 
     private val alwanPhrases = listOf("alwan", "al wan", "elwan", "الوان")
 
+    private val nonLivePhraseWords: List<List<String>> = nonLiveTerms.map(::toNormalizedWords)
+    private val beinPhraseWords: List<List<String>> = beinPhrases.map(::toNormalizedWords)
+    private val alwanPhraseWords: List<List<String>> = alwanPhrases.map(::toNormalizedWords)
+
     private val qualityLevels = listOf(
         0 to Regex("""(^| )sd( |$)"""),
         1 to Regex("""(^| )360p?( |$)"""),
@@ -47,7 +52,7 @@ object AudioSourceClassifier {
         if (value.isNullOrBlank()) return ""
         return value.trim()
             .replace(diacritics, "")
-            .replace(Regex("[أإآٱ]"), "ا")
+            .replace(alefVariants, "ا")
             .replace("ة", "ه")
             .replace("ى", "ي")
             .lowercase()
@@ -55,30 +60,69 @@ object AudioSourceClassifier {
             .trim()
     }
 
-    private fun hasPhrase(text: String, phrase: String): Boolean {
-        val normalizedPhrase = normalize(phrase)
-        val phraseWords = normalizedPhrase.split(' ').filter { it.isNotBlank() }
-        val textWords = text.split(' ').filter { it.isNotBlank() }
-        if (phraseWords.isEmpty() || textWords.size < phraseWords.size) return false
-        return textWords.windowed(size = phraseWords.size, partialWindows = false)
-            .any { it == phraseWords }
+    private fun toNormalizedWords(value: String): List<String> {
+        val normalized = normalize(value)
+        if (normalized.isEmpty()) return emptyList()
+        return splitNormalizedWords(normalized)
+    }
+
+    private fun splitNormalizedWords(normalizedText: String): List<String> {
+        if (normalizedText.isEmpty()) return emptyList()
+        val words = ArrayList<String>(8)
+        var start = 0
+        val len = normalizedText.length
+        while (start < len) {
+            while (start < len && normalizedText[start] == ' ') start++
+            if (start >= len) break
+            var end = start
+            while (end < len && normalizedText[end] != ' ') end++
+            words.add(normalizedText.substring(start, end))
+            start = end + 1
+        }
+        return words
+    }
+
+    private fun hasPhraseWords(textWords: List<String>, phraseWords: List<String>): Boolean {
+        val pSize = phraseWords.size
+        if (pSize == 0 || textWords.size < pSize) return false
+        val lastStart = textWords.size - pSize
+        for (i in 0..lastStart) {
+            var matched = true
+            for (j in 0 until pSize) {
+                if (textWords[i + j] != phraseWords[j]) {
+                    matched = false
+                    break
+                }
+            }
+            if (matched) return true
+        }
+        return false
+    }
+
+    internal fun joinNormalized(first: String, second: String): String = when {
+        first.isNotEmpty() && second.isNotEmpty() -> "$first $second"
+        first.isNotEmpty() -> first
+        else -> second
+    }
+
+    internal fun classifyNormalized(normalizedText: String): AudioChannelBrand {
+        if (normalizedText.isBlank()) return AudioChannelBrand.OTHER
+        val textWords = splitNormalizedWords(normalizedText)
+        if (textWords.isEmpty()) return AudioChannelBrand.OTHER
+
+        if (nonLivePhraseWords.any { hasPhraseWords(textWords, it) } || episodePattern.containsMatchIn(normalizedText)) {
+            return AudioChannelBrand.OTHER
+        }
+
+        if (beinPhraseWords.any { hasPhraseWords(textWords, it) }) return AudioChannelBrand.BEIN_SPORTS
+        if (alwanPhraseWords.any { hasPhraseWords(textWords, it) }) return AudioChannelBrand.ALWAN
+        return AudioChannelBrand.OTHER
     }
 
     fun classify(name: String?, categoryName: String? = null): AudioChannelBrand {
         val normalizedName = normalize(name)
         val normalizedCategory = normalize(categoryName)
-        val text = listOf(normalizedName, normalizedCategory)
-            .filter { it.isNotBlank() }
-            .joinToString(" ")
-        if (text.isBlank()) return AudioChannelBrand.OTHER
-
-        if (nonLiveTerms.any { hasPhrase(text, it) } || episodePattern.containsMatchIn(text)) {
-            return AudioChannelBrand.OTHER
-        }
-
-        if (beinPhrases.any { hasPhrase(text, it) }) return AudioChannelBrand.BEIN_SPORTS
-        if (alwanPhrases.any { hasPhrase(text, it) }) return AudioChannelBrand.ALWAN
-        return AudioChannelBrand.OTHER
+        return classifyNormalized(joinNormalized(normalizedName, normalizedCategory))
     }
 
     fun isAudioCandidate(name: String?, categoryName: String? = null): Boolean =
@@ -89,9 +133,21 @@ object AudioSourceClassifier {
      * secondary player disables video), then HD/FHD/UHD/4K/8K, unknown last (99).
      */
     fun qualityRank(name: String?, categoryName: String? = null): Int {
-        val text = normalize(listOf(name, categoryName).filterNotNull().joinToString(" "))
-        return qualityLevels.filter { (_, pattern) -> pattern.containsMatchIn(text) }
-            .maxOfOrNull { it.first } ?: 99
+        if (name.isNullOrBlank() && categoryName.isNullOrBlank()) return 99
+        val normalizedName = normalize(name)
+        val normalizedCategory = normalize(categoryName)
+        return qualityRankNormalized(joinNormalized(normalizedName, normalizedCategory))
+    }
+
+    internal fun qualityRankNormalized(normalizedText: String): Int {
+        if (normalizedText.isEmpty()) return 99
+        for (i in qualityLevels.lastIndex downTo 0) {
+            val (rank, pattern) = qualityLevels[i]
+            if (pattern.containsMatchIn(normalizedText)) {
+                return rank
+            }
+        }
+        return 99
     }
 
     fun qualityLabel(rank: Int): String = when (rank) {
@@ -107,21 +163,43 @@ object AudioSourceClassifier {
         else -> ""
     }
 
+    private class ChannelSortEntry(
+        val channel: ExternalAudioChannel,
+        val brandRank: Int,
+        val sortNumber: Int,
+        val normalizedName: String,
+    ) : Comparable<ChannelSortEntry> {
+        override fun compareTo(other: ChannelSortEntry): Int {
+            var cmp = brandRank.compareTo(other.brandRank)
+            if (cmp != 0) return cmp
+            cmp = channel.qualityRank.compareTo(other.channel.qualityRank)
+            if (cmp != 0) return cmp
+            cmp = sortNumber.compareTo(other.sortNumber)
+            if (cmp != 0) return cmp
+            return normalizedName.compareTo(other.normalizedName)
+        }
+    }
+
     fun sortChannels(channels: List<ExternalAudioChannel>): List<ExternalAudioChannel> {
-        return channels.sortedWith(
-            compareBy<ExternalAudioChannel>(
-                {
-                    when (it.brand) {
-                        AudioChannelBrand.BEIN_SPORTS -> 0
-                        AudioChannelBrand.ALWAN -> 1
-                        AudioChannelBrand.OTHER -> 2
-                    }
-                },
-                { it.qualityRank },
-                { extractSortNumber(it.name, it.number) },
-                { normalize(it.name) },
-            ),
-        )
+        if (channels.size <= 1) return channels.toList()
+        val entries = ArrayList<ChannelSortEntry>(channels.size)
+        for (channel in channels) {
+            val brandRank = when (channel.brand) {
+                AudioChannelBrand.BEIN_SPORTS -> 0
+                AudioChannelBrand.ALWAN -> 1
+                AudioChannelBrand.OTHER -> 2
+            }
+            entries.add(
+                ChannelSortEntry(
+                    channel = channel,
+                    brandRank = brandRank,
+                    sortNumber = extractSortNumber(channel.name, channel.number),
+                    normalizedName = normalize(channel.name),
+                ),
+            )
+        }
+        entries.sort()
+        return entries.map { it.channel }
     }
 
     fun filterChannels(

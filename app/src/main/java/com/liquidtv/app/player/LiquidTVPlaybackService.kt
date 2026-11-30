@@ -26,13 +26,14 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.liquidtv.app.MainActivity
 import com.liquidtv.app.di.NetworkModule
-import com.liquidtv.app.domain.model.UserPreferences
 import com.liquidtv.app.domain.repository.UserPreferencesRepository
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.util.concurrent.ConcurrentHashMap
@@ -237,15 +238,32 @@ class LiquidTVPlaybackService : MediaSessionService() {
         redirectedHostHeaders.clear()
     }
 
+    private data class PlaybackPreferencesSnapshot(
+        val connectionTimeout: Int,
+        val defaultQuality: String,
+        val subtitlesEnabled: Boolean,
+        val preferredSubtitleLanguage: String,
+    )
+
     private fun observePreferences() {
         serviceScope.launch {
-            userPreferencesRepository.userPreferences.collect { prefs ->
-                applyPreferences(prefs)
-            }
+            userPreferencesRepository.userPreferences
+                .map { prefs ->
+                    PlaybackPreferencesSnapshot(
+                        connectionTimeout = prefs.connectionTimeout,
+                        defaultQuality = prefs.defaultQuality,
+                        subtitlesEnabled = prefs.subtitlesEnabled,
+                        preferredSubtitleLanguage = prefs.preferredSubtitleLanguage,
+                    )
+                }
+                .distinctUntilChanged()
+                .collect { snapshot ->
+                    applyPreferences(snapshot)
+                }
         }
     }
 
-    private fun applyPreferences(prefs: UserPreferences) {
+    private fun applyPreferences(prefs: PlaybackPreferencesSnapshot) {
         dynamicTimeoutMs = (prefs.connectionTimeout.coerceIn(5, 60) * 1_000)
         val currentPlayer = player ?: return
 
@@ -265,7 +283,10 @@ class LiquidTVPlaybackService : MediaSessionService() {
             builder.setPreferredTextLanguages()
         }
 
-        currentPlayer.trackSelectionParameters = builder.build()
+        val updated = builder.build()
+        if (currentPlayer.trackSelectionParameters != updated) {
+            currentPlayer.trackSelectionParameters = updated
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
@@ -288,6 +309,7 @@ class LiquidTVPlaybackService : MediaSessionService() {
         player = null
         streamHeadersByUri.clear()
         streamHeadersByHost.clear()
+        redirectedHostHeaders.clear()
         super.onDestroy()
     }
 }

@@ -148,7 +148,8 @@ class Media3ExternalAudioController @Inject constructor(
     private var stabilityResetRunnable: Runnable? = null
     private var holdResumeRunnable: Runnable? = null
 
-    private data class AudioStreamCandidate(
+    @VisibleForTesting
+    internal data class AudioStreamCandidate(
         val url: String,
         val explicitExtension: String?,
         val forceAutoSniff: Boolean = false,
@@ -698,6 +699,10 @@ class Media3ExternalAudioController @Inject constructor(
         }
     }
 
+    @VisibleForTesting
+    internal fun buildAudioCandidatesForTesting(channel: ExternalAudioChannel): List<AudioStreamCandidate> =
+        buildAudioCandidates(channel)
+
     private fun buildAudioCandidates(channel: ExternalAudioChannel): MutableList<AudioStreamCandidate> {
         val list = mutableListOf<AudioStreamCandidate>()
         val seen = HashSet<String>()
@@ -719,17 +724,30 @@ class Media3ExternalAudioController @Inject constructor(
             addCandidate(cleanUrl, null, autoSniff = true)
         }
 
-        val lower = cleanUrl.lowercase()
+        val queryIdx = cleanUrl.indexOf('?')
+        val fragIdx = cleanUrl.indexOf('#')
+        val suffixStart = when {
+            queryIdx >= 0 && fragIdx >= 0 -> minOf(queryIdx, fragIdx)
+            queryIdx >= 0 -> queryIdx
+            fragIdx >= 0 -> fragIdx
+            else -> cleanUrl.length
+        }
+        val basePart = cleanUrl.substring(0, suffixStart)
+        val suffix = cleanUrl.substring(suffixStart)
+        val schemeEnd = basePart.indexOf("://")
+        val pathStart = if (schemeEnd >= 0) basePart.indexOf('/', schemeEnd + 3) else basePart.indexOf('/')
+        val pathOnly = if (pathStart >= 0) basePart.substring(pathStart) else ""
+
         when {
-            lower.endsWith(".m3u8") -> {
-                val base = cleanUrl.dropLast(5)
-                addCandidate("$base.ts", "ts", autoSniff = false)
-                addCandidate(base, null, autoSniff = true)
+            pathOnly.endsWith(".m3u8", ignoreCase = true) -> {
+                val base = basePart.dropLast(5)
+                addCandidate("$base.ts$suffix", "ts", autoSniff = false)
+                addCandidate("$base$suffix", null, autoSniff = true)
             }
-            lower.endsWith(".ts") -> {
-                val base = cleanUrl.dropLast(3)
-                addCandidate("$base.m3u8", "m3u8", autoSniff = false)
-                addCandidate(base, null, autoSniff = true)
+            pathOnly.endsWith(".ts", ignoreCase = true) -> {
+                val base = basePart.dropLast(3)
+                addCandidate("$base.m3u8$suffix", "m3u8", autoSniff = false)
+                addCandidate("$base$suffix", null, autoSniff = true)
             }
         }
         return list
@@ -755,25 +773,9 @@ class Media3ExternalAudioController @Inject constructor(
             .build()
     }
 
-    private fun detectAudioStreamMimeType(url: String, extensionHint: String?): String? {
-        val cleanExt = extensionHint?.trim()?.lowercase()?.removePrefix(".")
-        val path = runCatching { Uri.parse(url).path?.lowercase().orEmpty() }.getOrDefault("")
-        return when {
-            cleanExt == "m3u8" || path.endsWith(".m3u8") || url.contains(".m3u8", true) ->
-                MimeTypes.APPLICATION_M3U8
-            cleanExt == "mpd" || path.endsWith(".mpd") || url.contains(".mpd", true) ->
-                MimeTypes.APPLICATION_MPD
-            cleanExt == "ism" || path.endsWith(".ism") || path.endsWith(".isml") ->
-                MimeTypes.APPLICATION_SS
-            cleanExt == "ts" || cleanExt == "mpegts" || path.endsWith(".ts") ->
-                MimeTypes.VIDEO_MP2T
-            cleanExt == "aac" || path.endsWith(".aac") ->
-                MimeTypes.AUDIO_AAC
-            cleanExt == "mp3" || path.endsWith(".mp3") ->
-                MimeTypes.AUDIO_MPEG
-            else -> null
-        }
-    }
+    @VisibleForTesting
+    internal fun detectAudioStreamMimeType(url: String, extensionHint: String?): String? =
+        PlayerMediaHelper.detectMimeType(url, extensionHint)
 
     private fun seekPlayerVod(activePlayer: ExoPlayer, targetMs: Long) {
         val clampedTarget = targetMs.coerceAtLeast(0L)
@@ -782,7 +784,7 @@ class Media3ExternalAudioController @Inject constructor(
     }
 
     private fun applyLiveAdjustment(activePlayer: ExoPlayer) {
-        val windowStart = if (activePlayer.currentTimeline.isEmpty) 0L else 0L
+        val windowStart = 0L
         val duration = activePlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: 0L
         val adjustment = ExternalAudioSyncPolicy.computeLiveDeltaAdjustment(
             desiredOffsetMs = desiredOffsetMs,

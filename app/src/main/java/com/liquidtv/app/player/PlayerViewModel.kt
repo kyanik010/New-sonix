@@ -1539,6 +1539,7 @@ class PlayerViewModel @Inject constructor(
         progressJob?.cancel()
         subtitleSyncJob?.cancel()
         epgJob?.cancel()
+        externalAudioCatalogJob?.cancel()
         detachExternalAudio()
         externalAudioController.release()
         persistResumePosition()

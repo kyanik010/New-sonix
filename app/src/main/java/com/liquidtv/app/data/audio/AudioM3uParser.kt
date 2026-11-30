@@ -12,6 +12,10 @@ import java.net.URL
 object AudioM3uParser {
     const val MAX_M3U_BYTES: Long = 128L * 1024L * 1024L
     const val MAX_M3U_CHARS: Int = 128 * 1024 * 1024
+    private val CONTAINER_EXTENSION_REGEX = Regex("[a-z0-9]{1,8}")
+    private val ATTR_GROUP_TITLE = Regex("""(?:^|\s)group-title="([^"]*)"""", RegexOption.IGNORE_CASE)
+    private val ATTR_TVG_NAME = Regex("""(?:^|\s)tvg-name="([^"]*)"""", RegexOption.IGNORE_CASE)
+    private val ATTR_TVG_CHNO = Regex("""(?:^|\s)tvg-chno="([^"]*)"""", RegexOption.IGNORE_CASE)
     private val ATTRIBUTE_REGEX_CACHE = HashMap<String, Regex>()
 
     fun parse(
@@ -22,6 +26,7 @@ object AudioM3uParser {
         val rawChannels = mutableListOf<ExternalAudioChannel>()
         val seenUrls = HashSet<String>()
         val validatedHosts = HashSet<String>()
+        val blockedHosts = HashSet<String>()
         val base = runCatching { URL(baseUrl) }.getOrNull()
 
         var pendingInfo: String? = null
@@ -88,7 +93,10 @@ object AudioM3uParser {
                                 ""
                             }
                         }
-                        val brand = AudioSourceClassifier.classify(name, group)
+                        val normalizedName = AudioSourceClassifier.normalize(name)
+                        val normalizedGroup = AudioSourceClassifier.normalize(group)
+                        val normalizedCombined = AudioSourceClassifier.joinNormalized(normalizedName, normalizedGroup)
+                        val brand = AudioSourceClassifier.classifyNormalized(normalizedCombined)
 
                         if (brand != AudioChannelBrand.OTHER) {
                             val resolved = resolveUrl(base, baseUrl, line)
@@ -98,14 +106,21 @@ object AudioM3uParser {
                                 !uri.host.isNullOrBlank()
                             ) {
                                 val hostKey = uri.host.lowercase()
-                                val hostSafe = if (validatedHosts.contains(hostKey)) {
-                                    true
-                                } else {
-                                    val ok = runCatching {
-                                        AudioNetworkSecurityValidator.assertSafeUrl(resolved, dnsResolver)
-                                    }.isSuccess
-                                    if (ok) validatedHosts.add(hostKey)
-                                    ok
+                                val hostSafe = when {
+                                    validatedHosts.contains(hostKey) -> true
+                                    blockedHosts.contains(hostKey) -> false
+                                    else -> {
+                                        try {
+                                            AudioNetworkSecurityValidator.assertSafeUrl(resolved, dnsResolver)
+                                            validatedHosts.add(hostKey)
+                                            true
+                                        } catch (_: SecurityException) {
+                                            blockedHosts.add(hostKey)
+                                            false
+                                        } catch (_: Exception) {
+                                            false
+                                        }
+                                    }
                                 }
                                 if (hostSafe && seenUrls.add(resolved)) {
                                     channelNumber++
@@ -115,9 +130,13 @@ object AudioM3uParser {
                                         channelNumber.toString()
                                     }
                                     val cleanName = name.ifBlank { "قناة صوتية $channelNumber" }
-                                    val qRank = AudioSourceClassifier.qualityRank(cleanName, group)
+                                    val qRank = if (name.isNotBlank()) {
+                                        AudioSourceClassifier.qualityRankNormalized(normalizedCombined)
+                                    } else {
+                                        AudioSourceClassifier.qualityRank(cleanName, group)
+                                    }
                                     val extension = uri.path.substringAfterLast('.', "").lowercase()
-                                        .takeIf { it.matches(Regex("[a-z0-9]{1,8}")) && it != "php" && it != "asp" }
+                                        .takeIf { it.matches(CONTAINER_EXTENSION_REGEX) && it != "php" && it != "asp" }
                                         .orEmpty()
                                     rawChannels += ExternalAudioChannel(
                                         id = resolved,
@@ -171,9 +190,14 @@ object AudioM3uParser {
     }
 
     private fun extractAttribute(line: String, name: String): String {
-        val regex = synchronized(ATTRIBUTE_REGEX_CACHE) {
-            ATTRIBUTE_REGEX_CACHE.getOrPut(name.lowercase()) {
-                Regex("""(?:^|\s)${Regex.escape(name)}="([^"]*)"""", RegexOption.IGNORE_CASE)
+        val regex = when {
+            name.equals("group-title", ignoreCase = true) -> ATTR_GROUP_TITLE
+            name.equals("tvg-name", ignoreCase = true) -> ATTR_TVG_NAME
+            name.equals("tvg-chno", ignoreCase = true) -> ATTR_TVG_CHNO
+            else -> synchronized(ATTRIBUTE_REGEX_CACHE) {
+                ATTRIBUTE_REGEX_CACHE.getOrPut(name.lowercase()) {
+                    Regex("""(?:^|\s)${Regex.escape(name)}="([^"]*)"""", RegexOption.IGNORE_CASE)
+                }
             }
         }
         return regex.find(line)?.groupValues?.getOrNull(1)?.trim().orEmpty()

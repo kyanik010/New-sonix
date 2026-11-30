@@ -96,6 +96,28 @@ private data class InFlightSync(
     val listeners: CopyOnWriteArrayList<(ExternalAudioSyncStage) -> Unit>,
 )
 
+internal interface CatalogCacheFileOps {
+    fun writeBytesSync(file: File, bytes: ByteArray)
+    fun osRename(from: File, to: File)
+    fun fileRename(from: File, to: File): Boolean
+}
+
+private object DefaultCatalogCacheFileOps : CatalogCacheFileOps {
+    override fun writeBytesSync(file: File, bytes: ByteArray) {
+        FileOutputStream(file).use { output ->
+            output.write(bytes)
+            output.flush()
+            output.fd.sync()
+        }
+    }
+
+    override fun osRename(from: File, to: File) {
+        android.system.Os.rename(from.absolutePath, to.absolutePath)
+    }
+
+    override fun fileRename(from: File, to: File): Boolean = from.renameTo(to)
+}
+
 @Singleton
 class DefaultExternalAudioCatalogRepository internal constructor(
     private val context: Context,
@@ -107,6 +129,7 @@ class DefaultExternalAudioCatalogRepository internal constructor(
     private val m3uConnectTimeoutMs: Int,
     private val m3uReadTimeoutMs: Int,
     private val clockMs: () -> Long,
+    private val cacheFileOps: CatalogCacheFileOps = DefaultCatalogCacheFileOps,
 ) : ExternalAudioCatalogRepository {
 
     @Inject
@@ -125,6 +148,7 @@ class DefaultExternalAudioCatalogRepository internal constructor(
         m3uConnectTimeoutMs = DEFAULT_M3U_CONNECT_TIMEOUT_MS,
         m3uReadTimeoutMs = DEFAULT_M3U_READ_TIMEOUT_MS,
         clockMs = { System.currentTimeMillis() },
+        cacheFileOps = DefaultCatalogCacheFileOps,
     )
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -516,28 +540,25 @@ class DefaultExternalAudioCatalogRepository internal constructor(
 
     private fun validateDestinationSecurity(urlString: String, parsed: URL) {
         val host = parsed.host?.removePrefix("[")?.removeSuffix("]")?.lowercase().orEmpty()
+        var capturedDnsFailure: UnknownHostException? = null
+        val singleShotDns: (String) -> Array<InetAddress> = { resolvedHost ->
+            try {
+                dnsResolver(resolvedHost)
+            } catch (e: UnknownHostException) {
+                if (resolvedHost == host && !isIpLiteral(host)) {
+                    capturedDnsFailure = e
+                }
+                throw e
+            }
+        }
         try {
-            AudioNetworkSecurityValidator.assertSafeUrl(urlString, dnsResolver)
+            AudioNetworkSecurityValidator.assertSafeUrl(urlString, singleShotDns)
         } catch (e: SecurityException) {
             throw AudioCatalogSyncException.RedirectFailure(e.message ?: "تم رفض عنوان غير آمن", e)
         } catch (e: IllegalArgumentException) {
             throw AudioCatalogSyncException.RedirectFailure(e.message ?: "عنوان الرابط غير صالح", e)
         }
-
-        // Explicitly catch DNS failure separately for the M3U playlist host itself
-        // unless host is an IP literal.
-        if (host.isNotBlank() && !isIpLiteral(host)) {
-            val addresses = try {
-                dnsResolver(host)
-            } catch (e: UnknownHostException) {
-                throw AudioCatalogSyncException.DnsFailure(e)
-            } catch (_: Exception) {
-                null
-            }
-            if (addresses != null && addresses.any { AudioNetworkSecurityValidator.isBlockedAddress(it) }) {
-                throw AudioCatalogSyncException.RedirectFailure("تم حظر الاتصال بعنوان محلي أو غير آمن")
-            }
-        }
+        capturedDnsFailure?.let { throw AudioCatalogSyncException.DnsFailure(it) }
     }
 
     private fun isIpLiteral(host: String): Boolean {
@@ -598,26 +619,72 @@ class DefaultExternalAudioCatalogRepository internal constructor(
             throw IllegalStateException("تعذر إنشاء مجلد ذاكرة الصوت")
         }
         val plaintext = json.encodeToString(envelope)
-        val encrypted = credentialCrypto.encrypt(plaintext)
+        val encryptedBytes = credentialCrypto.encrypt(plaintext).toByteArray(Charsets.UTF_8)
         val tempFile = File(parent, "${file.name}.tmp")
+        val backupFile = File(parent, "${file.name}.bak")
+        if (tempFile.exists()) {
+            tempFile.delete()
+        }
         try {
-            FileOutputStream(tempFile).use { output ->
-                output.write(encrypted.toByteArray(Charsets.UTF_8))
-                output.fd.sync()
+            cacheFileOps.writeBytesSync(tempFile, encryptedBytes)
+            val expectedSize = encryptedBytes.size.toLong()
+            if (!tempFile.isFile || tempFile.length() != expectedSize) {
+                throw IOException("تعذر التحقق من اكتمال ملف ذاكرة الصوت المؤقت")
             }
+
             val renamedByOs = runCatching {
-                android.system.Os.rename(tempFile.absolutePath, file.absolutePath)
-                file.isFile && !tempFile.exists()
+                cacheFileOps.osRename(tempFile, file)
+                file.isFile && file.length() == expectedSize && !tempFile.exists()
             }.getOrDefault(false)
-            if (!renamedByOs) {
-                if (file.exists()) file.delete()
-                if (!tempFile.renameTo(file)) {
+
+            if (renamedByOs) {
+                if (backupFile.exists()) backupFile.delete()
+                return
+            }
+
+            if (!file.exists()) {
+                if (!cacheFileOps.fileRename(tempFile, file) ||
+                    !file.isFile ||
+                    file.length() != expectedSize
+                ) {
                     throw IllegalStateException("تعذر حفظ ذاكرة الصوت بشكل ذري")
                 }
+                return
+            }
+
+            if (backupFile.exists() && !backupFile.delete()) {
+                throw IllegalStateException("تعذر تجهيز النسخة الاحتياطية المؤقتة لذاكرة الصوت")
+            }
+            if (!cacheFileOps.fileRename(file, backupFile)) {
+                throw IllegalStateException("تعذر نقل ذاكرة الصوت السابقة إلى النسخة الاحتياطية")
+            }
+
+            val replaced = runCatching {
+                cacheFileOps.fileRename(tempFile, file) &&
+                    file.isFile &&
+                    file.length() == expectedSize
+            }.getOrDefault(false)
+
+            if (!replaced) {
+                if (file.exists()) file.delete()
+                if (backupFile.exists()) {
+                    cacheFileOps.fileRename(backupFile, file)
+                }
+                throw IllegalStateException("تعذر استبدال ذاكرة الصوت بشكل آمن")
+            }
+
+            if (backupFile.exists()) {
+                backupFile.delete()
             }
         } catch (e: Exception) {
-            tempFile.delete()
+            if (!file.exists() && backupFile.exists()) {
+                runCatching { cacheFileOps.fileRename(backupFile, file) }
+            }
             throw e
+        } finally {
+            if (tempFile.exists()) {
+                runCatching { tempFile.delete() }
+            }
         }
     }
 
