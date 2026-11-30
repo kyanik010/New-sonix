@@ -77,8 +77,8 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 
-private const val WHATSAPP_DISPLAY_NUMBER = "+966548295936"
-private const val WHATSAPP_SUPPORT_URL = "https://wa.me/966548295936"
+private const val WHATSAPP_DISPLAY_NUMBER = "+966597030263"
+private const val WHATSAPP_SUPPORT_URL = "https://wa.me/966597030263"
 private val WHATSAPP_GREEN = Color(0xFF25D366)
 
 @Composable
