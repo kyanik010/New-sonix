@@ -434,10 +434,10 @@ class Media3ExternalAudioController @Inject constructor(
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                /* minBufferMs = */ 10_000,
+                /* minBufferMs = */ 20_000,
                 /* maxBufferMs = */ 35_000,
-                /* bufferForPlaybackMs = */ 2_500,
-                /* bufferForPlaybackAfterRebufferMs = */ 2_500,
+                /* bufferForPlaybackMs = */ 1_000,
+                /* bufferForPlaybackAfterRebufferMs = */ 1_000,
             )
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
