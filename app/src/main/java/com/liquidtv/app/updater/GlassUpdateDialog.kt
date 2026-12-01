@@ -307,12 +307,14 @@ private fun DownloadingContent(
                 color = colors.textSecondary,
             )
 
-            DialogButton(
-                text = "إلغاء",
-                isPrimary = false,
-                onClick = onCancel,
-                modifier = Modifier.fillMaxWidth(0.55f),
-            )
+            if (!state.isMandatory) {
+                DialogButton(
+                    text = "إلغاء",
+                    isPrimary = false,
+                    onClick = onCancel,
+                    modifier = Modifier.fillMaxWidth(0.55f),
+                )
+            }
         }
     }
 }

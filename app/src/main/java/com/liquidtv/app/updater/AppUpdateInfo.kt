@@ -31,6 +31,7 @@ sealed interface UpdateState {
         val progress: Float,
         val downloadedBytes: Long,
         val totalBytes: Long,
+        val isMandatory: Boolean = false,
     ) : UpdateState
     data class ReadyToInstall(val apkPath: String) : UpdateState
     data class Error(val message: String) : UpdateState
