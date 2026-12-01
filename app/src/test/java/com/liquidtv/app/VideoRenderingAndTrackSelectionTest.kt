@@ -145,8 +145,19 @@ class VideoRenderingAndTrackSelectionTest {
                     if (listener === args?.get(0)) listener = null
                     Unit
                 }
+                "stop" -> {
+                    playbackState = Player.STATE_IDLE
+                    isPlayingValue = false
+                    currentTracksValue = Tracks.EMPTY
+                    Unit
+                }
+                "prepare" -> {
+                    playbackState = Player.STATE_BUFFERING
+                    Unit
+                }
                 "setMediaItem" -> {
                     submittedItems += args?.get(0) as MediaItem
+                    currentTracksValue = Tracks.EMPTY
                     Unit
                 }
                 "setPlayWhenReady" -> {
