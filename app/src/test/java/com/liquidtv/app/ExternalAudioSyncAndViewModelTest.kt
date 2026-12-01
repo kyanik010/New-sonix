@@ -268,6 +268,7 @@ class ExternalAudioSyncAndViewModelTest {
             viewModel.loadItem("ch-1", MediaType.LIVE)
             delay(50)
             primaryCommands.clear()
+            assertEquals("External player must stay uninitialized during video startup", 0, fakeAudioCtrl.sessionStartCount)
 
             // Separate panel M3U: matching hostname alone must NOT trigger a shared-account warning.
             viewModel.openExternalAudioSheet()
@@ -276,6 +277,7 @@ class ExternalAudioSyncAndViewModelTest {
 
             viewModel.selectExternalAudioChannel(extChannels[0])
             delay(50)
+            assertEquals("External player initializes only after explicit audio selection", 1, fakeAudioCtrl.sessionStartCount)
             assertNull(viewModel.state.value.externalAudio.connectionLimitWarning)
             assertEquals(1.0f, primaryVolume, 0.001f)
             assertTrue("Primary player must NEVER reload during external audio activation", primaryCommands.isEmpty())
@@ -302,7 +304,7 @@ class ExternalAudioSyncAndViewModelTest {
             assertFalse(viewModel.state.value.externalAudio.isAttached)
             assertEquals(1.0f, primaryVolume, 0.001f)
             assertTrue(fakeAudioCtrl.detachedCount >= 1)
-            assertEquals(2, fakeAudioCtrl.sessionStartCount)
+            assertEquals("Switching video channels must not initialize the external player", 1, fakeAudioCtrl.sessionStartCount)
         } finally {
             vmStore.clear()
             assertEquals(1, fakeAudioCtrl.releaseCount)
