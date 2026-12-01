@@ -209,12 +209,24 @@ object PlayerMediaHelper {
         findCause<HttpDataSource.InvalidResponseCodeException>(error)?.responseCode
 
     fun shouldTryAlternateCandidate(error: PlaybackException): Boolean {
-        val code = extractHttpStatusCode(error)
-        if (code != null) {
-            return code !in setOf(401, 451)
+        if (error.errorCode == PlaybackException.ERROR_CODE_DRM_CONTENT_ERROR ||
+            error.errorCode == PlaybackException.ERROR_CODE_DRM_LICENSE_ACQUISITION_FAILED
+        ) {
+            return false
         }
-        return error.errorCode != PlaybackException.ERROR_CODE_DRM_CONTENT_ERROR &&
-            error.errorCode != PlaybackException.ERROR_CODE_DRM_LICENSE_ACQUISITION_FAILED
+
+        // Network timeouts and connection failures are not format failures.
+        // Keep alternate-candidate attempts for HTTP responses where another
+        // endpoint/format or a compatible request header may actually help.
+        val httpCode = extractHttpStatusCode(error)
+        if (httpCode != null) {
+            return httpCode in setOf(400, 403, 404, 405, 406, 410, 415)
+        }
+
+        return findCause<UnrecognizedInputFormatException>(error) != null ||
+            error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+            error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED ||
+            error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
     }
 
     fun describeRootCause(error: PlaybackException): String {
