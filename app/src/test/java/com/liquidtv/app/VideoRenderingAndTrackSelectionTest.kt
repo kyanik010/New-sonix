@@ -407,20 +407,23 @@ class VideoRenderingAndTrackSelectionTest {
                 emitFirstFrame = false,
             )
             delay(50)
-            // Keep failing alternate candidates with permanent format error so fallback exhausts
-            repeat(8) {
-                if (harnessB.submittedItems.size > 1 && !vmB.state.value.isError) {
-                    val lastCount = harnessB.submittedItems.size
-                    harnessB.listener?.onPlayerError(
-                        PlaybackException(
-                            "Unsupported alternate",
-                            null,
-                            PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
-                        ),
-                    )
-                    delay(30)
-                    if (harnessB.submittedItems.size == lastCount) return@repeat
-                }
+            // Keep failing only the alternate candidates until ViewModel restores the working Candidate 0 (.ts)
+            for (step in 0 until 8) {
+                val current = harnessB.submittedItems.lastOrNull() ?: break
+                val restoredPrimary = harnessB.submittedItems.size > 2 &&
+                    current.localConfiguration?.uri.toString().endsWith("/445.ts") &&
+                    current.localConfiguration?.mimeType == MimeTypes.VIDEO_MP2T
+                if (restoredPrimary || vmB.state.value.isError) break
+                val lastCount = harnessB.submittedItems.size
+                harnessB.listener?.onPlayerError(
+                    PlaybackException(
+                        "Unsupported alternate",
+                        null,
+                        PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+                    ),
+                )
+                delay(30)
+                if (harnessB.submittedItems.size == lastCount) break
             }
             // Restored back to working Candidate 0 (.ts with audio) cleanly with no error overlay
             val lastSubmitted = harnessB.submittedItems.last()
