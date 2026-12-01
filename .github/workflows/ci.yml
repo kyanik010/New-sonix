@@ -58,29 +58,8 @@ jobs:
       - name: Run Android Lint
         run: ./gradlew lintDebug --stacktrace
 
-      - name: Build Debug APK (back8)
+      - name: Build Signed Release APK (back8)
         if: github.ref_name == 'back8'
-        run: |
-          set -euo pipefail
-          ./gradlew assembleDebug --stacktrace
-          test -s app/build/outputs/apk/debug/app-debug.apk
-          BUILD_TOOLS="$(find "${ANDROID_HOME}/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n1)"
-          test -x "$BUILD_TOOLS/apksigner"
-          test -x "$BUILD_TOOLS/aapt"
-          "$BUILD_TOOLS/apksigner" verify --verbose app/build/outputs/apk/debug/app-debug.apk
-          "$BUILD_TOOLS/aapt" dump badging app/build/outputs/apk/debug/app-debug.apk | grep -F "package: name='com.liquidtv.app'"
-          sha256sum app/build/outputs/apk/debug/app-debug.apk
-
-      - name: Upload Debug APK artifact (back8)
-        if: success() && github.ref_name == 'back8'
-        uses: actions/upload-artifact@v4
-        with:
-          name: sonix-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-
-      - name: Build Signed Release APK
-        if: github.ref_name != 'back8'
         id: release-signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -96,7 +75,8 @@ jobs:
           echo "$KEYSTORE_BASE64" | base64 --decode > my-upload-key.jks
           test -s my-upload-key.jks
           ./gradlew assembleRelease --stacktrace
-          test -s app/build/outputs/apk/release/app-release.apk
+          APK="app/build/outputs/apk/release/app-release.apk"
+          test -s "$APK"
           echo "signed=true" >> "$GITHUB_OUTPUT"
 
       - name: Verify signed APK signature and package identity
