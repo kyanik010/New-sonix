@@ -677,6 +677,464 @@ class FeaturedHeroSelectionAndUiTest {
         composeRule.onNodeWithTag("hero_watch_button").performClick()
         assertEquals(listOf("sr-prime"), clickedSeries)
     }
+
+    @Test
+    fun `HeroPanel keeps fixed 220dp cinematic height and full-bleed backdrop for Movie with real metadata and focus stability`() {
+        val localBackdropUri = "android.resource://${context.packageName}/${R.drawable.liquid_logo_horizontal}"
+        val movie = Channel(
+            id = "mv-full-backdrop",
+            subscriptionId = "sub-mv-fb",
+            name = "رحلة إلى أفق المجرة البعيدة في عرض سينمائي طويل جداً لاختبار الحد الأقصى لسطرين فقط 4K",
+            streamUrl = "http://test/movie_fb.mp4",
+            logoUrl = localBackdropUri,
+            groupTitle = "Netflix 4K",
+            mediaType = MediaType.MOVIE,
+            releaseYear = "2025",
+            rating = "8.9",
+            plot = "وصف تفصيلي طويل لفيلم سينمائي يدور حول استكشاف الكواكب البعيدة والمهام المستحيلة في الفضاء العميق مع طاقم دولي متكامل.",
+        )
+        val vm = trackVm(
+            HomeViewModel(
+                ConfigurableHeroChannelRepo(movies = listOf(movie)),
+                ConfigurableSubRepo(subId = "sub-mv-fb"),
+                prefs,
+            ),
+        )
+
+        composeUsed = true
+        composeRule.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                LiquidTVTheme {
+                    Box(Modifier.width(1280.dp).height(720.dp)) {
+                        HomeScreen(
+                            viewModel = vm,
+                            onChannelClick = { _, _ -> },
+                            onCategoryClick = {},
+                            onSeriesClick = {},
+                            onSearchClick = {},
+                            onSubscriptionsClick = {},
+                        )
+                    }
+                }
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodes(hasTestTag("hero_panel")).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        val panelBounds = composeRule.onNodeWithTag("hero_panel").getUnclippedBoundsInRoot()
+        val backdropBounds = composeRule.onNodeWithTag("hero_backdrop_image").getUnclippedBoundsInRoot()
+        val titleBounds = composeRule.onNodeWithTag("hero_title").getUnclippedBoundsInRoot()
+        val descBounds = composeRule.onNodeWithTag("hero_description").getUnclippedBoundsInRoot()
+        val watchBounds = composeRule.onNodeWithTag("hero_watch_button").getUnclippedBoundsInRoot()
+        val favBounds = composeRule.onNodeWithTag("hero_favorite_button").getUnclippedBoundsInRoot()
+
+        val panelHeightDp = panelBounds.bottom.value - panelBounds.top.value
+        assertEquals("Wide HeroPanel height must be fixed at 220dp", 220f, panelHeightDp, 1.5f)
+        assertTrue("Wide HeroPanel height must stay <= 240dp", panelHeightDp <= 240f)
+
+        // Full-backdrop fills the entire card bounds
+        assertTrue(
+            "Backdrop image must span the entire HeroPanel width and height",
+            backdropBounds.left.value <= panelBounds.left.value + 1f &&
+                backdropBounds.right.value >= panelBounds.right.value - 1f &&
+                backdropBounds.top.value <= panelBounds.top.value + 1f &&
+                backdropBounds.bottom.value >= panelBounds.bottom.value - 1f,
+        )
+
+        // Movie must NOT render an enclosed Live logo box
+        assertTrue(
+            "Movie hero must keep backdrop unobstructed without Live logo box",
+            composeRule.onAllNodes(hasTestTag("hero_logo_box")).fetchSemanticsNodes().isEmpty(),
+        )
+
+        // Real metadata present
+        composeRule.onNode(hasText("4K") and hasAnyAncestor(hasTestTag("hero_panel"))).assertIsDisplayed()
+        composeRule.onNode(hasText("2025") and hasAnyAncestor(hasTestTag("hero_panel"))).assertIsDisplayed()
+        composeRule.onNode(hasText("★ 8.9") and hasAnyAncestor(hasTestTag("hero_panel"))).assertIsDisplayed()
+        composeRule.onNodeWithTag("hero_description").assertIsDisplayed()
+
+        // Visually LEFT info + non-overlapping side-by-side buttons
+        assertTrue("Info title must sit within visually left 66% zone", titleBounds.right.value <= panelBounds.left.value + (panelBounds.right.value - panelBounds.left.value) * 0.68f)
+        assertTrue("Action buttons must sit below description without overlap", watchBounds.top.value >= descBounds.bottom.value)
+        assertTrue("Watch and favorite buttons must stay side by side", kotlin.math.abs(watchBounds.top.value - favBounds.top.value) < 8f)
+        assertTrue("Buttons must remain completely inside HeroPanel", watchBounds.bottom.value <= panelBounds.bottom.value && favBounds.bottom.value <= panelBounds.bottom.value)
+
+        // Focus check without any height jump
+        composeRule.onNodeWithTag("hero_watch_button").assertIsFocused()
+        val afterFocusBounds = composeRule.onNodeWithTag("hero_panel").getUnclippedBoundsInRoot()
+        assertEquals(panelHeightDp, afterFocusBounds.bottom.value - afterFocusBounds.top.value, 0.5f)
+    }
+
+    @Test
+    fun `HeroPanel keeps fixed 220dp height and full-bleed backdrop for Series with coverUrl`() {
+        val localBackdropUri = "android.resource://${context.packageName}/${R.drawable.liquid_logo_horizontal}"
+        val series = SeriesItem(
+            id = "sr-backdrop",
+            subscriptionId = "sub-sr-fb",
+            externalSeriesId = "777",
+            name = "مسلسل الدراما الملحمي 4K",
+            categoryName = "Netflix Originals",
+            coverUrl = localBackdropUri,
+            releaseDate = "2024-09-12",
+            rating = "9.3",
+            plot = "حكاية مشوقة تمتد عبر مواسم متعددة وتكشف أسرار المدينة القديمة.",
+        )
+        val vm = trackVm(
+            HomeViewModel(
+                ConfigurableHeroChannelRepo(series = listOf(series)),
+                ConfigurableSubRepo(subId = "sub-sr-fb"),
+                prefs,
+            ),
+        )
+
+        composeUsed = true
+        composeRule.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                LiquidTVTheme {
+                    Box(Modifier.width(1280.dp).height(720.dp)) {
+                        HomeScreen(
+                            viewModel = vm,
+                            onChannelClick = { _, _ -> },
+                            onCategoryClick = {},
+                            onSeriesClick = {},
+                            onSearchClick = {},
+                            onSubscriptionsClick = {},
+                        )
+                    }
+                }
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodes(hasTestTag("hero_panel")).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        val panelBounds = composeRule.onNodeWithTag("hero_panel").getUnclippedBoundsInRoot()
+        val backdropBounds = composeRule.onNodeWithTag("hero_backdrop_image").getUnclippedBoundsInRoot()
+        assertEquals(220f, panelBounds.bottom.value - panelBounds.top.value, 1.5f)
+        assertTrue(
+            backdropBounds.left.value <= panelBounds.left.value + 1f &&
+                backdropBounds.right.value >= panelBounds.right.value - 1f,
+        )
+        composeRule.onNode(hasText("مسلسل") and hasAnyAncestor(hasTestTag("hero_media_badge"))).assertIsDisplayed()
+        composeRule.onNode(hasText("2024") and hasAnyAncestor(hasTestTag("hero_panel"))).assertIsDisplayed()
+        composeRule.onNode(hasText("★ 9.3") and hasAnyAncestor(hasTestTag("hero_panel"))).assertIsDisplayed()
+        composeRule.onNodeWithTag("hero_description").assertIsDisplayed()
+        assertTrue(composeRule.onAllNodes(hasTestTag("hero_logo_box")).fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun `HeroPanel falls back gracefully on broken backdrop URL without shifting 220dp height or hiding actions`() {
+        val brokenMovie = Channel(
+            id = "mv-broken-backdrop",
+            subscriptionId = "sub-broken",
+            name = "فيلم اختبار فشل الصورة",
+            streamUrl = "http://test/broken.mp4",
+            logoUrl = "https://invalid.example.invalid/broken_poster.jpg",
+            groupTitle = "Netflix",
+            mediaType = MediaType.MOVIE,
+            plot = "وصف مختصر يظهر فوق الخلفية البديلة المتدرجة.",
+        )
+        val vm = trackVm(
+            HomeViewModel(
+                ConfigurableHeroChannelRepo(movies = listOf(brokenMovie)),
+                ConfigurableSubRepo(subId = "sub-broken"),
+                prefs,
+            ),
+        )
+
+        composeUsed = true
+        composeRule.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                LiquidTVTheme {
+                    Box(Modifier.width(1280.dp).height(720.dp)) {
+                        HomeScreen(
+                            viewModel = vm,
+                            onChannelClick = { _, _ -> },
+                            onCategoryClick = {},
+                            onSeriesClick = {},
+                            onSearchClick = {},
+                            onSubscriptionsClick = {},
+                        )
+                    }
+                }
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodes(hasTestTag("hero_panel")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodes(hasTestTag("hero_backdrop_image")).fetchSemanticsNodes().isEmpty()
+        }
+
+        val panelBounds = composeRule.onNodeWithTag("hero_panel").getUnclippedBoundsInRoot()
+        assertEquals(220f, panelBounds.bottom.value - panelBounds.top.value, 1.5f)
+        composeRule.onNodeWithTag("hero_title").assertIsDisplayed()
+        composeRule.onNodeWithTag("hero_description").assertIsDisplayed()
+        composeRule.onNodeWithTag("hero_watch_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("hero_favorite_button").assertIsDisplayed()
+    }
+
+    @Test
+    fun `HeroPanel keeps fixed 220dp height and non-overlapping zones even with 2-line title, full EPG, and missing image`() {
+        val nowMs = System.currentTimeMillis()
+        val longLiveChannel = Channel(
+            id = "live-long-bein",
+            subscriptionId = "sub-long",
+            name = "AR: beIN SPORTS PREMIUM 1 ULTRA HD 4K LIVE STREAM CHAMPIONSHIP SPECIAL EDITION",
+            streamUrl = "http://test/bein1.ts",
+            logoUrl = null,
+            groupTitle = "الباقة الرياضية الحصرية للمباريات والدوريات العالمية",
+            tvgId = "bein1_tvg",
+            country = "Qatar",
+            language = "Arabic",
+            mediaType = MediaType.LIVE,
+        )
+        val liveEpg = ChannelEpgSummary(
+            current = EpgProgram(
+                id = 2L,
+                subscriptionId = "sub-long",
+                channelTvgId = "bein1_tvg",
+                title = "دوري أبطال أوروبا - الاستوديو التحليلي المباشر",
+                startTimeMs = nowMs - 1_200_000L,
+                endTimeMs = nowMs + 2_400_000L,
+            ),
+        )
+        val vm = trackVm(
+            HomeViewModel(
+                ConfigurableHeroChannelRepo(
+                    live = listOf(longLiveChannel),
+                    epgByChannelId = mapOf("live-long-bein" to liveEpg),
+                ),
+                ConfigurableSubRepo(subId = "sub-long"),
+                prefs,
+            ),
+        )
+
+        composeUsed = true
+        composeRule.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                LiquidTVTheme {
+                    Box(Modifier.width(1280.dp).height(720.dp)) {
+                        HomeScreen(
+                            viewModel = vm,
+                            onChannelClick = { _, _ -> },
+                            onCategoryClick = {},
+                            onSeriesClick = {},
+                            onSearchClick = {},
+                            onSubscriptionsClick = {},
+                        )
+                    }
+                }
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodes(hasTestTag("hero_panel")).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        val panelBounds = composeRule.onNodeWithTag("hero_panel").getUnclippedBoundsInRoot()
+        val epgProgressBounds = composeRule.onNodeWithTag("hero_epg_progress").getUnclippedBoundsInRoot()
+        val watchBounds = composeRule.onNodeWithTag("hero_watch_button").getUnclippedBoundsInRoot()
+        val favBounds = composeRule.onNodeWithTag("hero_favorite_button").getUnclippedBoundsInRoot()
+
+        val panelHeightDp = panelBounds.bottom.value - panelBounds.top.value
+        assertEquals(
+            "HeroPanel height (${panelHeightDp}dp) must remain fixed at 220dp even with 2-line title, full EPG, and missing image",
+            220f,
+            panelHeightDp,
+            1.5f,
+        )
+        assertTrue(
+            "Watch button (${watchBounds.top}) must not overlap EPG progress (${epgProgressBounds.bottom})",
+            watchBounds.top >= epgProgressBounds.bottom,
+        )
+        assertTrue(
+            "Watch and favorite buttons must stay fully inside HeroPanel bottom (${panelBounds.bottom})",
+            watchBounds.bottom <= panelBounds.bottom && favBounds.bottom <= panelBounds.bottom,
+        )
+        composeRule.onNodeWithTag("hero_logo_box").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w1920dp-h1080dp-xhdpi")
+    fun `HeroPanel preserves exact 220dp height on 1920x1080 TV screen even without EPG or image`() {
+        val sparseChannel = Channel(
+            id = "live-tv-1080",
+            subscriptionId = "sub-1080",
+            name = "DAZN 1",
+            streamUrl = "http://test/dazn1.ts",
+            logoUrl = null,
+            groupTitle = null,
+            mediaType = MediaType.LIVE,
+        )
+        val vm = trackVm(
+            HomeViewModel(
+                ConfigurableHeroChannelRepo(live = listOf(sparseChannel)),
+                ConfigurableSubRepo(subId = "sub-1080"),
+                prefs,
+            ),
+        )
+
+        composeUsed = true
+        composeRule.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                LiquidTVTheme {
+                    Box(Modifier.width(1920.dp).height(1080.dp)) {
+                        HomeScreen(
+                            viewModel = vm,
+                            onChannelClick = { _, _ -> },
+                            onCategoryClick = {},
+                            onSeriesClick = {},
+                            onSearchClick = {},
+                            onSubscriptionsClick = {},
+                        )
+                    }
+                }
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodes(hasTestTag("hero_panel")).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        val panelBounds = composeRule.onNodeWithTag("hero_panel").getUnclippedBoundsInRoot()
+        assertEquals(220f, panelBounds.bottom.value - panelBounds.top.value, 1.5f)
+        composeRule.onNodeWithTag("hero_watch_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("hero_favorite_button").assertIsDisplayed()
+        assertTrue(composeRule.onAllNodes(hasTestTag("hero_epg_program")).fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w640dp-h360dp-xhdpi")
+    fun `HeroPanel preserves fixed 220dp height on 640x360 landscape width`() {
+        val channel = Channel(
+            id = "live-640",
+            subscriptionId = "sub-640",
+            name = "SKY SPORTS MAIN EVENT",
+            streamUrl = "http://test/sky.ts",
+            logoUrl = "https://cdn.example.com/sky_logo.png",
+            groupTitle = "UK Sports",
+            mediaType = MediaType.LIVE,
+        )
+        val vm = trackVm(
+            HomeViewModel(
+                ConfigurableHeroChannelRepo(live = listOf(channel)),
+                ConfigurableSubRepo(subId = "sub-640"),
+                prefs,
+            ),
+        )
+
+        composeUsed = true
+        composeRule.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                LiquidTVTheme {
+                    Box(Modifier.width(640.dp).height(360.dp)) {
+                        HomeScreen(
+                            viewModel = vm,
+                            onChannelClick = { _, _ -> },
+                            onCategoryClick = {},
+                            onSeriesClick = {},
+                            onSearchClick = {},
+                            onSubscriptionsClick = {},
+                        )
+                    }
+                }
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodes(hasTestTag("hero_panel")).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        val panelBounds = composeRule.onNodeWithTag("hero_panel").getUnclippedBoundsInRoot()
+        val watchBounds = composeRule.onNodeWithTag("hero_watch_button").getUnclippedBoundsInRoot()
+        val favBounds = composeRule.onNodeWithTag("hero_favorite_button").getUnclippedBoundsInRoot()
+        assertEquals(220f, panelBounds.bottom.value - panelBounds.top.value, 1.5f)
+        assertTrue(kotlin.math.abs(watchBounds.top.value - favBounds.top.value) < 8f)
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w360dp-h720dp-xhdpi")
+    fun `HeroPanel renders cleanly at fixed 190dp height on compact 360dp phone with side-by-side action buttons`() {
+        val nowMs = System.currentTimeMillis()
+        val channel = Channel(
+            id = "live-compact-dazn",
+            subscriptionId = "sub-compact",
+            name = "دازن الرياضية 1 مباشر بتغطية كاملة للدوريات الكبرى",
+            streamUrl = "http://test/dazn1.ts",
+            groupTitle = "DAZN SPORTS",
+            tvgId = "dazn1_tvg",
+            mediaType = MediaType.LIVE,
+        )
+        val epg = ChannelEpgSummary(
+            current = EpgProgram(
+                id = 9L,
+                subscriptionId = "sub-compact",
+                channelTvgId = "dazn1_tvg",
+                title = "البث المباشر للمباراة النهائية",
+                startTimeMs = nowMs - 900_000L,
+                endTimeMs = nowMs + 900_000L,
+            ),
+        )
+        val vm = trackVm(
+            HomeViewModel(
+                ConfigurableHeroChannelRepo(
+                    live = listOf(channel),
+                    epgByChannelId = mapOf("live-compact-dazn" to epg),
+                ),
+                ConfigurableSubRepo(subId = "sub-compact"),
+                prefs,
+            ),
+        )
+
+        composeUsed = true
+        composeRule.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                LiquidTVTheme {
+                    Box(Modifier.width(360.dp).height(720.dp)) {
+                        HomeScreen(
+                            viewModel = vm,
+                            onChannelClick = { _, _ -> },
+                            onCategoryClick = {},
+                            onSeriesClick = {},
+                            onSearchClick = {},
+                            onSubscriptionsClick = {},
+                        )
+                    }
+                }
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodes(hasTestTag("hero_panel")).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.onNodeWithTag("hero_logo_box").assertIsDisplayed()
+        composeRule.onNodeWithTag("hero_title").assertIsDisplayed()
+        composeRule.onNodeWithTag("hero_watch_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("hero_favorite_button").assertIsDisplayed()
+
+        val panelBounds = composeRule.onNodeWithTag("hero_panel").getUnclippedBoundsInRoot()
+        val epgProgressBounds = composeRule.onNodeWithTag("hero_epg_progress").getUnclippedBoundsInRoot()
+        val watchBounds = composeRule.onNodeWithTag("hero_watch_button").getUnclippedBoundsInRoot()
+        val favBounds = composeRule.onNodeWithTag("hero_favorite_button").getUnclippedBoundsInRoot()
+
+        assertEquals(190f, panelBounds.bottom.value - panelBounds.top.value, 1.5f)
+        assertTrue(
+            "Compact HeroPanel buttons must sit side by side without wrapping",
+            kotlin.math.abs(watchBounds.top.value - favBounds.top.value) < 8f,
+        )
+        assertTrue(
+            "Compact buttons must not overlap EPG progress or clip outside panel bottom",
+            watchBounds.top.value >= epgProgressBounds.bottom.value &&
+                watchBounds.bottom.value <= panelBounds.bottom.value &&
+                favBounds.bottom.value <= panelBounds.bottom.value,
+        )
+    }
 }
 
 private class ConfigurableSubRepo(
