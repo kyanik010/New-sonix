@@ -1,6 +1,7 @@
 package com.liquidtv.app.ui.screens.player
 
 import android.view.KeyEvent
+import android.view.View
 import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
@@ -97,11 +98,18 @@ fun PlayerScreen(
 
     val screenFocusRequester = remember { FocusRequester() }
     val playPauseFocusRequester = remember { FocusRequester() }
+    var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
 
     var focusedActionText by remember { mutableStateOf<String?>("تشغيل / إيقاف مؤقت") }
     var interactionCounter by remember { mutableIntStateOf(0) }
 
+    // Hide and detach the rendered surface synchronously before navigation.
+    // This prevents the last decoded frame from remaining above the destination screen.
     val handleExit = {
+        playerViewRef?.let { view ->
+            view.visibility = View.INVISIBLE
+            view.player = null
+        }
         viewModel.stopAndExit()
         onBack()
     }
@@ -224,18 +232,21 @@ fun PlayerScreen(
                     useController = false
                     keepScreenOn = true
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                    setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                    setShutterBackgroundColor(android.graphics.Color.BLACK)
                     setEnableComposeSurfaceSyncWorkaround(true)
                     player = boundPlayer
+                    playerViewRef = this
                     boundPlayer?.let { viewModel.onVideoSurfaceAttached(it) }
                 }
             },
             onRelease = { view ->
+                view.visibility = View.INVISIBLE
                 view.player = null
+                if (playerViewRef === view) playerViewRef = null
                 viewModel.onVideoSurfaceDetached()
             },
             update = { view ->
-                if (view.player !== boundPlayer) {
+                if (view.visibility != View.INVISIBLE && view.player !== boundPlayer) {
                     view.player = boundPlayer
                 }
                 boundPlayer?.let { viewModel.onVideoSurfaceAttached(it) }
