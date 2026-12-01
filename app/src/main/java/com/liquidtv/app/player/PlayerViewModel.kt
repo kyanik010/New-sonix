@@ -1608,6 +1608,9 @@ class PlayerViewModel @Inject constructor(
                     ),
                 )
             }
+            // Initialize the secondary player only when the user actually selects
+            // an external audio channel, never while the primary video is loading.
+            externalAudioController.startSession()
             externalAudioController.attach(
                 channel = channel,
                 initialVideoPositionMs = videoPos,
