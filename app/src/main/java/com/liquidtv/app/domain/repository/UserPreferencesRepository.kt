@@ -50,4 +50,6 @@ interface UserPreferencesRepository {
     suspend fun addSearchHistory(query: String)
     suspend fun removeSearchHistory(query: String)
     suspend fun clearSearchHistory()
+    suspend fun getLastFeaturedContentKey(): String? = null
+    suspend fun setLastFeaturedContentKey(key: String?) {}
 }

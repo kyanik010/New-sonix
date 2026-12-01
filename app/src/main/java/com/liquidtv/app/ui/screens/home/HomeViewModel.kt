@@ -16,6 +16,8 @@ import com.liquidtv.app.domain.repository.SubscriptionRepository
 import com.liquidtv.app.domain.repository.UserPreferencesRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,10 +29,15 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.util.Locale
 import javax.inject.Inject
 
 data class HomeUiState(
     val activeSubscription: Subscription? = null,
+    val featuredContent: FeaturedContent? = null,
     val featuredChannel: Channel? = null,
     val featuredEpg: ChannelEpgSummary = ChannelEpgSummary(),
     val allChannels: List<Channel> = emptyList(),
@@ -49,6 +56,7 @@ data class HomeUiState(
     val isSyncError: Boolean = false,
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class HomeViewModel @Inject constructor(
     private val channelRepository: ChannelRepository,
@@ -63,7 +71,7 @@ class HomeViewModel @Inject constructor(
 
     private data class BaseHomeSnapshot(
         val subscription: Subscription?,
-        val featured: Channel?,
+        val featured: FeaturedContent?,
         val allChannels: List<Channel>,
         val movies: List<Channel>,
         val series: List<SeriesItem>,
@@ -81,6 +89,8 @@ class HomeViewModel @Inject constructor(
     private val _manualError = MutableStateFlow<ManualErrorState?>(null)
     private val _isRefreshing = MutableStateFlow(false)
     private val _dismissedError = MutableStateFlow<String?>(null)
+    private val selectionMutex = Mutex()
+    private var lastFallbackSignatureBySub = mutableMapOf<String, String>()
     private var refreshJob: Job? = null
 
     init {
@@ -150,22 +160,26 @@ class HomeViewModel @Inject constructor(
                 @Suppress("UNCHECKED_CAST")
                 val lockedCats = values[9] as Set<String>
 
-                val visibleChannels = if (prefs.parentalControlEnabled && lockedCats.isNotEmpty()) {
-                    allChannels.filter { ch ->
-                        val cat = ch.groupTitle?.trim()?.lowercase()
-                        cat == null || cat !in lockedCats
-                    }
-                } else {
-                    allChannels
-                }
+                val visibleChannels = filterVisibleChannels(allChannels, prefs.parentalControlEnabled, lockedCats)
+                val visibleMovies = filterVisibleChannels(movies, prefs.parentalControlEnabled, lockedCats)
+                val visibleSeries = filterVisibleSeries(series, prefs.parentalControlEnabled, lockedCats)
 
-                val featured = visibleChannels.firstOrNull { !it.logoUrl.isNullOrBlank() } ?: visibleChannels.firstOrNull()
+                val subKey = subscription?.id.orEmpty()
+                val scanSignature = "${playlistInfo.stage}:${playlistInfo.isLoading}:${allChannels.size}:${movies.size}:${series.size}:${prefs.parentalControlEnabled}:${lockedCats.sorted().joinToString(",")}"
+                val featured = resolveFeaturedForSession(
+                    subscriptionKey = subKey,
+                    scanSignature = scanSignature,
+                    parentalControlEnabled = prefs.parentalControlEnabled,
+                    lockedCats = lockedCats,
+                    previewChannels = visibleChannels,
+                )
+
                 BaseHomeSnapshot(
                     subscription = subscription,
                     featured = featured,
                     allChannels = visibleChannels.take(24),
-                    movies = movies.take(15),
-                    series = series.take(15),
+                    movies = visibleMovies.take(15),
+                    series = visibleSeries.take(15),
                     recentlyWatched = recentlyWatched,
                     favorites = favorites,
                     categories = categories.take(12),
@@ -210,9 +224,16 @@ class HomeViewModel @Inject constructor(
                     snapshot.movies.isEmpty() &&
                     snapshot.series.isEmpty()
 
+                val initialFeaturedChannel = when (val featured = snapshot.featured) {
+                    is FeaturedContent.LiveChannel -> featured.channel
+                    is FeaturedContent.Movie -> featured.channel
+                    is FeaturedContent.Series, null -> null
+                }
+
                 HomeUiState(
                     activeSubscription = subscription,
-                    featuredChannel = snapshot.featured,
+                    featuredContent = snapshot.featured,
+                    featuredChannel = initialFeaturedChannel,
                     allChannels = snapshot.allChannels,
                     featuredMovies = snapshot.movies,
                     featuredSeries = snapshot.series,
@@ -231,13 +252,44 @@ class HomeViewModel @Inject constructor(
                 )
             }
                 .flatMapLatest { state ->
-                    val featured = state.featuredChannel
-                    if (featured == null) {
-                        flowOf(state)
-                    } else {
-                        channelRepository.observeChannelEpg(featured).combine(flowOf(state)) { epg, s ->
-                            s.copy(featuredEpg = epg)
+                    when (val featured = state.featuredContent) {
+                        is FeaturedContent.LiveChannel -> {
+                            combine(
+                                channelRepository.observeChannelById(featured.id),
+                                channelRepository.observeChannelEpg(featured.channel),
+                            ) { latestChannel, epg ->
+                                val resolved = latestChannel ?: featured.channel
+                                state.copy(
+                                    featuredContent = featured.copy(channel = resolved),
+                                    featuredChannel = resolved,
+                                    featuredEpg = epg,
+                                )
+                            }
                         }
+
+                        is FeaturedContent.Movie -> {
+                            channelRepository.observeChannelById(featured.id).map { latestMovie ->
+                                val resolved = latestMovie ?: featured.channel
+                                state.copy(
+                                    featuredContent = featured.copy(channel = resolved),
+                                    featuredChannel = resolved,
+                                    featuredEpg = ChannelEpgSummary(),
+                                )
+                            }
+                        }
+
+                        is FeaturedContent.Series -> {
+                            channelRepository.getSeriesById(featured.id).map { latestSeries ->
+                                val resolved = latestSeries ?: featured.series
+                                state.copy(
+                                    featuredContent = featured.copy(series = resolved),
+                                    featuredChannel = null,
+                                    featuredEpg = ChannelEpgSummary(),
+                                )
+                            }
+                        }
+
+                        null -> flowOf(state)
                     }
                 }
                 .catch { throwable ->
@@ -258,9 +310,107 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    private suspend fun resolveFeaturedForSession(
+        subscriptionKey: String,
+        scanSignature: String,
+        parentalControlEnabled: Boolean,
+        lockedCats: Set<String>,
+        previewChannels: List<Channel>,
+    ): FeaturedContent? = selectionMutex.withLock {
+        val existing = FeaturedSessionStore.get(subscriptionKey)
+        if (existing != null) {
+            val categoryAllowed = FeaturedContentSelector.isCategoryAllowed(
+                categoryName = existing.content.categoryName,
+                parentalControlEnabled = parentalControlEnabled,
+                lockedCategories = lockedCats,
+            )
+            if (categoryAllowed) {
+                if (!existing.isFallback || lastFallbackSignatureBySub[subscriptionKey] == scanSignature) {
+                    return@withLock existing.content
+                }
+            } else {
+                FeaturedSessionStore.clearIfMatches(subscriptionKey)
+            }
+        }
+
+        val (liveSnapshot, movieSnapshot, seriesSnapshot) = withContext(Dispatchers.IO) {
+            Triple(
+                channelRepository.getLiveChannelsSnapshot(),
+                channelRepository.getMoviesSnapshot(),
+                channelRepository.getSeriesSnapshot(),
+            )
+        }
+
+        if (liveSnapshot.isEmpty() && movieSnapshot.isEmpty() && seriesSnapshot.isEmpty()) {
+            val fallback = previewChannels.firstOrNull { !it.logoUrl.isNullOrBlank() } ?: previewChannels.firstOrNull()
+            return@withLock fallback?.let { FeaturedContent.LiveChannel(it, matchedSource = null) }
+        }
+
+        val lastKey = userPreferencesRepository.getLastFeaturedContentKey()
+        val outcome = FeaturedContentSelector.selectForNewSession(
+            liveChannels = liveSnapshot,
+            movies = movieSnapshot,
+            series = seriesSnapshot,
+            parentalControlEnabled = parentalControlEnabled,
+            lockedCategories = lockedCats,
+            lastFeaturedKey = lastKey,
+        )
+
+        val chosen = outcome.content
+        if (chosen != null) {
+            FeaturedSessionStore.put(
+                subscriptionKey = subscriptionKey,
+                content = chosen,
+                isFallback = outcome.isFallback,
+            )
+            if (outcome.isFallback) {
+                lastFallbackSignatureBySub[subscriptionKey] = scanSignature
+            } else {
+                lastFallbackSignatureBySub.remove(subscriptionKey)
+                userPreferencesRepository.setLastFeaturedContentKey(chosen.selectionKey)
+            }
+        }
+        chosen
+    }
+
+    private fun filterVisibleChannels(
+        channels: List<Channel>,
+        parentalControlEnabled: Boolean,
+        lockedCats: Set<String>,
+    ): List<Channel> {
+        if (!parentalControlEnabled || lockedCats.isEmpty()) return channels
+        return channels.filter { ch ->
+            val cat = ch.groupTitle?.trim()?.lowercase(Locale.ROOT)
+            cat == null || cat !in lockedCats
+        }
+    }
+
+    private fun filterVisibleSeries(
+        series: List<SeriesItem>,
+        parentalControlEnabled: Boolean,
+        lockedCats: Set<String>,
+    ): List<SeriesItem> {
+        if (!parentalControlEnabled || lockedCats.isEmpty()) return series
+        return series.filter { sr ->
+            val cat = sr.categoryName?.trim()?.lowercase(Locale.ROOT)
+            cat == null || cat !in lockedCats
+        }
+    }
+
     fun toggleFavorite(channelId: String) {
         viewModelScope.launch {
             channelRepository.toggleFavorite(channelId)
+        }
+    }
+
+    fun toggleFeaturedFavorite() {
+        val featured = _uiState.value.featuredContent ?: return
+        viewModelScope.launch {
+            when (featured) {
+                is FeaturedContent.LiveChannel -> channelRepository.toggleFavorite(featured.id)
+                is FeaturedContent.Movie -> channelRepository.toggleFavorite(featured.id)
+                is FeaturedContent.Series -> channelRepository.toggleSeriesFavorite(featured.id)
+            }
         }
     }
 

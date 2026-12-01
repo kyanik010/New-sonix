@@ -93,8 +93,8 @@ fun HomeScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val initialFocusRequester = remember { FocusRequester() }
 
-    LaunchedEffect(state.featuredChannel?.id) {
-        if (state.featuredChannel != null) {
+    LaunchedEffect(state.featuredContent?.selectionKey) {
+        if (state.featuredContent != null) {
             try { initialFocusRequester.requestFocus() } catch (_: Exception) {}
         }
     }
@@ -134,14 +134,20 @@ fun HomeScreen(
                 }
 
                 // Hero panel
-                state.featuredChannel?.let { channel ->
+                state.featuredContent?.let { featured ->
                     item {
                         HeroPanel(
-                            channel = channel,
+                            featured = featured,
                             epg = state.featuredEpg,
                             isCompact = isCompact,
-                            onWatchClick = { onChannelClick(channel.id, channel.mediaType) },
-                            onFavoriteClick = { viewModel.toggleFavorite(channel.id) },
+                            onWatchClick = {
+                                when (featured) {
+                                    is FeaturedContent.LiveChannel -> onChannelClick(featured.id, MediaType.LIVE)
+                                    is FeaturedContent.Movie -> onChannelClick(featured.id, MediaType.MOVIE)
+                                    is FeaturedContent.Series -> onSeriesClick(featured.id)
+                                }
+                            },
+                            onFavoriteClick = { viewModel.toggleFeaturedFavorite() },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = hPad),
@@ -761,7 +767,7 @@ internal fun openWhatsAppChat(
 
 @Composable
 private fun HeroPanel(
-    channel: Channel,
+    featured: FeaturedContent,
     epg: ChannelEpgSummary,
     isCompact: Boolean,
     onWatchClick: () -> Unit,
@@ -771,9 +777,10 @@ private fun HeroPanel(
 ) {
     val watchInteraction = remember { MutableInteractionSource() }
     val colors = AppTheme.colors
+    val currentProgram = if (featured is FeaturedContent.LiveChannel) epg.current else null
 
     LiquidGlassSurface(
-        modifier = modifier,
+        modifier = modifier.testTag("hero_panel"),
         cornerRadius = 24.dp,
         glassAlpha = 0.22f,
         borderAlpha = 0.35f,
@@ -796,57 +803,44 @@ private fun HeroPanel(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        HeroLogoBox(channel = channel, size = 76.dp)
+                        HeroLogoBox(featured = featured, size = 76.dp)
                         Column(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                LiveBadge()
-                                channel.groupTitle?.let { group ->
-                                    HeroCategoryPill(group)
-                                }
-                            }
+                            HeroBadgeRow(featured = featured)
                             Text(
-                                text = channel.name,
+                                text = featured.name,
                                 style = LiquidTypography.TitleLarge,
                                 color = colors.text,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("hero_title"),
                             )
                         }
                     }
-                    epg.current?.let { nowProg ->
-                        Text(
-                            text = "الآن: ${nowProg.title}",
-                            style = LiquidTypography.BodySmall,
-                            color = colors.accentText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        GlassButton(
-                            text = "شاهد الآن",
-                            icon = Icons.Filled.PlayArrow,
-                            isPrimary = true,
-                            onClick = onWatchClick,
-                            interactionSource = watchInteraction,
-                            modifier = Modifier.focusRequester(focusRequester),
-                        )
-                        GlassButton(
-                            text = if (channel.isFavorite) "في المفضلة" else "إضافة للمفضلة",
-                            icon = if (channel.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                            isPrimary = false,
-                            onClick = onFavoriteClick,
-                        )
-                    }
+
+                    HeroStatusAndEpgSection(
+                        featured = featured,
+                        currentProgramTitle = currentProgram?.title,
+                        currentProgramProgress = currentProgram?.progressFraction(),
+                        isCompact = true,
+                    )
+
+                    HeroActionButtonsRow(
+                        isFavorite = featured.isFavorite,
+                        onWatchClick = onWatchClick,
+                        onFavoriteClick = onFavoriteClick,
+                        watchInteraction = watchInteraction,
+                        focusRequester = focusRequester,
+                        spacing = 10.dp,
+                    )
                 }
             } else {
                 Row(
@@ -857,57 +851,47 @@ private fun HeroPanel(
                     horizontalArrangement = Arrangement.spacedBy(28.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    HeroLogoBox(channel = channel, size = 160.dp)
+                    // Right zone (Start in RTL): fixed proportional logo container
+                    HeroLogoBox(featured = featured, size = 160.dp)
 
+                    // Left zone (End in RTL): top metadata/title/status+EPG + bottom action buttons
                     Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 214.dp),
+                        verticalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            LiveBadge()
-                            channel.groupTitle?.let { group ->
-                                HeroCategoryPill(group)
-                            }
-                        }
-                        Text(
-                            text = channel.name,
-                            style = LiquidTypography.DisplayMedium,
-                            color = colors.text,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        epg.current?.let { nowProg ->
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            HeroBadgeRow(featured = featured)
+
                             Text(
-                                text = "الآن: ${nowProg.title}",
-                                style = LiquidTypography.BodySmall,
-                                color = colors.accentText,
-                                maxLines = 1,
+                                text = featured.name,
+                                style = LiquidTypography.DisplayMedium,
+                                color = colors.text,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("hero_title"),
                             )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            channel.country?.let { InfoChip(it) }
-                            channel.language?.let { InfoChip(it) }
+
+                            HeroStatusAndEpgSection(
+                                featured = featured,
+                                currentProgramTitle = currentProgram?.title,
+                                currentProgramProgress = currentProgram?.progressFraction(),
+                                isCompact = false,
+                            )
                         }
 
-                        Spacer(Modifier.height(4.dp))
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            GlassButton(
-                                text = "شاهد الآن",
-                                icon = Icons.Filled.PlayArrow,
-                                isPrimary = true,
-                                onClick = onWatchClick,
-                                interactionSource = watchInteraction,
-                                modifier = Modifier.focusRequester(focusRequester),
-                            )
-                            GlassButton(
-                                text = if (channel.isFavorite) "في المفضلة" else "إضافة للمفضلة",
-                                icon = if (channel.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                                isPrimary = false,
-                                onClick = onFavoriteClick,
-                            )
-                        }
+                        HeroActionButtonsRow(
+                            isFavorite = featured.isFavorite,
+                            onWatchClick = onWatchClick,
+                            onFavoriteClick = onFavoriteClick,
+                            watchInteraction = watchInteraction,
+                            focusRequester = focusRequester,
+                            spacing = 12.dp,
+                            modifier = Modifier.padding(top = 10.dp),
+                        )
                     }
                 }
             }
@@ -916,9 +900,200 @@ private fun HeroPanel(
 }
 
 @Composable
-private fun HeroLogoBox(channel: Channel, size: Dp) {
+private fun HeroBadgeRow(featured: FeaturedContent) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        when (featured) {
+            is FeaturedContent.LiveChannel -> {
+                LiveBadge(modifier = Modifier.testTag("hero_media_badge"))
+            }
+            is FeaturedContent.Movie, is FeaturedContent.Series -> {
+                HeroMediaTypePill(
+                    label = featured.typeBadgeLabel,
+                    modifier = Modifier.testTag("hero_media_badge"),
+                )
+            }
+        }
+        featured.categoryName?.takeIf { it.isNotBlank() }?.let { group ->
+            HeroCategoryPill(group)
+        }
+    }
+}
+
+@Composable
+private fun HeroMediaTypePill(label: String, modifier: Modifier = Modifier) {
     val colors = AppTheme.colors
-    Box(contentAlignment = Alignment.Center) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(colors.accent)
+            .border(0.8.dp, colors.onAccent.copy(alpha = 0.25f), RoundedCornerShape(50))
+            .padding(horizontal = 10.dp, vertical = 3.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = LiquidTypography.LabelSmall,
+            color = colors.onAccent,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun HeroStatusAndEpgSection(
+    featured: FeaturedContent,
+    currentProgramTitle: String?,
+    currentProgramProgress: Float?,
+    isCompact: Boolean,
+) {
+    val colors = AppTheme.colors
+    val statusIcon = when (featured) {
+        is FeaturedContent.LiveChannel -> Icons.Filled.LiveTv
+        is FeaturedContent.Movie -> Icons.Filled.Movie
+        is FeaturedContent.Series -> Icons.Filled.Tv
+    }
+    val statusLabel = when (featured) {
+        is FeaturedContent.LiveChannel -> "البث المباشر"
+        is FeaturedContent.Movie -> buildList {
+            add("فيلم")
+            featured.channel.releaseYear?.takeIf { it.isNotBlank() }?.let { add(it) }
+            featured.channel.rating?.takeIf { it.isNotBlank() }?.let { add("★ $it") }
+        }.joinToString(" • ")
+        is FeaturedContent.Series -> buildList {
+            add("مسلسل")
+            featured.series.releaseDate?.take(4)?.takeIf { it.isNotBlank() }?.let { add(it) }
+            featured.series.rating?.takeIf { it.isNotBlank() }?.let { add("★ $it") }
+        }.joinToString(" • ")
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = statusIcon,
+                contentDescription = null,
+                tint = colors.accentText,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = statusLabel,
+                style = LiquidTypography.BodySmall,
+                color = colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (featured is FeaturedContent.LiveChannel && !isCompact) {
+                featured.channel.country?.takeIf { it.isNotBlank() }?.let { InfoChip(it) }
+                featured.channel.language?.takeIf { it.isNotBlank() }?.let { InfoChip(it) }
+            }
+        }
+
+        if (featured is FeaturedContent.LiveChannel && !currentProgramTitle.isNullOrBlank()) {
+            Text(
+                text = currentProgramTitle,
+                style = LiquidTypography.BodySmall,
+                color = colors.accentText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.testTag("hero_epg_program"),
+            )
+            if (currentProgramProgress != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("hero_epg_progress"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "تقدم البرنامج",
+                        style = LiquidTypography.LabelSmall,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                    )
+                    LinearProgressIndicator(
+                        progress = { currentProgramProgress.coerceIn(0f, 1f) },
+                        color = colors.accent,
+                        trackColor = colors.surface.copy(alpha = 0.65f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(50)),
+                    )
+                }
+            }
+        } else if (featured is FeaturedContent.Movie && !featured.channel.plot.isNullOrBlank()) {
+            Text(
+                text = featured.channel.plot,
+                style = LiquidTypography.BodySmall,
+                color = colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        } else if (featured is FeaturedContent.Series && !featured.series.plot.isNullOrBlank()) {
+            Text(
+                text = featured.series.plot,
+                style = LiquidTypography.BodySmall,
+                color = colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun HeroActionButtonsRow(
+    isFavorite: Boolean,
+    onWatchClick: () -> Unit,
+    onFavoriteClick: () -> Unit,
+    watchInteraction: MutableInteractionSource,
+    focusRequester: FocusRequester,
+    spacing: Dp,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(spacing),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        GlassButton(
+            text = "شاهد الآن",
+            icon = Icons.Filled.PlayArrow,
+            isPrimary = true,
+            onClick = onWatchClick,
+            interactionSource = watchInteraction,
+            modifier = Modifier
+                .focusRequester(focusRequester)
+                .testTag("hero_watch_button"),
+        )
+        GlassButton(
+            text = if (isFavorite) "في المفضلة" else "إضافة للمفضلة",
+            icon = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+            isPrimary = false,
+            onClick = onFavoriteClick,
+            modifier = Modifier.testTag("hero_favorite_button"),
+        )
+    }
+}
+
+@Composable
+private fun HeroLogoBox(featured: FeaturedContent, size: Dp) {
+    val colors = AppTheme.colors
+    val fallbackIcon = when (featured) {
+        is FeaturedContent.LiveChannel -> Icons.Filled.LiveTv
+        is FeaturedContent.Movie -> Icons.Filled.Movie
+        is FeaturedContent.Series -> Icons.Filled.Tv
+    }
+    Box(
+        modifier = Modifier.testTag("hero_logo_box"),
+        contentAlignment = Alignment.Center,
+    ) {
         Box(
             modifier = Modifier
                 .size(size + 24.dp)
@@ -945,15 +1120,21 @@ private fun HeroLogoBox(channel: Channel, size: Dp) {
                 .padding(10.dp),
             contentAlignment = Alignment.Center,
         ) {
-            if (!channel.logoUrl.isNullOrBlank()) {
+            val imageUrl = featured.imageUrl
+            if (!imageUrl.isNullOrBlank()) {
                 AsyncImage(
-                    model = channel.logoUrl,
-                    contentDescription = channel.name,
+                    model = imageUrl,
+                    contentDescription = featured.name,
                     modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)),
                     contentScale = ContentScale.Fit,
                 )
             } else {
-                Icon(Icons.Filled.LiveTv, null, tint = colors.accentText.copy(alpha = 0.6f), modifier = Modifier.size(size * 0.44f))
+                Icon(
+                    imageVector = fallbackIcon,
+                    contentDescription = null,
+                    tint = colors.accentText.copy(alpha = 0.6f),
+                    modifier = Modifier.size(size * 0.44f),
+                )
             }
         }
     }

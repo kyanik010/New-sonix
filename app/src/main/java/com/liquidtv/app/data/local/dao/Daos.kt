@@ -66,6 +66,15 @@ interface ChannelDao {
     @Query("SELECT * FROM channels WHERE subscriptionId = :subscriptionId")
     suspend fun getAllChannelsOnce(subscriptionId: String): List<ChannelEntity>
 
+    @Query("SELECT * FROM channels WHERE subscriptionId = :subscriptionId AND mediaType = 'LIVE' ORDER BY sourceOrder ASC, name ASC")
+    suspend fun getLiveChannelsOnce(subscriptionId: String): List<ChannelEntity>
+
+    @Query("SELECT * FROM channels WHERE subscriptionId = :subscriptionId AND mediaType = 'MOVIE' ORDER BY sourceOrder ASC, name ASC")
+    suspend fun getMoviesOnce(subscriptionId: String): List<ChannelEntity>
+
+    @Query("SELECT * FROM channels WHERE id = :id LIMIT 1")
+    fun observeChannelById(id: String): Flow<ChannelEntity?>
+
     @Query("SELECT COUNT(*) FROM channels WHERE subscriptionId = :subscriptionId AND mediaType = :mediaType")
     suspend fun countChannelsByType(subscriptionId: String, mediaType: String): Int
 
@@ -173,6 +182,9 @@ interface ChannelDao {
 interface SeriesDao {
     @Query("SELECT * FROM series WHERE subscriptionId = :subscriptionId ORDER BY sourceOrder ASC, name ASC")
     fun getSeries(subscriptionId: String): Flow<List<SeriesEntity>>
+
+    @Query("SELECT * FROM series WHERE subscriptionId = :subscriptionId ORDER BY sourceOrder ASC, name ASC")
+    suspend fun getSeriesOnce(subscriptionId: String): List<SeriesEntity>
 
     @Query("SELECT * FROM series WHERE subscriptionId = :subscriptionId ORDER BY sourceOrder ASC, name ASC LIMIT :limit")
     fun getSeriesLimited(subscriptionId: String, limit: Int): Flow<List<SeriesEntity>>

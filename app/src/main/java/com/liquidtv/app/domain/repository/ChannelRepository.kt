@@ -2,6 +2,8 @@ package com.liquidtv.app.domain.repository
 
 import com.liquidtv.app.domain.model.*
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 interface ChannelRepository {
@@ -31,6 +33,13 @@ interface ChannelRepository {
     fun getLockedCategoryNames(): Flow<Set<String>>
     suspend fun setCategoryLocked(categoryName: String, locked: Boolean)
 
+    suspend fun getLiveChannelsSnapshot(): List<Channel> = getAllChannels().first()
+    suspend fun getMoviesSnapshot(): List<Channel> = getMovies().first()
+    suspend fun getSeriesSnapshot(): List<SeriesItem> = getSeries().first()
+    fun observeChannelById(id: String): Flow<Channel?> =
+        combine(getAllChannels(), getMovies()) { live, movies ->
+            live.firstOrNull { it.id == id } ?: movies.firstOrNull { it.id == id }
+        }
     suspend fun getChannelById(id: String): Channel?
     suspend fun getEpisodeById(episodeId: String): EpisodeItem?
     suspend fun toggleFavorite(channelId: String)

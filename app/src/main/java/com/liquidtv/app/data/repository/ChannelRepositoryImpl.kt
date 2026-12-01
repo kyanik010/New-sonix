@@ -315,6 +315,24 @@ class ChannelRepositoryImpl @Inject constructor(
         categoryDao.setCategoryLocked(subId, categoryName, locked)
     }
 
+    override suspend fun getLiveChannelsSnapshot(): List<Channel> = withContext(Dispatchers.IO) {
+        val subId = subscriptionDao.getActiveSubscriptionOnce()?.id ?: return@withContext emptyList()
+        channelDao.getLiveChannelsOnce(subId).map { it.toDomain() }
+    }
+
+    override suspend fun getMoviesSnapshot(): List<Channel> = withContext(Dispatchers.IO) {
+        val subId = subscriptionDao.getActiveSubscriptionOnce()?.id ?: return@withContext emptyList()
+        channelDao.getMoviesOnce(subId).map { it.toDomain() }
+    }
+
+    override suspend fun getSeriesSnapshot(): List<SeriesItem> = withContext(Dispatchers.IO) {
+        val subId = subscriptionDao.getActiveSubscriptionOnce()?.id ?: return@withContext emptyList()
+        seriesDao.getSeriesOnce(subId).map { it.toDomain() }
+    }
+
+    override fun observeChannelById(id: String): Flow<Channel?> =
+        channelDao.observeChannelById(id).map { it?.toDomain() }
+
     override suspend fun getChannelById(id: String): Channel? =
         channelDao.getChannelById(id)?.toDomain()
 

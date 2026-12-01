@@ -48,6 +48,7 @@ class UserPreferencesDataStore @Inject constructor(
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
         val LAST_SEARCH_QUERY = stringPreferencesKey("last_search_query")
         val SEARCH_HISTORY = stringPreferencesKey("search_history")
+        val LAST_FEATURED_CONTENT_KEY = stringPreferencesKey("last_featured_content_key")
     }
 
     private val store get() = context.dataStore
@@ -275,6 +276,19 @@ class UserPreferencesDataStore @Inject constructor(
 
     override suspend fun clearSearchHistory() =
         store.edit { it.remove(Keys.SEARCH_HISTORY) }
+
+    override suspend fun getLastFeaturedContentKey(): String? =
+        store.data.safeMap<String?>(null) { it[Keys.LAST_FEATURED_CONTENT_KEY] }.first()
+
+    override suspend fun setLastFeaturedContentKey(key: String?) {
+        store.edit { prefs ->
+            if (key.isNullOrBlank()) {
+                prefs.remove(Keys.LAST_FEATURED_CONTENT_KEY)
+            } else {
+                prefs[Keys.LAST_FEATURED_CONTENT_KEY] = key
+            }
+        }
+    }
 }
 
 private suspend fun DataStore<Preferences>.edit(transform: (MutablePreferences) -> Unit) {
