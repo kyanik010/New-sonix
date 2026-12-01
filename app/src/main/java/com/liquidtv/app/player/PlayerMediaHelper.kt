@@ -18,6 +18,12 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import javax.net.ssl.SSLException
 
+data class VideoTrackSummary(
+    val hasVideoTrackGroups: Boolean = false,
+    val hasSupportedVideoTrack: Boolean = false,
+    val hasSelectedVideoTrack: Boolean = false,
+)
+
 @OptIn(UnstableApi::class)
 object PlayerMediaHelper {
 
@@ -131,6 +137,29 @@ object PlayerMediaHelper {
             }
         }
         return map
+    }
+
+    fun inspectVideoTracks(tracks: Tracks): VideoTrackSummary {
+        var hasGroups = false
+        var hasSupported = false
+        var hasSelected = false
+        for (group in tracks.groups) {
+            if (group.type != C.TRACK_TYPE_VIDEO) continue
+            hasGroups = true
+            for (i in 0 until group.length) {
+                if (group.isTrackSupported(i)) {
+                    hasSupported = true
+                }
+                if (group.isTrackSelected(i)) {
+                    hasSelected = true
+                }
+            }
+        }
+        return VideoTrackSummary(
+            hasVideoTrackGroups = hasGroups,
+            hasSupportedVideoTrack = hasSupported,
+            hasSelectedVideoTrack = hasSelected,
+        )
     }
 
     fun extractTracks(tracks: Tracks, trackType: Int): List<TrackInfo> {

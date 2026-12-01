@@ -204,21 +204,7 @@ fun PlayerScreen(
                 }
             },
     ) {
-        // Unified Media3 PlayerView bound cleanly to MediaController
-        var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
-
-        DisposableEffect(playerViewRef, boundPlayer) {
-            val view = playerViewRef
-            if (view != null) {
-                view.player = boundPlayer
-            }
-            onDispose {
-                if (view != null) {
-                    view.player = null
-                }
-            }
-        }
-
+        // Unified Media3 PlayerView bound cleanly to MediaController without detach/rebind races
         AndroidView(
             modifier = Modifier
                 .fillMaxSize()
@@ -239,14 +225,20 @@ fun PlayerScreen(
                     keepScreenOn = true
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                     setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                    setEnableComposeSurfaceSyncWorkaround(true)
                     player = boundPlayer
-                    playerViewRef = this
+                    boundPlayer?.let { viewModel.onVideoSurfaceAttached(it) }
                 }
+            },
+            onRelease = { view ->
+                view.player = null
+                viewModel.onVideoSurfaceDetached()
             },
             update = { view ->
                 if (view.player !== boundPlayer) {
                     view.player = boundPlayer
                 }
+                boundPlayer?.let { viewModel.onVideoSurfaceAttached(it) }
             },
         )
 

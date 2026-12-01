@@ -2,20 +2,30 @@ package com.liquidtv.app.player
 
 import android.app.ActivityManager
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import androidx.annotation.OptIn
+import androidx.annotation.VisibleForTesting
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
+import androidx.media3.exoplayer.hls.DefaultHlsExtractorFactory
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.mp3.Mp3Extractor
 import androidx.media3.extractor.ts.AdtsExtractor
@@ -128,18 +138,7 @@ class LiquidTVPlaybackService : MediaSessionService() {
             }
         }
 
-        val extractorsFactory = DefaultExtractorsFactory()
-            .setConstantBitrateSeekingEnabled(true)
-            .setTsExtractorFlags(
-                DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
-                    DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS,
-            )
-            .setAdtsExtractorFlags(AdtsExtractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING)
-            .setMp3ExtractorFlags(Mp3Extractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING)
-
-        val mediaSourceFactory = DefaultMediaSourceFactory(this, extractorsFactory)
-            .setDataSourceFactory(resolvingDataSourceFactory)
-            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(4))
+        val mediaSourceFactory = buildPlaybackMediaSourceFactory(this, resolvingDataSourceFactory)
 
         val isLowRam = (getSystemService(ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true
         val loadControlBuilder = DefaultLoadControl.Builder()
@@ -158,9 +157,8 @@ class LiquidTVPlaybackService : MediaSessionService() {
         }
         val loadControl = loadControlBuilder.build()
 
-        val renderersFactory = DefaultRenderersFactory(this)
-            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
-            .setEnableDecoderFallback(true)
+        val renderersFactory = buildRenderersFactory(this)
+        val trackSelector = buildTrackSelector(this)
 
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
@@ -168,6 +166,7 @@ class LiquidTVPlaybackService : MediaSessionService() {
             .build()
 
         val exoPlayer = ExoPlayer.Builder(this, renderersFactory)
+            .setTrackSelector(trackSelector)
             .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, /* handleAudioFocus= */ true)
@@ -311,5 +310,89 @@ class LiquidTVPlaybackService : MediaSessionService() {
         streamHeadersByHost.clear()
         redirectedHostHeaders.clear()
         super.onDestroy()
+    }
+
+    companion object {
+        private const val TS_EXTRACTOR_FLAGS =
+            DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
+                DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
+
+        @OptIn(UnstableApi::class)
+        @VisibleForTesting
+        internal fun buildRenderersFactory(context: Context): DefaultRenderersFactory =
+            DefaultRenderersFactory(context)
+                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+                .setEnableDecoderFallback(true)
+
+        @OptIn(UnstableApi::class)
+        @VisibleForTesting
+        internal fun buildTrackSelector(context: Context): DefaultTrackSelector =
+            DefaultTrackSelector(context).apply {
+                parameters = buildUponParameters()
+                    .setAllowVideoMixedMimeTypeAdaptiveness(true)
+                    .setAllowVideoNonSeamlessAdaptiveness(true)
+                    .setAllowInvalidateSelectionsOnRendererCapabilitiesChange(true)
+                    .build()
+            }
+
+        @OptIn(UnstableApi::class)
+        @VisibleForTesting
+        internal fun buildPlaybackMediaSourceFactory(
+            context: Context,
+            dataSourceFactory: DataSource.Factory,
+        ): MediaSource.Factory {
+            val extractorsFactory = DefaultExtractorsFactory()
+                .setConstantBitrateSeekingEnabled(true)
+                .setTsExtractorFlags(TS_EXTRACTOR_FLAGS)
+                .setAdtsExtractorFlags(AdtsExtractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING)
+                .setMp3ExtractorFlags(Mp3Extractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING)
+
+            val loadErrorPolicy = DefaultLoadErrorHandlingPolicy(4)
+            val defaultFactory = DefaultMediaSourceFactory(context, extractorsFactory)
+                .setDataSourceFactory(dataSourceFactory)
+                .setLoadErrorHandlingPolicy(loadErrorPolicy)
+
+            val hlsExtractorFactory = DefaultHlsExtractorFactory(
+                TS_EXTRACTOR_FLAGS,
+                /* exposeCea608WhenMissingDeclarations = */ true,
+            )
+            val hlsFactory = HlsMediaSource.Factory(dataSourceFactory)
+                .setExtractorFactory(hlsExtractorFactory)
+                .setLoadErrorHandlingPolicy(loadErrorPolicy)
+
+            return object : MediaSource.Factory {
+                override fun setDrmSessionManagerProvider(
+                    drmSessionManagerProvider: DrmSessionManagerProvider,
+                ): MediaSource.Factory {
+                    defaultFactory.setDrmSessionManagerProvider(drmSessionManagerProvider)
+                    hlsFactory.setDrmSessionManagerProvider(drmSessionManagerProvider)
+                    return this
+                }
+
+                override fun setLoadErrorHandlingPolicy(
+                    loadErrorHandlingPolicy: LoadErrorHandlingPolicy,
+                ): MediaSource.Factory {
+                    defaultFactory.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+                    hlsFactory.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+                    return this
+                }
+
+                override fun getSupportedTypes(): IntArray = defaultFactory.supportedTypes
+
+                override fun createMediaSource(mediaItem: MediaItem): MediaSource {
+                    val localConfig = mediaItem.localConfiguration
+                    val isHls = localConfig != null &&
+                        Util.inferContentTypeForUriAndMimeType(
+                            localConfig.uri,
+                            localConfig.mimeType,
+                        ) == C.CONTENT_TYPE_HLS
+                    return if (isHls) {
+                        hlsFactory.createMediaSource(mediaItem)
+                    } else {
+                        defaultFactory.createMediaSource(mediaItem)
+                    }
+                }
+            }
+        }
     }
 }

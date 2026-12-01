@@ -12,6 +12,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
@@ -40,8 +41,10 @@ import com.liquidtv.app.domain.repository.SubscriptionRepository
 import com.liquidtv.app.domain.repository.UserPreferencesRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -70,6 +73,11 @@ data class PlayerUiState(
     val durationMs: Long = 0L,
     val audioTracks: List<TrackInfo> = emptyList(),
     val subtitleTracks: List<TrackInfo> = emptyList(),
+    val hasSelectedVideoTrack: Boolean = false,
+    val hasVideoTracksInStream: Boolean = false,
+    val hasRenderedFirstFrame: Boolean = false,
+    val videoWidth: Int = 0,
+    val videoHeight: Int = 0,
     val allChannels: List<Channel> = emptyList(),
     val currentChannelIndex: Int = -1,
     val nextEpisodeId: String? = null,
@@ -130,12 +138,18 @@ class PlayerViewModel @Inject constructor(
     private var activeItemKey: String? = null
     private var lastSubmittedUrl: String? = null
     private var pendingStartRequest: (() -> Unit)? = null
+    private var surfaceWaitJob: Job? = null
+    private var surfaceAttachedDeferred: CompletableDeferred<Unit>? = null
+    @Volatile
+    private var attachedSurfacePlayer: Player? = null
     private var activeCandidateChannelId: String? = null
     private var activeCandidates: MutableList<PlaybackCandidate> = mutableListOf()
     private var activeCandidateIndex: Int = 0
     private var activeInitialResumeMs: Long = 0L
     private var candidatesResolvedFromRepo: Boolean = false
     private var uaFallbackInjected: Boolean = false
+    private var lastAudioCapableCandidateIndex: Int? = null
+    private var videoFallbackTriggeredForCandidateIndex: Int = -1
 
     private data class PlaybackCandidate(
         val url: String,
@@ -150,6 +164,10 @@ class PlayerViewModel @Inject constructor(
             val hasError = playbackState == Player.STATE_IDLE && player.playerError != null
             if (playbackState == Player.STATE_READY) {
                 retryJob?.cancel()
+                val videoSummary = PlayerMediaHelper.inspectVideoTracks(player.currentTracks)
+                if (videoSummary.hasSelectedVideoTrack) {
+                    lastAudioCapableCandidateIndex = null
+                }
                 _state.update {
                     it.copy(
                         isBuffering = false,
@@ -159,9 +177,12 @@ class PlayerViewModel @Inject constructor(
                         errorMessage = null,
                         durationMs = player.duration.coerceAtLeast(0L),
                         currentPositionMs = player.currentPosition.coerceAtLeast(0L),
+                        hasVideoTracksInStream = videoSummary.hasVideoTrackGroups,
+                        hasSelectedVideoTrack = videoSummary.hasSelectedVideoTrack,
                     )
                 }
                 refreshActiveSubtitleCue()
+                maybeFallbackForMissingVideoTrack(player, videoSummary)
             } else {
                 _state.update {
                     it.copy(
@@ -214,12 +235,35 @@ class PlayerViewModel @Inject constructor(
         }
 
         override fun onTracksChanged(tracks: Tracks) {
+            val videoSummary = PlayerMediaHelper.inspectVideoTracks(tracks)
+            if (videoSummary.hasSelectedVideoTrack) {
+                lastAudioCapableCandidateIndex = null
+            }
             _state.update {
                 it.copy(
                     audioTracks = PlayerMediaHelper.extractTracks(tracks, C.TRACK_TYPE_AUDIO),
                     subtitleTracks = PlayerMediaHelper.extractTracks(tracks, C.TRACK_TYPE_TEXT),
+                    hasVideoTracksInStream = videoSummary.hasVideoTrackGroups,
+                    hasSelectedVideoTrack = videoSummary.hasSelectedVideoTrack,
                 )
             }
+            val player = activePlayer ?: return
+            if (player.playbackState == Player.STATE_READY) {
+                maybeFallbackForMissingVideoTrack(player, videoSummary)
+            }
+        }
+
+        override fun onVideoSizeChanged(videoSize: VideoSize) {
+            _state.update {
+                it.copy(
+                    videoWidth = videoSize.width,
+                    videoHeight = videoSize.height,
+                )
+            }
+        }
+
+        override fun onRenderedFirstFrame() {
+            _state.update { it.copy(hasRenderedFirstFrame = true) }
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -244,13 +288,23 @@ class PlayerViewModel @Inject constructor(
                 val future = MediaController.Builder(context, sessionToken).buildAsync()
                 controllerFuture = future
                 val controller = future.await()
+                val signal = CompletableDeferred<Unit>()
+                surfaceAttachedDeferred = signal
+                attachedSurfacePlayer = null
                 activePlayer = controller
                 controller.addListener(playerListener)
                 _boundPlayer.value = controller
                 startProgressLoop()
                 syncSubtitleLoopState()
-                pendingStartRequest?.invoke()
-                pendingStartRequest = null
+                if (pendingStartRequest != null && attachedSurfacePlayer !== controller) {
+                    withTimeoutOrNull(SURFACE_ATTACH_WAIT_MS) {
+                        signal.await()
+                    }
+                }
+                pendingStartRequest?.let { req ->
+                    pendingStartRequest = null
+                    req.invoke()
+                }
             } catch (e: Exception) {
                 _state.update {
                     it.copy(
@@ -263,15 +317,47 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
+    fun onVideoSurfaceAttached(player: Player) {
+        if (player === activePlayer) {
+            attachedSurfacePlayer = player
+            surfaceAttachedDeferred?.complete(Unit)
+            flushPendingStartRequestIfReady()
+        }
+    }
+
+    fun onVideoSurfaceDetached() {
+        attachedSurfacePlayer = null
+    }
+
+    private fun flushPendingStartRequestIfReady() {
+        val player = activePlayer ?: return
+        if (attachedSurfacePlayer !== player) return
+        val req = pendingStartRequest ?: return
+        pendingStartRequest = null
+        surfaceWaitJob?.cancel()
+        surfaceWaitJob = null
+        req.invoke()
+    }
+
     @VisibleForTesting
-    internal fun attachPlayerForTesting(player: Player) {
+    internal fun attachPlayerForTesting(player: Player, waitForSurfaceAttach: Boolean = false) {
         controllerConnectJob?.cancel()
+        surfaceWaitJob?.cancel()
+        surfaceWaitJob = null
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
         activePlayer?.removeListener(playerListener)
         activePlayer = player
         player.addListener(playerListener)
         _boundPlayer.value = player
+        if (!waitForSurfaceAttach) {
+            attachedSurfacePlayer = player
+            surfaceAttachedDeferred?.complete(Unit)
+            flushPendingStartRequestIfReady()
+        } else {
+            attachedSurfacePlayer = null
+            surfaceAttachedDeferred = CompletableDeferred()
+        }
         syncSubtitleLoopState()
         refreshActiveSubtitleCue()
     }
@@ -531,6 +617,8 @@ class PlayerViewModel @Inject constructor(
             activeCandidateIndex = 0
             candidatesResolvedFromRepo = false
             uaFallbackInjected = false
+            lastAudioCapableCandidateIndex = null
+            videoFallbackTriggeredForCandidateIndex = -1
         }
         startCandidateAt(channel, activeCandidateIndex, resumeMs)
     }
@@ -548,6 +636,15 @@ class PlayerViewModel @Inject constructor(
                 headers = channel.httpHeaders,
             )
         lastSubmittedUrl = candidate.url
+        _state.update {
+            it.copy(
+                hasRenderedFirstFrame = false,
+                hasSelectedVideoTrack = false,
+                hasVideoTracksInStream = false,
+                videoWidth = 0,
+                videoHeight = 0,
+            )
+        }
         val action = {
             val controller = activePlayer
             if (controller != null) {
@@ -571,10 +668,66 @@ class PlayerViewModel @Inject constructor(
                 controller.playWhenReady = true
             }
         }
-        if (activePlayer != null) {
+        val current = activePlayer
+        if (current != null && attachedSurfacePlayer === current) {
+            pendingStartRequest = null
             action()
         } else {
             pendingStartRequest = action
+            if (current != null) {
+                surfaceWaitJob?.cancel()
+                surfaceWaitJob = viewModelScope.launch {
+                    val signal = surfaceAttachedDeferred ?: CompletableDeferred<Unit>().also {
+                        surfaceAttachedDeferred = it
+                    }
+                    withTimeoutOrNull(SURFACE_ATTACH_WAIT_MS) {
+                        signal.await()
+                    }
+                    pendingStartRequest?.let { req ->
+                        pendingStartRequest = null
+                        req.invoke()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun maybeFallbackForMissingVideoTrack(
+        player: Player,
+        videoSummary: VideoTrackSummary,
+    ) {
+        if (!videoSummary.hasVideoTrackGroups || videoSummary.hasSelectedVideoTrack) return
+        if (videoFallbackTriggeredForCandidateIndex == activeCandidateIndex) return
+        val activeChannel = _state.value.channel ?: return
+
+        videoFallbackTriggeredForCandidateIndex = activeCandidateIndex
+        if (lastAudioCapableCandidateIndex == null) {
+            lastAudioCapableCandidateIndex = activeCandidateIndex
+        }
+
+        val playerPos = player.currentPosition.coerceAtLeast(0L)
+        val resumeAt = if (activeChannel.mediaType != MediaType.LIVE) {
+            if (playerPos > 5_000L) playerPos else activeInitialResumeMs
+        } else 0L
+
+        retryJob?.cancel()
+        retryJob = viewModelScope.launch {
+            resolveAndAppendFallbackCandidates(activeChannel, httpStatusCode = null)
+            if (isActive &&
+                _state.value.channel?.id == activeChannel.id &&
+                activeCandidateIndex + 1 < activeCandidates.size
+            ) {
+                activeCandidateIndex++
+                _state.update {
+                    it.copy(
+                        isRetrying = true,
+                        isBuffering = true,
+                        isError = false,
+                        errorMessage = "جارٍ تجربة مسار فيديو بديل...",
+                    )
+                }
+                startCandidateAt(activeChannel, activeCandidateIndex, resumeAt)
+            }
         }
     }
 
@@ -764,6 +917,28 @@ class PlayerViewModel @Inject constructor(
                     startCandidateAt(activeChannel, activeCandidateIndex, resumeAt)
                     return@launch
                 }
+            }
+
+            val fallbackAudioIdx = lastAudioCapableCandidateIndex
+            if (fallbackAudioIdx != null &&
+                fallbackAudioIdx != activeCandidateIndex &&
+                fallbackAudioIdx in activeCandidates.indices &&
+                isActive &&
+                _state.value.channel?.id == activeChannel.id
+            ) {
+                lastAudioCapableCandidateIndex = null
+                activeCandidateIndex = fallbackAudioIdx
+                videoFallbackTriggeredForCandidateIndex = fallbackAudioIdx
+                _state.update {
+                    it.copy(
+                        isRetrying = false,
+                        isBuffering = true,
+                        isError = false,
+                        errorMessage = null,
+                    )
+                }
+                startCandidateAt(activeChannel, activeCandidateIndex, resumeAt)
+                return@launch
             }
 
             val nextAttempt = currentState.retryAttempt + 1
@@ -1536,6 +1711,13 @@ class PlayerViewModel @Inject constructor(
     fun stopAndExit() {
         loadItemJob?.cancel()
         retryJob?.cancel()
+        surfaceWaitJob?.cancel()
+        surfaceWaitJob = null
+        pendingStartRequest = null
+        lastAudioCapableCandidateIndex = null
+        videoFallbackTriggeredForCandidateIndex = -1
+        activeItemKey = null
+        lastSubmittedUrl = null
         progressJob?.cancel()
         subtitleSyncJob?.cancel()
         epgJob?.cancel()
@@ -1547,6 +1729,15 @@ class PlayerViewModel @Inject constructor(
             controller.volume = 1f
             controller.stop()
             controller.clearMediaItems()
+        }
+        _state.update {
+            it.copy(
+                hasRenderedFirstFrame = false,
+                hasSelectedVideoTrack = false,
+                hasVideoTracksInStream = false,
+                videoWidth = 0,
+                videoHeight = 0,
+            )
         }
     }
 
@@ -1615,6 +1806,10 @@ class PlayerViewModel @Inject constructor(
     override fun onCleared() {
         loadItemJob?.cancel()
         retryJob?.cancel()
+        surfaceWaitJob?.cancel()
+        surfaceWaitJob = null
+        pendingStartRequest = null
+        attachedSurfacePlayer = null
         progressJob?.cancel()
         subtitleSyncJob?.cancel()
         epgJob?.cancel()
@@ -1631,6 +1826,7 @@ class PlayerViewModel @Inject constructor(
     companion object {
         private const val TAG = "PlayerViewModel"
         private const val MAX_PLAYBACK_CANDIDATES = 6
+        private const val SURFACE_ATTACH_WAIT_MS = 250L
         private const val FALLBACK_IPTV_USER_AGENT = "VLC/3.0.20 LibVLC/3.0.20"
     }
 }
