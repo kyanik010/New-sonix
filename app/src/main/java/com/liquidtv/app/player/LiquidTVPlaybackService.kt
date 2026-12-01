@@ -313,10 +313,6 @@ class LiquidTVPlaybackService : MediaSessionService() {
     }
 
     companion object {
-        private const val TS_EXTRACTOR_FLAGS =
-            DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
-                DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
-
         @OptIn(UnstableApi::class)
         @VisibleForTesting
         internal fun buildRenderersFactory(context: Context): DefaultRenderersFactory =
@@ -341,9 +337,13 @@ class LiquidTVPlaybackService : MediaSessionService() {
             context: Context,
             dataSourceFactory: DataSource.Factory,
         ): MediaSource.Factory {
+            val tsExtractorFlags =
+                DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
+                    DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
+
             val extractorsFactory = DefaultExtractorsFactory()
                 .setConstantBitrateSeekingEnabled(true)
-                .setTsExtractorFlags(TS_EXTRACTOR_FLAGS)
+                .setTsExtractorFlags(tsExtractorFlags)
                 .setAdtsExtractorFlags(AdtsExtractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING)
                 .setMp3ExtractorFlags(Mp3Extractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING)
 
@@ -353,7 +353,7 @@ class LiquidTVPlaybackService : MediaSessionService() {
                 .setLoadErrorHandlingPolicy(loadErrorPolicy)
 
             val hlsExtractorFactory = DefaultHlsExtractorFactory(
-                TS_EXTRACTOR_FLAGS,
+                tsExtractorFlags,
                 /* exposeCea608WhenMissingDeclarations = */ true,
             )
             val hlsFactory = HlsMediaSource.Factory(dataSourceFactory)
