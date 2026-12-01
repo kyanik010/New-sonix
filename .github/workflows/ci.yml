@@ -6,6 +6,7 @@ on:
       - main
       - 'feat/**'
       - 'fix/**'
+      - 'Back9'
   pull_request:
     branches:
       - main
