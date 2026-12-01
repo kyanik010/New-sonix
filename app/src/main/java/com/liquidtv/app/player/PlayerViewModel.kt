@@ -459,7 +459,6 @@ class PlayerViewModel @Inject constructor(
         activeSeriesId = null
         resetExternalSubtitlesForNewItem()
         detachExternalAudio()
-        externalAudioController.startSession()
 
         loadItemJob = viewModelScope.launch {
             when (mediaType) {
@@ -696,7 +695,7 @@ class PlayerViewModel @Inject constructor(
         player: Player,
         videoSummary: VideoTrackSummary,
     ) {
-        if (!videoSummary.hasVideoTrackGroups || videoSummary.hasSelectedVideoTrack) return
+        if (!videoSummary.hasVideoTrackGroups || videoSummary.hasSupportedVideoTrack || videoSummary.hasSelectedVideoTrack) return
         if (videoFallbackTriggeredForCandidateIndex == activeCandidateIndex) return
         val activeChannel = _state.value.channel ?: return
 
@@ -723,7 +722,7 @@ class PlayerViewModel @Inject constructor(
                         isRetrying = true,
                         isBuffering = true,
                         isError = false,
-                        errorMessage = "جارٍ تجربة مسار فيديو بديل...",
+                        errorMessage = null,
                     )
                 }
                 startCandidateAt(activeChannel, activeCandidateIndex, resumeAt)
@@ -911,7 +910,7 @@ class PlayerViewModel @Inject constructor(
                             isRetrying = true,
                             isBuffering = true,
                             isError = false,
-                            errorMessage = "جارٍ تجربة صيغة بث بديلة...",
+                            errorMessage = null,
                         )
                     }
                     startCandidateAt(activeChannel, activeCandidateIndex, resumeAt)
