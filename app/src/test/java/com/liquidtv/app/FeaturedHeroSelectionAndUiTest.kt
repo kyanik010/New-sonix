@@ -536,8 +536,8 @@ class FeaturedHeroSelectionAndUiTest {
         composeRule.onNode(hasTestTag("hero_epg_program") and hasText("الاستوديو التحليلي للمباراة")).assertIsDisplayed()
         composeRule.onNode(hasText("تقدم البرنامج") and hasAnyAncestor(hasTestTag("hero_panel"))).assertIsDisplayed()
         composeRule.onNodeWithTag("hero_epg_progress").assertIsDisplayed()
-        composeRule.onNode(hasText("شاهد الآن") and hasAnyAncestor(hasTestTag("hero_watch_button"))).assertIsDisplayed()
-        composeRule.onNode(hasText("إضافة للمفضلة") and hasAnyAncestor(hasTestTag("hero_favorite_button"))).assertIsDisplayed()
+        composeRule.onNode(hasTestTag("hero_watch_button") and hasText("شاهد الآن")).assertIsDisplayed()
+        composeRule.onNode(hasTestTag("hero_favorite_button") and hasText("إضافة للمفضلة")).assertIsDisplayed()
         composeRule.onNodeWithTag("hero_watch_button").assertIsFocused()
 
         // Verify 3-zone RTL geometry: Logo box is to the RIGHT of Title/Left content, and action buttons are BELOW Title/EPG
@@ -618,7 +618,7 @@ class FeaturedHeroSelectionAndUiTest {
         )
         composeRule.onNodeWithTag("hero_favorite_button").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodes(hasText("في المفضلة") and hasAnyAncestor(hasTestTag("hero_favorite_button"))).fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodes(hasTestTag("hero_favorite_button") and hasText("في المفضلة")).fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithTag("hero_watch_button").performClick()
         assertEquals(listOf("mv-netflix" to MediaType.MOVIE), clickedChannels)
@@ -670,9 +670,9 @@ class FeaturedHeroSelectionAndUiTest {
 
         composeRule.onNodeWithTag("hero_favorite_button").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodes(hasText("في المفضلة") and hasAnyAncestor(hasTestTag("hero_favorite_button"))).fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodes(hasTestTag("hero_favorite_button") and hasText("في المفضلة")).fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNode(hasText("في المفضلة") and hasAnyAncestor(hasTestTag("hero_favorite_button"))).assertIsDisplayed()
+        composeRule.onNode(hasTestTag("hero_favorite_button") and hasText("في المفضلة")).assertIsDisplayed()
 
         composeRule.onNodeWithTag("hero_watch_button").performClick()
         assertEquals(listOf("sr-prime"), clickedSeries)
