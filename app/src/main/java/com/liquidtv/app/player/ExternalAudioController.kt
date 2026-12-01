@@ -30,7 +30,6 @@ import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.mp3.Mp3Extractor
 import androidx.media3.extractor.ts.AdtsExtractor
-import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import com.liquidtv.app.data.audio.AudioNetworkSecurityValidator
 import com.liquidtv.app.data.security.LogSanitizer
 import com.liquidtv.app.di.NetworkModule
@@ -114,6 +113,7 @@ class Media3ExternalAudioController @Inject constructor(
     private var playerListener: Player.Listener? = null
     private var analyticsListener: AnalyticsListener? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
+    private var loudnessEnhancerSessionId: Int = C.AUDIO_SESSION_ID_UNSET
 
     private var generation: Long = 0L
     private var holdGeneration: Long = 0L
@@ -179,7 +179,7 @@ class Media3ExternalAudioController @Inject constructor(
             holdGeneration++
             val activeGen = generation
             cancelAllRunnables()
-            stopCurrentSourceInternal()
+            prepareForSourceSwitchInternal()
 
             this.activeChannel = channel
             this.isVideoLive = isVideoLive
@@ -421,13 +421,8 @@ class Media3ExternalAudioController @Inject constructor(
 
         val extractorsFactory = DefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
-            .setConstantBitrateSeekingAlwaysEnabled(true)
             .setAdtsExtractorFlags(AdtsExtractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING)
             .setMp3ExtractorFlags(Mp3Extractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING)
-            .setTsExtractorFlags(
-                DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
-                    DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS,
-            )
 
         val sourceFactory = DefaultMediaSourceFactory(resolvingDataSourceFactory, extractorsFactory)
             .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(4))
@@ -440,6 +435,7 @@ class Media3ExternalAudioController @Inject constructor(
             .build()
 
         val createdPlayer = ExoPlayer.Builder(context, renderersFactory)
+            .setLooper(Looper.getMainLooper())
             .setTrackSelector(trackSelector)
             .setLoadControl(loadControl)
             .setMediaSourceFactory(sourceFactory)
@@ -457,6 +453,7 @@ class Media3ExternalAudioController @Inject constructor(
         activeGen: Long,
         channel: ExternalAudioChannel,
     ) {
+        removePlayerListeners(audioPlayer)
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 if (!isCurrentPlayer(activeGen, audioPlayer) || activeChannel?.id != channel.id) return
@@ -688,9 +685,9 @@ class Media3ExternalAudioController @Inject constructor(
             pcmActiveStartedRealtimeMs = 0L
             firstPcmLoggedForAttempt = false
             audioPlayer.volume = volumeFloat
-            audioPlayer.setMediaItem(buildAudioMediaItem(channel, candidate))
-            audioPlayer.prepare()
             audioPlayer.playWhenReady = !pausedByPrimary
+            audioPlayer.setMediaItem(buildAudioMediaItem(channel, candidate), /* resetPosition = */ true)
+            audioPlayer.prepare()
             scheduleWatchdog(activeGen)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to prepare Media3 external audio source", e)
@@ -819,18 +816,35 @@ class Media3ExternalAudioController @Inject constructor(
     }
 
     private fun applyLoudnessEnhancer(activePlayer: ExoPlayer) {
-        releaseLoudnessEnhancer()
-        if (!boostEnabled) return
+        if (!boostEnabled) {
+            releaseLoudnessEnhancer()
+            return
+        }
         val sessionId = activePlayer.audioSessionId
         if (sessionId == C.AUDIO_SESSION_ID_UNSET || sessionId == 0) return
+        val existing = loudnessEnhancer
+        if (existing != null && loudnessEnhancerSessionId == sessionId) {
+            try {
+                if (!existing.enabled) {
+                    existing.enabled = true
+                }
+                return
+            } catch (_: Throwable) {
+                releaseLoudnessEnhancer()
+            }
+        } else {
+            releaseLoudnessEnhancer()
+        }
         try {
             loudnessEnhancer = LoudnessEnhancer(sessionId).apply {
                 setTargetGain(500) // +5 dB safe clarity boost
                 enabled = true
             }
+            loudnessEnhancerSessionId = sessionId
         } catch (e: Throwable) {
             Log.w(TAG, "LoudnessEnhancer unavailable on device: ${e.message}")
             loudnessEnhancer = null
+            loudnessEnhancerSessionId = C.AUDIO_SESSION_ID_UNSET
         }
     }
 
@@ -1004,15 +1018,33 @@ class Media3ExternalAudioController @Inject constructor(
         } catch (_: Throwable) {
         } finally {
             loudnessEnhancer = null
+            loudnessEnhancerSessionId = C.AUDIO_SESSION_ID_UNSET
+        }
+    }
+
+    private fun removePlayerListeners(activePlayer: ExoPlayer) {
+        playerListener?.let(activePlayer::removeListener)
+        analyticsListener?.let(activePlayer::removeAnalyticsListener)
+        playerListener = null
+        analyticsListener = null
+    }
+
+    private fun prepareForSourceSwitchInternal() {
+        val activePlayer = player ?: return
+        removePlayerListeners(activePlayer)
+        try {
+            activePlayer.playWhenReady = false
+            if (activePlayer.playbackParameters != PlaybackParameters.DEFAULT) {
+                activePlayer.playbackParameters = PlaybackParameters.DEFAULT
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to pause current external audio source before switch", e)
         }
     }
 
     private fun stopCurrentSourceInternal() {
         val activePlayer = player ?: return
-        playerListener?.let(activePlayer::removeListener)
-        analyticsListener?.let(activePlayer::removeAnalyticsListener)
-        playerListener = null
-        analyticsListener = null
+        removePlayerListeners(activePlayer)
         releaseLoudnessEnhancer()
         try {
             activePlayer.playWhenReady = false
