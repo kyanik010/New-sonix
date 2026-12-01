@@ -388,7 +388,7 @@ class FeaturedHeroSelectionAndUiTest {
     @Test
     fun `Room plus DataStore integration selects beyond 60, persists session, updates favorite reactively, and avoids repeat on relaunch`() = withUnconfinedMain {
         val subId = "sub-room"
-        database.subscriptionDao().insertSubscription(
+        database.subscriptionDao().upsertSubscription(
             SubscriptionEntity(
                 id = subId,
                 name = "SONIX VIP",
