@@ -11,7 +11,9 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -527,15 +529,15 @@ class FeaturedHeroSelectionAndUiTest {
 
         composeRule.onNodeWithTag("hero_panel").assertIsDisplayed()
         composeRule.onNodeWithTag("hero_logo_box").assertIsDisplayed()
-        composeRule.onNodeWithText("قناة ثمانية الرياضية").assertIsDisplayed()
-        composeRule.onNodeWithText("قنوات رياضية").assertIsDisplayed()
-        composeRule.onNodeWithText("مباشر").assertIsDisplayed()
-        composeRule.onNodeWithText("البث المباشر").assertIsDisplayed()
-        composeRule.onNodeWithText("الاستوديو التحليلي للمباراة").assertIsDisplayed()
-        composeRule.onNodeWithText("تقدم البرنامج").assertIsDisplayed()
+        composeRule.onNode(hasTestTag("hero_title") and hasText("قناة ثمانية الرياضية")).assertIsDisplayed()
+        composeRule.onNode(hasText("قنوات رياضية") and hasAnyAncestor(hasTestTag("hero_panel"))).assertIsDisplayed()
+        composeRule.onNode(hasText("مباشر") and hasAnyAncestor(hasTestTag("hero_media_badge"))).assertIsDisplayed()
+        composeRule.onNode(hasText("البث المباشر") and hasAnyAncestor(hasTestTag("hero_panel"))).assertIsDisplayed()
+        composeRule.onNode(hasTestTag("hero_epg_program") and hasText("الاستوديو التحليلي للمباراة")).assertIsDisplayed()
+        composeRule.onNode(hasText("تقدم البرنامج") and hasAnyAncestor(hasTestTag("hero_panel"))).assertIsDisplayed()
         composeRule.onNodeWithTag("hero_epg_progress").assertIsDisplayed()
-        composeRule.onNodeWithText("شاهد الآن").assertIsDisplayed()
-        composeRule.onNodeWithText("إضافة للمفضلة").assertIsDisplayed()
+        composeRule.onNode(hasText("شاهد الآن") and hasAnyAncestor(hasTestTag("hero_watch_button"))).assertIsDisplayed()
+        composeRule.onNode(hasText("إضافة للمفضلة") and hasAnyAncestor(hasTestTag("hero_favorite_button"))).assertIsDisplayed()
         composeRule.onNodeWithTag("hero_watch_button").assertIsFocused()
 
         // Verify 3-zone RTL geometry: Logo box is to the RIGHT of Title/Left content, and action buttons are BELOW Title/EPG
@@ -570,7 +572,7 @@ class FeaturedHeroSelectionAndUiTest {
     }
 
     @Test
-    fun `Compose UI routes MOVIE to MediaType MOVIE and SERIES to onSeriesClick with accurate badges and favorite toggle`() {
+    fun `Compose UI routes MOVIE to MediaType MOVIE with accurate movie badge and favorite toggle`() {
         val movie = Channel(
             id = "mv-netflix",
             subscriptionId = "sub-mv",
@@ -605,19 +607,25 @@ class FeaturedHeroSelectionAndUiTest {
         }
 
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithText("The Original Movie").fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodes(hasTestTag("hero_panel")).fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithText("فيلم").assertIsDisplayed()
-        composeRule.onNodeWithText("Netflix 4K").assertIsDisplayed()
+        composeRule.onNode(hasTestTag("hero_title") and hasText("The Original Movie")).assertIsDisplayed()
+        composeRule.onNode(hasText("فيلم") and hasAnyAncestor(hasTestTag("hero_media_badge"))).assertIsDisplayed()
+        composeRule.onNode(hasText("Netflix 4K") and hasAnyAncestor(hasTestTag("hero_panel"))).assertIsDisplayed()
         assertTrue(
             "Movie hero must NOT show LIVE badge",
-            composeRule.onAllNodesWithText("مباشر").fetchSemanticsNodes().isEmpty(),
+            composeRule.onAllNodes(hasText("مباشر") and hasAnyAncestor(hasTestTag("hero_panel"))).fetchSemanticsNodes().isEmpty(),
         )
+        composeRule.onNodeWithTag("hero_favorite_button").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodes(hasText("في المفضلة") and hasAnyAncestor(hasTestTag("hero_favorite_button"))).fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithTag("hero_watch_button").performClick()
         assertEquals(listOf("mv-netflix" to MediaType.MOVIE), clickedChannels)
+    }
 
-        // Now test Series hero in new session
-        FeaturedSessionStore.resetSession()
+    @Test
+    fun `Compose UI routes SERIES to onSeriesClick with accurate series badge and favorite toggle`() {
         val series = SeriesItem(
             id = "sr-prime",
             subscriptionId = "sub-sr",
@@ -631,6 +639,7 @@ class FeaturedHeroSelectionAndUiTest {
         val seriesVm = trackVm(HomeViewModel(seriesRepo, seriesSub, prefs))
         val clickedSeries = mutableListOf<String>()
 
+        composeUsed = true
         composeRule.setContent {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 LiquidTVTheme {
@@ -649,20 +658,21 @@ class FeaturedHeroSelectionAndUiTest {
         }
 
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithText("مسلسل الفضاء").fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodes(hasTestTag("hero_panel")).fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithText("مسلسل").assertIsDisplayed()
-        composeRule.onNodeWithText("Prime Video Originals").assertIsDisplayed()
+        composeRule.onNode(hasTestTag("hero_title") and hasText("مسلسل الفضاء")).assertIsDisplayed()
+        composeRule.onNode(hasText("مسلسل") and hasAnyAncestor(hasTestTag("hero_media_badge"))).assertIsDisplayed()
+        composeRule.onNode(hasText("Prime Video Originals") and hasAnyAncestor(hasTestTag("hero_panel"))).assertIsDisplayed()
         assertTrue(
             "Series hero must NOT show LIVE badge",
-            composeRule.onAllNodesWithText("مباشر").fetchSemanticsNodes().isEmpty(),
+            composeRule.onAllNodes(hasText("مباشر") and hasAnyAncestor(hasTestTag("hero_panel"))).fetchSemanticsNodes().isEmpty(),
         )
 
         composeRule.onNodeWithTag("hero_favorite_button").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithText("في المفضلة").fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodes(hasText("في المفضلة") and hasAnyAncestor(hasTestTag("hero_favorite_button"))).fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithText("في المفضلة").assertIsDisplayed()
+        composeRule.onNode(hasText("في المفضلة") and hasAnyAncestor(hasTestTag("hero_favorite_button"))).assertIsDisplayed()
 
         composeRule.onNodeWithTag("hero_watch_button").performClick()
         assertEquals(listOf("sr-prime"), clickedSeries)
