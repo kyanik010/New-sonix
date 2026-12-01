@@ -131,6 +131,9 @@ class Media3ExternalAudioController @Inject constructor(
     private var lastVodSeekRealtimeMs: Long = 0L
     private var sourceAttemptStartedRealtimeMs: Long = 0L
     private var pcmActiveStartedRealtimeMs: Long = 0L
+    @Volatile private var attachRequestedRealtimeMs: Long = 0L
+    private var prepareStartedRealtimeMs: Long = 0L
+    private var readyLoggedForAttempt: Boolean = false
     private var sourceAttemptNumber: Int = 0
     private var firstPcmLoggedForAttempt: Boolean = false
     private var liveEndedRefreshCount: Int = 0
@@ -175,7 +178,10 @@ class Media3ExternalAudioController @Inject constructor(
         loudnessBoostEnabled: Boolean,
         startPaused: Boolean,
     ) {
+        val attachRequestedAtMs = SystemClock.elapsedRealtime()
         runOnMain {
+            attachRequestedRealtimeMs = attachRequestedAtMs
+            logDiagnostic("attach_received channelId=${channel.id}, startPaused=$startPaused")
             generation++
             holdGeneration++
             val activeGen = generation
@@ -362,14 +368,30 @@ class Media3ExternalAudioController @Inject constructor(
         if (!isCurrentGeneration(activeGen)) return
         val url = channel.streamUrl.trim()
         ioScope.launch {
+            val validationStartedAtMs = SystemClock.elapsedRealtime()
+            logDiagnostic(
+                "validation_started channelId=${channel.id}, " +
+                    "sinceAttachMs=${(validationStartedAtMs - attachRequestedRealtimeMs).coerceAtLeast(0L)}",
+            )
             val validationError = try {
                 AudioNetworkSecurityValidator.assertSafeUrl(url)
                 null
             } catch (e: Exception) {
                 e
             }
+            val validationFinishedAtMs = SystemClock.elapsedRealtime()
+            logDiagnostic(
+                "validation_finished channelId=${channel.id}, " +
+                    "validationMs=${(validationFinishedAtMs - validationStartedAtMs).coerceAtLeast(0L)}, " +
+                    "sinceAttachMs=${(validationFinishedAtMs - attachRequestedRealtimeMs).coerceAtLeast(0L)}, " +
+                    "result=${if (validationError == null) "ok" else validationError.javaClass.simpleName}",
+            )
             runOnMain {
                 if (!isCurrentGeneration(activeGen)) return@runOnMain
+                logDiagnostic(
+                    "validation_callback channelId=${channel.id}, " +
+                        "sinceAttachMs=${(SystemClock.elapsedRealtime() - attachRequestedRealtimeMs).coerceAtLeast(0L)}",
+                )
                 if (validationError != null) {
                     failPermanently(activeGen, validationError.message ?: "رابط مصدر الصوت غير صالح")
                 } else {
@@ -476,6 +498,16 @@ class Media3ExternalAudioController @Inject constructor(
                         )
                     }
                     Player.STATE_READY -> {
+                        if (!readyLoggedForAttempt) {
+                            readyLoggedForAttempt = true
+                            val readyAtMs = SystemClock.elapsedRealtime()
+                            logDiagnostic(
+                                "state_ready channelId=${channel.id}, attempt=$sourceAttemptNumber, " +
+                                    "candidate=${candidateIndex + 1}/${audioCandidates.size.coerceAtLeast(1)}, " +
+                                    "sinceAttachMs=${(readyAtMs - attachRequestedRealtimeMs).coerceAtLeast(0L)}, " +
+                                    "prepareToReadyMs=${if (prepareStartedRealtimeMs > 0L) (readyAtMs - prepareStartedRealtimeMs).coerceAtLeast(0L) else -1L}",
+                            )
+                        }
                         val hasSelectedAudio = audioPlayer.currentTracks.groups.any {
                             it.type == C.TRACK_TYPE_AUDIO && it.isSelected
                         }
@@ -646,10 +678,12 @@ class Media3ExternalAudioController @Inject constructor(
                     firstPcmLoggedForAttempt = true
                     pcmActiveStartedRealtimeMs = now
                     val firstPcmElapsedMs = (now - sourceAttemptStartedRealtimeMs).coerceAtLeast(0L)
-                    Log.i(
-                        TAG,
-                        "External audio first PCM: channelId=${channel.id}, attempt=$sourceAttemptNumber, " +
-                            "candidate=${candidateIndex + 1}/${audioCandidates.size.coerceAtLeast(1)}, elapsedMs=$firstPcmElapsedMs",
+                    logDiagnostic(
+                        "first_pcm channelId=${channel.id}, attempt=$sourceAttemptNumber, " +
+                            "candidate=${candidateIndex + 1}/${audioCandidates.size.coerceAtLeast(1)}, " +
+                            "attemptElapsedMs=$firstPcmElapsedMs, " +
+                            "sinceAttachMs=${(now - attachRequestedRealtimeMs).coerceAtLeast(0L)}, " +
+                            "prepareToPcmMs=${if (prepareStartedRealtimeMs > 0L) (now - prepareStartedRealtimeMs).coerceAtLeast(0L) else -1L}",
                     )
                 }
                 val alreadyVerified = pcmVerified
@@ -687,10 +721,26 @@ class Media3ExternalAudioController @Inject constructor(
             sourceAttemptNumber++
             sourceAttemptStartedRealtimeMs = SystemClock.elapsedRealtime()
             pcmActiveStartedRealtimeMs = 0L
+            prepareStartedRealtimeMs = 0L
+            readyLoggedForAttempt = false
             firstPcmLoggedForAttempt = false
             audioPlayer.volume = volumeFloat
+            val setMediaItemStartedAtMs = SystemClock.elapsedRealtime()
             audioPlayer.setMediaItem(buildAudioMediaItem(channel, candidate))
+            val prepareAtMs = SystemClock.elapsedRealtime()
+            prepareStartedRealtimeMs = prepareAtMs
+            logDiagnostic(
+                "prepare_started channelId=${channel.id}, attempt=$sourceAttemptNumber, " +
+                    "setMediaItemMs=${(prepareAtMs - setMediaItemStartedAtMs).coerceAtLeast(0L)}, " +
+                    "sinceAttachMs=${(prepareAtMs - attachRequestedRealtimeMs).coerceAtLeast(0L)}",
+            )
             audioPlayer.prepare()
+            val prepareReturnedAtMs = SystemClock.elapsedRealtime()
+            logDiagnostic(
+                "prepare_returned channelId=${channel.id}, attempt=$sourceAttemptNumber, " +
+                    "prepareCallMs=${(prepareReturnedAtMs - prepareAtMs).coerceAtLeast(0L)}, " +
+                    "sinceAttachMs=${(prepareReturnedAtMs - attachRequestedRealtimeMs).coerceAtLeast(0L)}",
+            )
             audioPlayer.playWhenReady = !pausedByPrimary
             scheduleWatchdog(activeGen)
         } catch (e: Exception) {
@@ -1040,6 +1090,12 @@ class Media3ExternalAudioController @Inject constructor(
         httpDataSourceFactory = null
         audioHttpClient = null
         activeAudioHeaders = emptyMap()
+    }
+
+    private fun logDiagnostic(message: String) {
+        if (com.liquidtv.app.BuildConfig.DEBUG) {
+            Log.i(TAG, "DIAG $message")
+        }
     }
 
     private fun runOnMain(block: () -> Unit) {

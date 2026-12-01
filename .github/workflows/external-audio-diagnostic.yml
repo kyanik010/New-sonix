@@ -1,0 +1,81 @@
+name: SONIX External Audio Diagnostic APK
+
+on:
+  push:
+    branches:
+      - fix/sonix-update-system-single-commit
+    paths:
+      - '.github/workflows/external-audio-diagnostic.yml'
+      - 'app/build.gradle.kts'
+      - 'app/src/main/java/com/liquidtv/app/player/ExternalAudioController.kt'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sonix-external-audio-diagnostic-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-diagnostic-apk:
+    name: Build and verify diagnostic Debug APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout target branch
+        uses: actions/checkout@v4
+        with:
+          ref: fix/sonix-update-system-single-commit
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@v4
+
+      - name: Create isolated diagnostic debug signing key
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v -keystore debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=SONIX Diagnostic Debug,O=SONIX,C=US"
+          fi
+
+      - name: Build diagnostic Debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew --no-daemon clean assembleDebug --stacktrace
+          test -s app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Verify APK package and signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          BUILD_TOOLS="$(find "${ANDROID_HOME}/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n1)"
+          "${BUILD_TOOLS}/apksigner" verify --verbose "$APK"
+          "${BUILD_TOOLS}/aapt" dump badging "$APK" | grep -F "package: name='com.liquidtv.app.diagnostic'"
+          sha256sum "$APK"
+
+      - name: Upload diagnostic Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: sonix-external-audio-diagnostic-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
