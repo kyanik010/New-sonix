@@ -17,7 +17,10 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -46,6 +49,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -138,6 +142,7 @@ class Media3ExternalAudioController @Inject constructor(
     private var firstPcmLoggedForAttempt: Boolean = false
     private var liveEndedRefreshCount: Int = 0
     private var liveEndedWindowStartMs: Long = 0L
+    @Volatile private var activeNetworkProbe: NetworkProbe? = null
 
     private var audioCandidates: MutableList<AudioStreamCandidate> = mutableListOf()
     private var candidateIndex: Int = 0
@@ -421,6 +426,12 @@ class Media3ExternalAudioController @Inject constructor(
             if (headers.isEmpty()) dataSpec else dataSpec.withAdditionalHeaders(headers)
         }
 
+        // Diagnostic wrapper records first HTTP open and first bytes without changing requests.
+        val diagnosticDataSourceFactory = DiagnosticDataSourceFactory(
+            upstreamFactory = resolvingDataSourceFactory,
+            probeProvider = { activeNetworkProbe },
+        )
+
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 /* minBufferMs = */ 10_000,
@@ -452,7 +463,7 @@ class Media3ExternalAudioController @Inject constructor(
                     DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS,
             )
 
-        val sourceFactory = DefaultMediaSourceFactory(resolvingDataSourceFactory, extractorsFactory)
+        val sourceFactory = DefaultMediaSourceFactory(diagnosticDataSourceFactory, extractorsFactory)
             .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(4))
         mediaSourceFactory = sourceFactory
 
@@ -729,6 +740,13 @@ class Media3ExternalAudioController @Inject constructor(
             audioPlayer.setMediaItem(buildAudioMediaItem(channel, candidate))
             val prepareAtMs = SystemClock.elapsedRealtime()
             prepareStartedRealtimeMs = prepareAtMs
+            activeNetworkProbe = NetworkProbe(
+                channelId = channel.id,
+                attempt = sourceAttemptNumber,
+                candidate = candidateIndex + 1,
+                prepareAtMs = prepareAtMs,
+                log = ::logDiagnostic,
+            )
             logDiagnostic(
                 "prepare_started channelId=${channel.id}, attempt=$sourceAttemptNumber, " +
                     "setMediaItemMs=${(prepareAtMs - setMediaItemStartedAtMs).coerceAtLeast(0L)}, " +
@@ -1090,6 +1108,108 @@ class Media3ExternalAudioController @Inject constructor(
         httpDataSourceFactory = null
         audioHttpClient = null
         activeAudioHeaders = emptyMap()
+    }
+
+    private class NetworkProbe(
+        private val channelId: String,
+        private val attempt: Int,
+        private val candidate: Int,
+        private val prepareAtMs: Long,
+        private val log: (String) -> Unit,
+    ) {
+        private val firstOpenClaimed = AtomicBoolean(false)
+        private val firstBytesLogged = AtomicBoolean(false)
+
+        fun claimFirstOpen(): Boolean = firstOpenClaimed.compareAndSet(false, true)
+
+        fun openStarted() {
+            log(
+                "http_open_started channelId=$channelId, attempt=$attempt, candidate=$candidate, " +
+                    "prepareToOpenMs=${elapsedSincePrepare()}",
+            )
+        }
+
+        fun openCompleted(openDurationMs: Long, contentLength: Long) {
+            log(
+                "http_open_completed channelId=$channelId, attempt=$attempt, candidate=$candidate, " +
+                    "openDurationMs=$openDurationMs, prepareToOpenMs=${elapsedSincePrepare()}, " +
+                    "contentLength=$contentLength",
+            )
+        }
+
+        fun openFailed(openDurationMs: Long, error: Throwable) {
+            log(
+                "http_open_failed channelId=$channelId, attempt=$attempt, candidate=$candidate, " +
+                    "openDurationMs=$openDurationMs, prepareToOpenMs=${elapsedSincePrepare()}, " +
+                    "error=${error.javaClass.simpleName}",
+            )
+        }
+
+        fun firstBytes(byteCount: Int) {
+            if (firstBytesLogged.compareAndSet(false, true)) {
+                log(
+                    "http_first_bytes channelId=$channelId, attempt=$attempt, candidate=$candidate, " +
+                        "prepareToFirstBytesMs=${elapsedSincePrepare()}, byteCount=$byteCount",
+                )
+            }
+        }
+
+        private fun elapsedSincePrepare(): Long =
+            (SystemClock.elapsedRealtime() - prepareAtMs).coerceAtLeast(0L)
+    }
+
+    private class DiagnosticDataSourceFactory(
+        private val upstreamFactory: DataSource.Factory,
+        private val probeProvider: () -> NetworkProbe?,
+    ) : DataSource.Factory {
+        override fun createDataSource(): DataSource =
+            DiagnosticDataSource(upstreamFactory.createDataSource(), probeProvider)
+    }
+
+    private class DiagnosticDataSource(
+        private val upstream: DataSource,
+        private val probeProvider: () -> NetworkProbe?,
+    ) : DataSource {
+        private var trackedProbe: NetworkProbe? = null
+
+        override fun addTransferListener(transferListener: TransferListener) {
+            upstream.addTransferListener(transferListener)
+        }
+
+        override fun open(dataSpec: DataSpec): Long {
+            val candidateProbe = probeProvider()
+            trackedProbe = candidateProbe?.takeIf { it.claimFirstOpen() }
+            val startedAtMs = SystemClock.elapsedRealtime()
+            trackedProbe?.openStarted()
+            return try {
+                val length = upstream.open(dataSpec)
+                trackedProbe?.openCompleted(
+                    openDurationMs = (SystemClock.elapsedRealtime() - startedAtMs).coerceAtLeast(0L),
+                    contentLength = length,
+                )
+                length
+            } catch (error: Throwable) {
+                trackedProbe?.openFailed(
+                    openDurationMs = (SystemClock.elapsedRealtime() - startedAtMs).coerceAtLeast(0L),
+                    error = error,
+                )
+                throw error
+            }
+        }
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            val bytesRead = upstream.read(buffer, offset, length)
+            if (bytesRead > 0) trackedProbe?.firstBytes(bytesRead)
+            return bytesRead
+        }
+
+        override fun getUri(): Uri? = upstream.uri
+
+        override fun getResponseHeaders(): Map<String, List<String>> = upstream.responseHeaders
+
+        override fun close() {
+            upstream.close()
+        }
     }
 
     private fun logDiagnostic(message: String) {
