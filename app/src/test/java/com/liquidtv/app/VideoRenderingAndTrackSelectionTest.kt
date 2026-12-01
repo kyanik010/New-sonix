@@ -20,7 +20,7 @@ import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.test.core.app.ApplicationProvider
 import com.liquidtv.app.data.audio.ExternalAudioCatalogRepository
-import com.liquidtv.app.data.local.UserPreferencesDataStore
+import com.liquidtv.app.data.datastore.UserPreferencesDataStore
 import com.liquidtv.app.data.remote.StremioAddonClient
 import com.liquidtv.app.domain.model.Channel
 import com.liquidtv.app.domain.model.EpisodeItem
