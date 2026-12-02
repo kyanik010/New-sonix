@@ -794,7 +794,12 @@ private fun HeroPanel(
     val watchInteraction = remember { MutableInteractionSource() }
     val colors = AppTheme.colors
     val currentProgram = if (featured is FeaturedContent.LiveChannel) epg.current else null
-    val heroHeight = if (isCompact) 190.dp else 220.dp
+    val isLive = featured is FeaturedContent.LiveChannel
+    val heroHeight = when {
+        isCompact -> 190.dp
+        isLive -> 220.dp
+        else -> 380.dp
+    }
     val cornerShape = remember { RoundedCornerShape(24.dp) }
     val imageUrl = featured.imageUrl?.trim()?.takeIf { it.isNotEmpty() }
     var imageLoadFailed by remember(imageUrl) { mutableStateOf(false) }
@@ -827,31 +832,33 @@ private fun HeroPanel(
                 .fillMaxSize()
                 .clip(cornerShape),
         ) {
-            // 1. Base SONIX navy + subtle gold cinematic gradient (always rendered as fallback & underlay)
             HeroCinematicFallbackBackdrop(
                 goldAccent = goldAccent,
                 modifier = Modifier.fillMaxSize(),
             )
 
-            // 2. Full-bleed media backdrop image
             if (imageUrl != null && !imageLoadFailed) {
                 when (featured) {
                     is FeaturedContent.Movie, is FeaturedContent.Series -> {
                         AsyncImage(
                             model = imageUrl,
-                            contentDescription = featured.name,
+                            contentDescription = null,
                             modifier = Modifier
                                 .fillMaxSize()
+                                .graphicsLayer {
+                                    alpha = 0.35f
+                                    scaleX = 1.2f
+                                    scaleY = 1.2f
+                                }
+                                .blur(28.dp)
                                 .testTag("hero_backdrop_image"),
                             contentScale = ContentScale.Crop,
-                            alignment = BiasAlignment(0.35f, -0.15f),
                             onError = { imageLoadFailed = true },
                             onSuccess = { imageLoadFailed = false },
                         )
                     }
 
                     is FeaturedContent.LiveChannel -> {
-                        // Blurred atmospheric backdrop derived from channel logo without distorting the logo itself
                         AsyncImage(
                             model = imageUrl,
                             contentDescription = null,
@@ -872,14 +879,12 @@ private fun HeroPanel(
                 }
             }
 
-            // 3. Multi-stop dark directional scrim (visually Left dark -> visually Right open artwork)
             HeroCinematicScrimOverlay(
                 goldAccent = goldAccent,
                 isCompact = isCompact,
                 modifier = Modifier.fillMaxSize(),
             )
 
-            // 4. Foreground content zones: visually LEFT = Info + Buttons (RTL inside), visually RIGHT = Artwork / Live Logo
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 if (isCompact) {
                     Column(
@@ -959,7 +964,6 @@ private fun HeroPanel(
                         horizontalArrangement = Arrangement.spacedBy(18.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        // Visually LEFT info + action buttons zone (with RTL Arabic text inside)
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                             Column(
                                 modifier = Modifier
@@ -978,11 +982,20 @@ private fun HeroPanel(
 
                                     Text(
                                         text = featured.name,
-                                        style = LiquidTypography.HeadlineMedium.copy(
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 23.sp,
-                                            lineHeight = 28.sp,
-                                        ),
+                                        style = if (isLive) {
+                                            LiquidTypography.HeadlineMedium.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 23.sp,
+                                                lineHeight = 28.sp,
+                                            )
+                                        } else {
+                                            LiquidTypography.HeadlineMedium.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 40.sp,
+                                                lineHeight = 44.sp,
+                                                letterSpacing = 2.sp,
+                                            )
+                                        },
                                         color = colors.text,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
@@ -1011,10 +1024,9 @@ private fun HeroPanel(
                             }
                         }
 
-                        // Visually RIGHT showcase zone: open backdrop for Movies/Series, crisp uncropped logo for Live TV
                         Box(
                             modifier = Modifier
-                                .weight(0.36f)
+                                .weight(if (isLive) 0.36f else 0.30f)
                                 .fillMaxHeight(),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -1025,13 +1037,29 @@ private fun HeroPanel(
                                     size = 128.dp,
                                     goldAccent = goldAccent,
                                 )
+                            } else if (imageUrl != null && !imageLoadFailed) {
+                                AsyncImage(
+                                    model = imageUrl,
+                                    contentDescription = featured.name,
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .aspectRatio(2f / 3f)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .border(
+                                            width = 1.dp,
+                                            color = goldAccent.copy(alpha = 0.45f),
+                                            shape = RoundedCornerShape(16.dp),
+                                        ),
+                                    contentScale = ContentScale.Crop,
+                                    onError = { imageLoadFailed = true },
+                                    onSuccess = { imageLoadFailed = false },
+                                )
                             }
                         }
                     }
                 }
             }
 
-            // 5. Crisp subtle gold + glass outer hairline border
             Box(
                 modifier = Modifier
                     .fillMaxSize()

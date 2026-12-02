@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
@@ -679,7 +680,7 @@ class FeaturedHeroSelectionAndUiTest {
     }
 
     @Test
-    fun `HeroPanel keeps fixed 220dp cinematic height and full-bleed backdrop for Movie with real metadata and focus stability`() {
+    fun `HeroPanel keeps fixed 380dp cinematic poster height and full-bleed backdrop for Movie with real metadata and focus stability`() {
         val localBackdropUri = "android.resource://${context.packageName}/${R.drawable.liquid_logo_horizontal}"
         val movie = Channel(
             id = "mv-full-backdrop",
@@ -724,24 +725,23 @@ class FeaturedHeroSelectionAndUiTest {
         }
 
         val panelBounds = composeRule.onNodeWithTag("hero_panel").getUnclippedBoundsInRoot()
-        val backdropBounds = composeRule.onNodeWithTag("hero_backdrop_image").getUnclippedBoundsInRoot()
         val titleBounds = composeRule.onNodeWithTag("hero_title").getUnclippedBoundsInRoot()
         val descBounds = composeRule.onNodeWithTag("hero_description").getUnclippedBoundsInRoot()
         val watchBounds = composeRule.onNodeWithTag("hero_watch_button").getUnclippedBoundsInRoot()
         val favBounds = composeRule.onNodeWithTag("hero_favorite_button").getUnclippedBoundsInRoot()
 
         val panelHeightDp = panelBounds.bottom.value - panelBounds.top.value
-        assertEquals("Wide HeroPanel height must be fixed at 220dp", 220f, panelHeightDp, 1.5f)
-        assertTrue("Wide HeroPanel height must stay <= 240dp", panelHeightDp <= 240f)
+        assertEquals("Wide Movie HeroPanel height must be fixed at 380dp", 380f, panelHeightDp, 1.5f)
 
-        // Full-backdrop fills the entire card bounds
+        val backdropBounds = composeRule.onNodeWithTag("hero_backdrop_image").getBoundsInRoot()
         assertTrue(
-            "Backdrop image must span the entire HeroPanel width and height",
-            backdropBounds.left.value <= panelBounds.left.value + 1f &&
-                backdropBounds.right.value >= panelBounds.right.value - 1f &&
-                backdropBounds.top.value <= panelBounds.top.value + 1f &&
-                backdropBounds.bottom.value >= panelBounds.bottom.value - 1f,
+            "Backdrop image ($backdropBounds) must span HeroPanel ($panelBounds)",
+            backdropBounds.left.value <= panelBounds.left.value + 2f &&
+                backdropBounds.right.value >= panelBounds.right.value - 2f &&
+                backdropBounds.top.value <= panelBounds.top.value + 2f &&
+                backdropBounds.bottom.value >= panelBounds.bottom.value - 2f,
         )
+        composeRule.onNode(androidx.compose.ui.test.hasContentDescription(movie.name) and hasAnyAncestor(hasTestTag("hero_panel"))).assertIsDisplayed()
 
         // Movie must NOT render an enclosed Live logo box
         assertTrue(
@@ -768,7 +768,7 @@ class FeaturedHeroSelectionAndUiTest {
     }
 
     @Test
-    fun `HeroPanel keeps fixed 220dp height and full-bleed backdrop for Series with coverUrl`() {
+    fun `HeroPanel keeps fixed 380dp height, blurred backdrop, and 2x3 poster for Series with coverUrl`() {
         val localBackdropUri = "android.resource://${context.packageName}/${R.drawable.liquid_logo_horizontal}"
         val series = SeriesItem(
             id = "sr-backdrop",
@@ -812,12 +812,14 @@ class FeaturedHeroSelectionAndUiTest {
         }
 
         val panelBounds = composeRule.onNodeWithTag("hero_panel").getUnclippedBoundsInRoot()
-        val backdropBounds = composeRule.onNodeWithTag("hero_backdrop_image").getUnclippedBoundsInRoot()
-        assertEquals(220f, panelBounds.bottom.value - panelBounds.top.value, 1.5f)
+        val backdropBounds = composeRule.onNodeWithTag("hero_backdrop_image").getBoundsInRoot()
+        assertEquals(380f, panelBounds.bottom.value - panelBounds.top.value, 1.5f)
         assertTrue(
-            backdropBounds.left.value <= panelBounds.left.value + 1f &&
-                backdropBounds.right.value >= panelBounds.right.value - 1f,
+            "Series backdrop ($backdropBounds) must span HeroPanel ($panelBounds)",
+            backdropBounds.left.value <= panelBounds.left.value + 2f &&
+                backdropBounds.right.value >= panelBounds.right.value - 2f,
         )
+        composeRule.onNode(androidx.compose.ui.test.hasContentDescription(series.name) and hasAnyAncestor(hasTestTag("hero_panel"))).assertIsDisplayed()
         composeRule.onNode(hasText("مسلسل") and hasAnyAncestor(hasTestTag("hero_media_badge"))).assertIsDisplayed()
         composeRule.onNode(hasText("2024") and hasAnyAncestor(hasTestTag("hero_panel"))).assertIsDisplayed()
         composeRule.onNode(hasText("★ 9.3") and hasAnyAncestor(hasTestTag("hero_panel"))).assertIsDisplayed()
@@ -826,7 +828,7 @@ class FeaturedHeroSelectionAndUiTest {
     }
 
     @Test
-    fun `HeroPanel falls back gracefully on broken backdrop URL without shifting 220dp height or hiding actions`() {
+    fun `HeroPanel falls back gracefully on broken backdrop URL without shifting 380dp height or hiding actions`() {
         val brokenMovie = Channel(
             id = "mv-broken-backdrop",
             subscriptionId = "sub-broken",
@@ -871,7 +873,7 @@ class FeaturedHeroSelectionAndUiTest {
         }
 
         val panelBounds = composeRule.onNodeWithTag("hero_panel").getUnclippedBoundsInRoot()
-        assertEquals(220f, panelBounds.bottom.value - panelBounds.top.value, 1.5f)
+        assertEquals(380f, panelBounds.bottom.value - panelBounds.top.value, 1.5f)
         composeRule.onNodeWithTag("hero_title").assertIsDisplayed()
         composeRule.onNodeWithTag("hero_description").assertIsDisplayed()
         composeRule.onNodeWithTag("hero_watch_button").assertIsDisplayed()
