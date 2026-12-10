@@ -7,6 +7,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.CookieJar
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.ByteArrayOutputStream
@@ -53,6 +54,7 @@ data class AddonStreamProbeResult(
     val hasHeaders: Boolean = false,
     val audioCodecHint: String? = null,
     val detail: String = "",
+    val detectedExtension: String? = null,
 )
 
 data class AddonStreamEvaluationOutcome(
@@ -140,11 +142,17 @@ class OkHttpAddonStreamProbe internal constructor(
 
     private val probeClient: OkHttpClient by lazy {
         okHttpClient.newBuilder()
+            .cookieJar(CookieJar.NO_COOKIES)
             .connectTimeout(CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
             .readTimeout(READ_TIMEOUT_MS, TimeUnit.MILLISECONDS)
             .callTimeout(CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-            .followRedirects(true)
-            .followSslRedirects(true)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .addInterceptor(
+                AudioHttpHeaderPolicy.SafeRedirectInterceptor(
+                    allowLoopbackForTesting = allowLoopbackForTesting,
+                ),
+            )
             .build()
     }
 
@@ -260,7 +268,8 @@ class OkHttpAddonStreamProbe internal constructor(
     private fun probeSingle(item: StremioStreamItem): AddonStreamProbeResult {
         val kind = AddonStreamProbe.classifySourceKind(item)
         val startedMs = System.currentTimeMillis()
-        val hasHeaders = item.headers.isNotEmpty()
+        val normalizedHeaders = AudioHttpHeaderPolicy.normalizeHeaders(item.headers)
+        val hasHeaders = normalizedHeaders.isNotEmpty()
 
         if (!allowLoopbackForTesting) {
             try {
@@ -277,7 +286,13 @@ class OkHttpAddonStreamProbe internal constructor(
             }
         }
 
-        val firstResp = executeGet(item.url, item.headers, maxBytes = MAX_PLAYLIST_BYTES, rangeHeader = null)
+        val firstResp = executeGet(
+            url = item.url,
+            originUrl = item.url,
+            headers = normalizedHeaders,
+            maxBytes = MAX_PLAYLIST_BYTES,
+            rangeHeader = null,
+        )
         val ttfbMs = firstResp.ttfbMs
         if (firstResp.error != null) {
             val verdict = if (firstResp.error is SocketTimeoutException) {
@@ -342,9 +357,10 @@ class OkHttpAddonStreamProbe internal constructor(
         // Case 1: HLS playlist (#EXTM3U)
         if (textPreview.startsWith("#EXTM3U", ignoreCase = true)) {
             val hlsCheck = inspectHlsPlaylist(
+                originUrl = item.url,
                 baseUrl = firstResp.finalUrl ?: item.url,
                 playlistText = textPreview,
-                headers = item.headers,
+                headers = normalizedHeaders,
                 depth = 0,
             )
             return AddonStreamProbeResult(
@@ -357,6 +373,7 @@ class OkHttpAddonStreamProbe internal constructor(
                 hasHeaders = hasHeaders,
                 audioCodecHint = hlsCheck.audioCodecHint,
                 detail = hlsCheck.detail,
+                detectedExtension = "m3u8",
             )
         }
 
@@ -368,6 +385,7 @@ class OkHttpAddonStreamProbe internal constructor(
             SegmentAudioStatus.UNKNOWN_MEDIA -> AddonStreamProbeVerdict.MANIFEST_OK_UNCONFIRMED
             SegmentAudioStatus.NOT_MEDIA -> AddonStreamProbeVerdict.INVALID_MANIFEST
         }
+        val inferredExt = inferBinaryExtension(binaryInspection, contentType, firstResp.finalUrl ?: item.url)
         return AddonStreamProbeResult(
             item = item,
             kind = kind,
@@ -378,7 +396,26 @@ class OkHttpAddonStreamProbe internal constructor(
             hasHeaders = hasHeaders,
             audioCodecHint = binaryInspection.codecHint,
             detail = binaryInspection.detail,
+            detectedExtension = inferredExt,
         )
+    }
+
+    private fun inferBinaryExtension(
+        inspection: SegmentAudioInspection,
+        contentType: String,
+        url: String,
+    ): String? {
+        val detail = inspection.detail.lowercase(Locale.ROOT)
+        val codec = inspection.codecHint.orEmpty().lowercase(Locale.ROOT)
+        return when {
+            detail.startsWith("pmt_") || detail.startsWith("ts_") || contentType.contains("mp2t") -> "ts"
+            codec.contains("mp3") || contentType.contains("audio/mpeg") -> "mp3"
+            codec == "aac-adts" || contentType.contains("audio/aac") -> "aac"
+            url.substringBefore('?').endsWith(".ts", ignoreCase = true) -> "ts"
+            url.substringBefore('?').endsWith(".aac", ignoreCase = true) -> "aac"
+            url.substringBefore('?').endsWith(".mp3", ignoreCase = true) -> "mp3"
+            else -> null
+        }
     }
 
     private data class HlsCheckResult(
@@ -389,6 +426,7 @@ class OkHttpAddonStreamProbe internal constructor(
     )
 
     private fun inspectHlsPlaylist(
+        originUrl: String,
         baseUrl: String,
         playlistText: String,
         headers: Map<String, String>,
@@ -412,8 +450,12 @@ class OkHttpAddonStreamProbe internal constructor(
         }
         if (audioMediaUri != null) {
             val resolvedAudio = resolveRelativeUrl(baseUrl, audioMediaUri)
-            val sub = fetchAndInspectChildPlaylistOrSegment(resolvedAudio, headers, depth + 1)
-            if (sub.verdict == AddonStreamProbeVerdict.VERIFIED_AUDIO) return sub
+            val sub = fetchAndInspectChildPlaylistOrSegment(originUrl, resolvedAudio, headers, depth + 1)
+            if (sub.verdict == AddonStreamProbeVerdict.VERIFIED_AUDIO ||
+                (sub.verdict == AddonStreamProbeVerdict.HTTP_ERROR && sub.httpCode in setOf(401, 403))
+            ) {
+                return sub
+            }
         }
 
         val variantIdx = lines.indexOfFirst { it.startsWith("#EXT-X-STREAM-INF", ignoreCase = true) }
@@ -423,7 +465,7 @@ class OkHttpAddonStreamProbe internal constructor(
                 return HlsCheckResult(AddonStreamProbeVerdict.INVALID_MANIFEST, detail = "master_no_variant_uri")
             }
             val resolvedVariant = resolveRelativeUrl(baseUrl, nextUriLine)
-            return fetchAndInspectChildPlaylistOrSegment(resolvedVariant, headers, depth + 1)
+            return fetchAndInspectChildPlaylistOrSegment(originUrl, resolvedVariant, headers, depth + 1)
         }
 
         // Media playlist: check #EXT-X-MAP init segment or first media segment
@@ -434,28 +476,70 @@ class OkHttpAddonStreamProbe internal constructor(
         val targetSegment = firstSegment ?: mapUri
             ?: return HlsCheckResult(AddonStreamProbeVerdict.INVALID_MANIFEST, detail = "hls_no_segments")
 
-        val resolvedSeg = resolveRelativeUrl(baseUrl, targetSegment)
+        val segResult = probeHlsSegmentUrl(
+            originUrl = originUrl,
+            targetUrl = resolveRelativeUrl(baseUrl, targetSegment),
+            headers = headers,
+        )
+
+        // If first media segment was fMP4 moof without init moov and #EXT-X-MAP exists, inspect init map too
+        if (segResult.verdict == AddonStreamProbeVerdict.MANIFEST_OK_UNCONFIRMED &&
+            mapUri != null &&
+            targetSegment != mapUri
+        ) {
+            val mapResult = probeHlsSegmentUrl(
+                originUrl = originUrl,
+                targetUrl = resolveRelativeUrl(baseUrl, mapUri),
+                headers = headers,
+            )
+            if (mapResult.verdict == AddonStreamProbeVerdict.VERIFIED_AUDIO ||
+                mapResult.verdict == AddonStreamProbeVerdict.NO_AUDIO_TRACK ||
+                (mapResult.verdict == AddonStreamProbeVerdict.HTTP_ERROR && mapResult.httpCode in setOf(401, 403))
+            ) {
+                return mapResult
+            }
+        }
+        return segResult
+    }
+
+    private fun probeHlsSegmentUrl(
+        originUrl: String,
+        targetUrl: String,
+        headers: Map<String, String>,
+    ): HlsCheckResult {
         if (!allowLoopbackForTesting) {
             try {
-                AudioNetworkSecurityValidator.assertSafeUrl(resolvedSeg)
+                AudioNetworkSecurityValidator.assertSafeUrl(targetUrl)
             } catch (_: Exception) {
                 return HlsCheckResult(AddonStreamProbeVerdict.NETWORK_ERROR, detail = "segment_blocked")
             }
         }
 
-        val segResp = executeGet(
-            url = resolvedSeg,
+        var segResp = executeGet(
+            url = targetUrl,
+            originUrl = originUrl,
             headers = headers,
             maxBytes = SEGMENT_PROBE_BYTES,
             rangeHeader = "bytes=0-${SEGMENT_PROBE_BYTES - 1}",
         )
+        // Some HLS CDNs reject Range headers (400/405/416/501); fall back cleanly to bounded GET without Range.
+        if (segResp.error == null && segResp.httpCode in setOf(400, 405, 416, 501)) {
+            segResp = executeGet(
+                url = targetUrl,
+                originUrl = originUrl,
+                headers = headers,
+                maxBytes = SEGMENT_PROBE_BYTES,
+                rangeHeader = null,
+            )
+        }
+
         if (segResp.error != null) {
-            val verdict = if (segResp.error is SocketTimeoutException) {
-                AddonStreamProbeVerdict.TIMEOUT
-            } else {
-                AddonStreamProbeVerdict.NETWORK_ERROR
-            }
-            return HlsCheckResult(verdict, detail = "seg_${segResp.error.javaClass.simpleName}")
+            // Manifest already succeeded with HTTP 200 #EXTM3U; treat segment probe timeout/network glitch as unconfirmed playable.
+            return HlsCheckResult(
+                verdict = AddonStreamProbeVerdict.MANIFEST_OK_UNCONFIRMED,
+                httpCode = 200,
+                detail = "manifest_ok_seg_${segResp.error.javaClass.simpleName}",
+            )
         }
         if (segResp.httpCode !in 200..299 && segResp.httpCode != 206) {
             return HlsCheckResult(
@@ -492,6 +576,7 @@ class OkHttpAddonStreamProbe internal constructor(
     }
 
     private fun fetchAndInspectChildPlaylistOrSegment(
+        originUrl: String,
         url: String,
         headers: Map<String, String>,
         depth: Int,
@@ -503,14 +588,20 @@ class OkHttpAddonStreamProbe internal constructor(
                 return HlsCheckResult(AddonStreamProbeVerdict.NETWORK_ERROR, detail = "child_blocked")
             }
         }
-        val resp = executeGet(url, headers, maxBytes = MAX_PLAYLIST_BYTES, rangeHeader = null)
+        val resp = executeGet(
+            url = url,
+            originUrl = originUrl,
+            headers = headers,
+            maxBytes = MAX_PLAYLIST_BYTES,
+            rangeHeader = null,
+        )
         if (resp.error != null) {
-            val verdict = if (resp.error is SocketTimeoutException) {
-                AddonStreamProbeVerdict.TIMEOUT
-            } else {
-                AddonStreamProbeVerdict.NETWORK_ERROR
-            }
-            return HlsCheckResult(verdict, detail = resp.error.javaClass.simpleName)
+            // Master playlist returned HTTP 200 #EXTM3U; only reject on explicit HTTP error or invalid manifest.
+            return HlsCheckResult(
+                verdict = AddonStreamProbeVerdict.MANIFEST_OK_UNCONFIRMED,
+                httpCode = 200,
+                detail = "master_ok_child_${resp.error.javaClass.simpleName}",
+            )
         }
         if (resp.httpCode !in 200..299) {
             return HlsCheckResult(AddonStreamProbeVerdict.HTTP_ERROR, httpCode = resp.httpCode, detail = "child_http_${resp.httpCode}")
@@ -520,7 +611,7 @@ class OkHttpAddonStreamProbe internal constructor(
             return HlsCheckResult(AddonStreamProbeVerdict.INVALID_MANIFEST, httpCode = resp.httpCode, detail = "child_html")
         }
         return if (text.startsWith("#EXTM3U", ignoreCase = true)) {
-            inspectHlsPlaylist(resp.finalUrl ?: url, text, headers, depth)
+            inspectHlsPlaylist(originUrl, resp.finalUrl ?: url, text, headers, depth)
         } else {
             val inspection = MediaStreamAudioInspector.inspectSegmentBytes(resp.bytes)
             when (inspection.kind) {
@@ -543,19 +634,33 @@ class OkHttpAddonStreamProbe internal constructor(
 
     private fun executeGet(
         url: String,
+        originUrl: String,
         headers: Map<String, String>,
         maxBytes: Int,
         rangeHeader: String?,
     ): RawGetResult {
         val started = System.currentTimeMillis()
-        val reqBuilder = Request.Builder().url(url)
-        headers.forEach { (k, v) ->
+        val scopedHeaders = AudioHttpHeaderPolicy.filterHeadersForTargetUrl(
+            headers = headers,
+            originUrl = originUrl,
+            targetUrl = url,
+        ).toMutableMap()
+        if (rangeHeader != null && scopedHeaders.keys.none { it.equals("Range", ignoreCase = true) }) {
+            scopedHeaders["Range"] = rangeHeader
+        }
+        val reqBuilder = Request.Builder()
+            .url(url)
+            .tag(
+                AudioHttpHeaderPolicy.RequestHeaderContext::class.java,
+                AudioHttpHeaderPolicy.RequestHeaderContext(
+                    originUrl = originUrl,
+                    baseHeaders = scopedHeaders,
+                ),
+            )
+        scopedHeaders.forEach { (k, v) ->
             if (k.isNotBlank() && v.isNotBlank()) {
                 reqBuilder.header(k, v)
             }
-        }
-        if (rangeHeader != null && !headers.keys.any { it.equals("Range", ignoreCase = true) }) {
-            reqBuilder.header("Range", rangeHeader)
         }
         return try {
             probeClient.newCall(reqBuilder.build()).execute().use { resp ->
@@ -623,9 +728,10 @@ class OkHttpAddonStreamProbe internal constructor(
             return "البث المتاح حالياً يحتوي على فيديو فقط بدون مسار صوتي."
         }
         val httpCodes = results.mapNotNull { it.httpCode }
+        val authCode = httpCodes.firstOrNull { it == 401 || it == 403 }
         return when {
-            httpCodes.any { it == 401 || it == 403 } && httpCodes.none { it >= 500 } ->
-                "تم رفض الوصول للبث من المصدر (HTTP 403)؛ قد تكون الجلسة منتهية أو الترويسة مرفوضة."
+            authCode != null && httpCodes.none { it >= 500 } ->
+                "تم رفض الوصول للبث من المصدر (HTTP $authCode)؛ قد تكون الجلسة منتهية أو الترويسة مرفوضة."
             httpCodes.any { it == 429 } ->
                 "خادم البث مشغول أو تم تجاوز حد الطلبات (HTTP 429)، يرجى المحاولة لاحقاً."
             httpCodes.all { it == 404 || it == 410 } && httpCodes.isNotEmpty() ->

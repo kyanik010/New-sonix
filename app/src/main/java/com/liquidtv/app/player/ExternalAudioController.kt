@@ -29,12 +29,14 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.UnrecognizedInputFormatException
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.mp3.Mp3Extractor
 import androidx.media3.extractor.ts.AdtsExtractor
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
+import com.liquidtv.app.data.audio.AudioHttpHeaderPolicy
 import com.liquidtv.app.data.audio.AudioNetworkSecurityValidator
 import com.liquidtv.app.di.NetworkModule
 import com.liquidtv.app.domain.model.ExternalAudioChannel
@@ -116,10 +118,21 @@ interface ExternalAudioController {
 
 @OptIn(UnstableApi::class)
 @Singleton
-class Media3ExternalAudioController @Inject constructor(
+class Media3ExternalAudioController internal constructor(
     @ApplicationContext private val context: Context,
     private val okHttpClient: OkHttpClient,
+    private val allowLoopbackForTesting: Boolean,
 ) : ExternalAudioController {
+
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+        okHttpClient: OkHttpClient,
+    ) : this(
+        context = context,
+        okHttpClient = okHttpClient,
+        allowLoopbackForTesting = false,
+    )
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -133,8 +146,10 @@ class Media3ExternalAudioController @Inject constructor(
     private var playerListener: Player.Listener? = null
     private var analyticsListener: AnalyticsListener? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
+    private val scopedCookieJar = AudioHttpHeaderPolicy.ScopedAudioCookieJar()
 
     private var generation: Long = 0L
+    private var startAttemptGen: Long = 0L
     private var holdGeneration: Long = 0L
     private var activeChannel: ExternalAudioChannel? = null
     private var isVideoLive: Boolean = true
@@ -168,6 +183,9 @@ class Media3ExternalAudioController @Inject constructor(
 
     @Volatile
     private var activeAudioHeaders: Map<String, String> = emptyMap()
+
+    @Volatile
+    private var activeCandidateOriginUrl: String = ""
 
     private var retryRunnable: Runnable? = null
     private var watchdogRunnable: Runnable? = null
@@ -241,6 +259,8 @@ class Media3ExternalAudioController @Inject constructor(
             this.addonRenewalCount = 0
             this.permanentlyFailedCandidateKeys.clear()
             this.activeAudioHeaders = emptyMap()
+            this.activeCandidateOriginUrl = ""
+            this.scopedCookieJar.clear()
 
             _engineState.value = ExternalAudioEngineState(
                 channelId = channel.id,
@@ -401,6 +421,7 @@ class Media3ExternalAudioController @Inject constructor(
 
     private fun startPlayer(activeGen: Long, channel: ExternalAudioChannel) {
         if (!isCurrentGeneration(activeGen)) return
+        val attemptGen = ++startAttemptGen
         val url = channel.streamUrl.trim()
         ioScope.launch {
             val validationStartedAtMs = SystemClock.elapsedRealtime()
@@ -408,11 +429,15 @@ class Media3ExternalAudioController @Inject constructor(
                 "validation_started channelId=${channel.id}, " +
                     "sinceAttachMs=${(validationStartedAtMs - attachRequestedRealtimeMs).coerceAtLeast(0L)}",
             )
-            val validationError = try {
-                AudioNetworkSecurityValidator.assertSafeUrl(url)
+            val validationError = if (allowLoopbackForTesting) {
                 null
-            } catch (e: Exception) {
-                e
+            } else {
+                try {
+                    AudioNetworkSecurityValidator.assertSafeUrl(url)
+                    null
+                } catch (e: Exception) {
+                    e
+                }
             }
             val validationFinishedAtMs = SystemClock.elapsedRealtime()
             logDiagnostic(
@@ -422,7 +447,7 @@ class Media3ExternalAudioController @Inject constructor(
                     "result=${if (validationError == null) "ok" else validationError.javaClass.simpleName}",
             )
             runOnMain {
-                if (!isCurrentGeneration(activeGen)) return@runOnMain
+                if (!isCurrentGeneration(activeGen) || startAttemptGen != attemptGen) return@runOnMain
                 logDiagnostic(
                     "validation_callback channelId=${channel.id}, " +
                         "sinceAttachMs=${(SystemClock.elapsedRealtime() - attachRequestedRealtimeMs).coerceAtLeast(0L)}",
@@ -440,10 +465,24 @@ class Media3ExternalAudioController @Inject constructor(
         player?.let { return it }
 
         val audioClient = okHttpClient.newBuilder()
+            .cookieJar(scopedCookieJar)
             .connectTimeout(6, TimeUnit.SECONDS)
             .readTimeout(10, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .followSslRedirects(true)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .addInterceptor(
+                AudioHttpHeaderPolicy.SafeRedirectInterceptor(
+                    allowLoopbackForTesting = allowLoopbackForTesting,
+                    contextProvider = { req ->
+                        val origin = activeCandidateOriginUrl.ifBlank { req.url.toString() }
+                        AudioHttpHeaderPolicy.RequestHeaderContext(
+                            originUrl = origin,
+                            baseHeaders = activeAudioHeaders,
+                        )
+                    },
+                    scopedCookieJar = scopedCookieJar,
+                ),
+            )
             .eventListenerFactory { _ ->
                 AudioOkHttpEventListener { activeNetworkProbe }
             }
@@ -451,11 +490,19 @@ class Media3ExternalAudioController @Inject constructor(
         audioHttpClient = audioClient
 
         val dataSourceFactory = OkHttpDataSource.Factory(audioClient)
-            .setUserAgent(NetworkModule.DEFAULT_MEDIA_USER_AGENT)
         httpDataSourceFactory = dataSourceFactory
 
         val resolvingDataSourceFactory = ResolvingDataSource.Factory(dataSourceFactory) { dataSpec ->
-            val headers = activeAudioHeaders
+            val filtered = AudioHttpHeaderPolicy.filterHeadersForTargetUrl(
+                headers = activeAudioHeaders,
+                originUrl = activeCandidateOriginUrl,
+                targetUrl = dataSpec.uri.toString(),
+            )
+            val headers = if (filtered.keys.any { it.equals("User-Agent", ignoreCase = true) }) {
+                filtered
+            } else {
+                filtered + ("User-Agent" to NetworkModule.DEFAULT_MEDIA_USER_AGENT)
+            }
             if (headers.isEmpty()) dataSpec else dataSpec.withAdditionalHeaders(headers)
         }
 
@@ -712,14 +759,50 @@ class Media3ExternalAudioController @Inject constructor(
                 )
                 Log.w(TAG, "External audio error: $sanitizedDiag, cause=${PlayerMediaHelper.describeRootCause(error)}")
 
+                val isAddonSource = channel.sourceType == ExternalAudioSourceType.ADDON
+                val isParseError = error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED ||
+                    PlayerMediaHelper.findCause<UnrecognizedInputFormatException>(error) != null
+
+                if (isAddonSource &&
+                    candidate != null &&
+                    !candidate.forceAutoSniff &&
+                    isParseError &&
+                    detectAudioStreamMimeType(activeUrl, candidate.explicitExtension) != null
+                ) {
+                    val sniffCandidate = candidate.copy(
+                        explicitExtension = null,
+                        forceAutoSniff = true,
+                    )
+                    val sniffKey = candidateKey(
+                        url = sniffCandidate.url,
+                        headers = sniffCandidate.customHeaders,
+                        uaOverride = sniffCandidate.userAgentOverride,
+                        forceAutoSniff = true,
+                    )
+                    if (sniffKey !in permanentlyFailedCandidateKeys &&
+                        audioCandidates.none { it.url == sniffCandidate.url && it.forceAutoSniff } &&
+                        audioCandidates.size < MAX_AUDIO_CANDIDATES
+                    ) {
+                        audioCandidates.add(candidateIndex + 1, sniffCandidate)
+                    }
+                }
+
                 val hasUserAgent = candidate?.let {
                     !it.userAgentOverride.isNullOrBlank() ||
                         it.customHeaders.keys.any { k -> k.equals("User-Agent", ignoreCase = true) }
                 } ?: false
 
-                if (httpCode != null && httpCode in setOf(400, 403, 405, 406, 503) && !uaFallbackAdded && !hasUserAgent) {
+                val uaTriggerCodes = if (isAddonSource) {
+                    setOf(400, 401, 403, 405, 406, 503)
+                } else {
+                    setOf(400, 403, 405, 406, 503)
+                }
+                if (httpCode != null && httpCode in uaTriggerCodes && !uaFallbackAdded && !hasUserAgent) {
                     uaFallbackAdded = true
-                    val fallbackUa = if (channel.sourceType == ExternalAudioSourceType.ADDON) {
+                    val fallbackUa = if (isAddonSource) {
                         VAVOO_FALLBACK_USER_AGENT
                     } else {
                         FALLBACK_AUDIO_USER_AGENT
@@ -727,7 +810,7 @@ class Media3ExternalAudioController @Inject constructor(
                     audioCandidates += AudioStreamCandidate(
                         url = activeUrl,
                         explicitExtension = candidate?.explicitExtension,
-                        forceAutoSniff = channel.sourceType != ExternalAudioSourceType.ADDON,
+                        forceAutoSniff = !isAddonSource,
                         userAgentOverride = fallbackUa,
                         customHeaders = candidate?.customHeaders ?: channel.httpHeaders,
                         sourceLabel = sourceLabel,
@@ -735,7 +818,12 @@ class Media3ExternalAudioController @Inject constructor(
                 }
 
                 val permanent = PlayerMediaHelper.isPermanentError(error)
-                val tryAlternate = PlayerMediaHelper.shouldTryAlternateCandidate(error)
+                val tryAlternate = if (isAddonSource) {
+                    error.errorCode != PlaybackException.ERROR_CODE_DRM_CONTENT_ERROR &&
+                        error.errorCode != PlaybackException.ERROR_CODE_DRM_LICENSE_ACQUISITION_FAILED
+                } else {
+                    PlayerMediaHelper.shouldTryAlternateCandidate(error)
+                }
                 val message = PlayerMediaHelper.formatExternalAudioUserError(category, httpCode)
                 scheduleRetry(
                     activeGen = activeGen,
@@ -806,12 +894,16 @@ class Media3ExternalAudioController @Inject constructor(
                     customHeaders = channel.httpHeaders,
                     sourceLabel = channel.activeSourceLabel,
                 )
-            activeAudioHeaders = buildMap {
-                putAll(candidate.customHeaders)
-                if (candidate.userAgentOverride != null) {
-                    put("User-Agent", candidate.userAgentOverride)
-                }
-            }
+            scopedCookieJar.clear()
+            activeCandidateOriginUrl = candidate.url
+            activeAudioHeaders = AudioHttpHeaderPolicy.normalizeHeaders(
+                buildMap {
+                    putAll(candidate.customHeaders)
+                    if (!candidate.userAgentOverride.isNullOrBlank()) {
+                        put("User-Agent", candidate.userAgentOverride)
+                    }
+                },
+            )
             _engineState.value = _engineState.value.copy(
                 activeSourceLabel = candidate.sourceLabel.takeIf { it.isNotBlank() },
             )
@@ -954,15 +1046,17 @@ class Media3ExternalAudioController @Inject constructor(
         url: String,
         headers: Map<String, String>,
         uaOverride: String? = null,
+        forceAutoSniff: Boolean = false,
     ): String {
         val merged = buildMap {
-            headers.forEach { (k, v) ->
-                if (k.isNotBlank() && v.isNotBlank()) put(k.lowercase(Locale.ROOT), v)
+            AudioHttpHeaderPolicy.normalizeHeaders(headers).forEach { (k, v) ->
+                put(k.lowercase(Locale.ROOT), v)
             }
-            if (!uaOverride.isNullOrBlank()) put("user-agent", uaOverride)
+            if (!uaOverride.isNullOrBlank()) put("user-agent", uaOverride.trim())
         }
         val hdrStr = merged.entries.sortedBy { it.key }.joinToString("&") { "${it.key}=${it.value}" }
-        return "${url.trim()}|$hdrStr"
+        val modeSuffix = if (forceAutoSniff) "|AUTO" else ""
+        return "${url.trim()}|$hdrStr$modeSuffix"
     }
 
     private fun currentCandidate(): AudioStreamCandidate? =
@@ -1121,6 +1215,7 @@ class Media3ExternalAudioController @Inject constructor(
                     url = failed.url,
                     headers = failed.customHeaders,
                     uaOverride = failed.userAgentOverride,
+                    forceAutoSniff = failed.forceAutoSniff,
                 )
             }
         }
@@ -1128,7 +1223,12 @@ class Media3ExternalAudioController @Inject constructor(
         if (tryAlternateCandidate) {
             val nextIdx = ((candidateIndex + 1) until audioCandidates.size).firstOrNull { idx ->
                 val cand = audioCandidates[idx]
-                candidateKey(cand.url, cand.customHeaders, cand.userAgentOverride) !in permanentlyFailedCandidateKeys
+                candidateKey(
+                    url = cand.url,
+                    headers = cand.customHeaders,
+                    uaOverride = cand.userAgentOverride,
+                    forceAutoSniff = cand.forceAutoSniff,
+                ) !in permanentlyFailedCandidateKeys
             }
             if (nextIdx != null) {
                 candidateIndex = nextIdx
@@ -1180,7 +1280,12 @@ class Media3ExternalAudioController @Inject constructor(
                     if (renewed != null) {
                         val rebuilt = buildAudioCandidates(renewed)
                         val freshIdx = rebuilt.indexOfFirst { cand ->
-                            candidateKey(cand.url, cand.customHeaders, cand.userAgentOverride) !in permanentlyFailedCandidateKeys
+                            candidateKey(
+                                url = cand.url,
+                                headers = cand.customHeaders,
+                                uaOverride = cand.userAgentOverride,
+                                forceAutoSniff = cand.forceAutoSniff,
+                            ) !in permanentlyFailedCandidateKeys
                         }
                         if (freshIdx >= 0) {
                             addonRenewalCount++
@@ -1251,6 +1356,7 @@ class Media3ExternalAudioController @Inject constructor(
     ) {
         if (!isCurrentGeneration(activeGen)) return
         val channel = activeChannel
+        generation++
         cancelAllRunnables()
         stopCurrentSourceInternal()
         pcmVerified = false
@@ -1326,6 +1432,10 @@ class Media3ExternalAudioController @Inject constructor(
     }
 
     private fun stopCurrentSourceInternal() {
+        startAttemptGen++
+        activeAudioHeaders = emptyMap()
+        activeCandidateOriginUrl = ""
+        scopedCookieJar.clear()
         val activePlayer = player ?: return
         playerListener?.let(activePlayer::removeListener)
         analyticsListener?.let(activePlayer::removeAnalyticsListener)
@@ -1356,6 +1466,8 @@ class Media3ExternalAudioController @Inject constructor(
         httpDataSourceFactory = null
         audioHttpClient = null
         activeAudioHeaders = emptyMap()
+        activeCandidateOriginUrl = ""
+        scopedCookieJar.clear()
     }
 
     private class NetworkProbe(

@@ -257,7 +257,7 @@ class DefaultAddonAudioCatalogRepository(
                 return Result.success(
                     channel.copy(
                         streamUrl = primary.url,
-                        containerExtension = primary.containerExtension.ifBlank { "m3u8" },
+                        containerExtension = primary.containerExtension,
                         httpHeaders = primary.httpHeaders,
                         fallbackCandidates = cached.candidates.drop(1),
                         activeSourceLabel = primary.sourceLabel,
@@ -305,12 +305,13 @@ class DefaultAddonAudioCatalogRepository(
                 val item = result.item
                 val cleanUrl = item.url.trim()
                 if (cleanUrl.isEmpty()) continue
-                val dedupKey = "$cleanUrl|${item.headers.entries.sortedBy { it.key.lowercase() }.joinToString("&") { "${it.key.lowercase()}=${it.value}" }}"
+                val cleanHeaders = AudioHttpHeaderPolicy.normalizeHeaders(item.headers)
+                val dedupKey = "$cleanUrl|${cleanHeaders.entries.sortedBy { it.key.lowercase() }.joinToString("&") { "${it.key.lowercase()}=${it.value}" }}"
                 if (!seenKeys.add(dedupKey)) continue
-                val ext = inferStreamExtension(cleanUrl)
+                val ext = inferStreamExtension(cleanUrl, result.detectedExtension)
                 candidates += ExternalAudioStreamCandidate(
                     url = cleanUrl,
-                    httpHeaders = item.headers,
+                    httpHeaders = cleanHeaders,
                     containerExtension = ext,
                     sourceLabel = result.kind.label,
                 )
@@ -328,7 +329,7 @@ class DefaultAddonAudioCatalogRepository(
             Result.success(
                 channel.copy(
                     streamUrl = primary.url,
-                    containerExtension = primary.containerExtension.ifBlank { "m3u8" },
+                    containerExtension = primary.containerExtension,
                     httpHeaders = primary.httpHeaders,
                     fallbackCandidates = candidates.drop(1),
                     activeSourceLabel = primary.sourceLabel,
@@ -408,14 +409,15 @@ class DefaultAddonAudioCatalogRepository(
         }
     }
 
-    private fun inferStreamExtension(url: String): String {
+    private fun inferStreamExtension(url: String, probeDetectedExt: String? = null): String {
         val path = runCatching { URI(url).path.orEmpty() }.getOrDefault("")
         return when {
             path.endsWith(".m3u8", ignoreCase = true) -> "m3u8"
             path.endsWith(".ts", ignoreCase = true) -> "ts"
             path.endsWith(".mp3", ignoreCase = true) -> "mp3"
             path.endsWith(".aac", ignoreCase = true) -> "aac"
-            else -> "m3u8"
+            !probeDetectedExt.isNullOrBlank() -> probeDetectedExt
+            else -> ""
         }
     }
 

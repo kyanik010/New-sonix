@@ -3,6 +3,7 @@ package com.liquidtv.app.data.remote
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.liquidtv.app.data.audio.AudioHttpHeaderPolicy
 import com.liquidtv.app.data.subtitles.SubtitlePipeline
 import com.liquidtv.app.domain.model.AddonMarketResult
 import com.liquidtv.app.domain.model.AddonSource
@@ -371,11 +372,16 @@ class StremioAddonClient @Inject constructor(
                     .ifBlank { obj.optString("description").trim() }
                 val hints = obj.optJSONObject("behaviorHints")
                 val notWebReady = hints?.optBoolean("notWebReady", false) == true
-                val headers = buildMap {
+                val proxyHeadersObj = hints?.optJSONObject("proxyHeaders")
+                val rawHeaders = buildMap {
                     extractHeadersObject(hints?.optJSONObject("headers"), this)
                     extractHeadersObject(obj.optJSONObject("headers"), this)
-                    extractHeadersObject(hints?.optJSONObject("proxyHeaders")?.optJSONObject("request"), this)
+                    if (proxyHeadersObj != null && proxyHeadersObj.optJSONObject("request") == null) {
+                        extractHeadersObject(proxyHeadersObj, this)
+                    }
+                    extractHeadersObject(proxyHeadersObj?.optJSONObject("request"), this)
                 }
+                val headers = AudioHttpHeaderPolicy.normalizeHeaders(rawHeaders)
                 add(
                     StremioStreamItem(
                         name = name,
@@ -667,8 +673,11 @@ class StremioAddonClient @Inject constructor(
         val keys = obj.keys()
         while (keys.hasNext()) {
             val k = keys.next()?.trim().orEmpty()
-            val v = obj.optString(k).trim()
-            if (k.isNotBlank() && v.isNotBlank()) {
+            if (k.isBlank() || obj.isNull(k)) continue
+            val rawVal = obj.opt(k) ?: continue
+            if (rawVal is JSONObject || rawVal is JSONArray) continue
+            val v = rawVal.toString().trim()
+            if (v.isNotBlank() && !v.equals("null", ignoreCase = true)) {
                 out[k] = v
             }
         }
