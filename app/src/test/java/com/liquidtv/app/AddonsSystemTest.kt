@@ -438,6 +438,67 @@ class AddonsSystemTest {
         composeRule.onNodeWithTag("addons_list").performScrollToNode(hasTestTag("addon_card_org.market.subhero"))
         composeRule.onNodeWithText("SubHero Official").assertIsDisplayed()
     }
+
+    @Test
+    fun `AddonsScreen collapses manual manifest URL by default to maximize list height and expands on demand`() {
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                return when (request.path) {
+                    "/official.json" -> MockResponse().setResponseCode(200).setBody("[]")
+                    "/community.json" -> MockResponse().setResponseCode(200).setBody("[]")
+                    "/custom/manifest.json" -> MockResponse().setResponseCode(200).setBody(
+                        """
+                        {
+                          "id": "org.test.customtv",
+                          "name": "Custom TV Addon",
+                          "version": "1.0.0",
+                          "resources": ["catalog", "stream"],
+                          "types": ["tv"]
+                        }
+                        """.trimIndent()
+                    )
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val repo = InMemoryAddonPreferencesRepository()
+        val client = StremioAddonClient(OkHttpClient(), context).apply {
+            endpoints = AddonEndpoints(
+                officialCatalogUrl = "$baseUrl/official.json",
+                communityCatalogPrimaryUrl = "$baseUrl/community.json",
+                communityCatalogFallbackUrl = "$baseUrl/community.json",
+                cinemetaBaseUrl = baseUrl,
+            )
+        }
+        val vm = AddonsViewModel(repo, client)
+
+        composeRule.setContent {
+            LiquidTVTheme {
+                Box(Modifier.width(1280.dp).height(720.dp)) {
+                    AddonsScreen(onBack = {}, viewModel = vm)
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("addons_list").assertIsDisplayed()
+        assertTrue(composeRule.onAllNodesWithTag("addons_manifest_url_input").fetchSemanticsNodes().isEmpty())
+
+        composeRule.onNodeWithTag("addons_toggle_manual_url_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("addons_manifest_url_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("addons_manifest_url_input").performTextInput("$baseUrl/custom")
+        composeRule.onNodeWithTag("addons_install_manifest_button").performClick()
+
+        composeRule.waitUntil(5_000) {
+            vm.uiState.value.installedAddons.any { it.id == "org.test.customtv" }
+        }
+        composeRule.onNodeWithTag("addons_toggle_manual_url_button").performClick()
+        composeRule.waitForIdle()
+        assertTrue(composeRule.onAllNodesWithTag("addons_manifest_url_input").fetchSemanticsNodes().isEmpty())
+    }
 }
 
 class InMemoryAddonPreferencesRepository(
