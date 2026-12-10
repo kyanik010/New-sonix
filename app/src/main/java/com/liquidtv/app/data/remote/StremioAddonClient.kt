@@ -10,6 +10,7 @@ import com.liquidtv.app.domain.model.DefaultAddonsRegistry
 import com.liquidtv.app.domain.model.MediaType
 import com.liquidtv.app.domain.model.OnlineSubtitleResult
 import com.liquidtv.app.domain.model.StremioAddon
+import com.liquidtv.app.domain.model.StremioCatalogDescriptor
 import com.liquidtv.app.domain.model.SubtitleLanguageCatalog
 import com.liquidtv.app.domain.model.SubtitleMediaMetadata
 import com.liquidtv.app.domain.model.TimedSubtitleCue
@@ -58,6 +59,23 @@ data class LoadedExternalSubtitle(
     val localFilePath: String,
     val extension: String,
     val cues: List<TimedSubtitleCue>,
+)
+
+data class StremioCatalogMeta(
+    val id: String,
+    val type: String,
+    val name: String,
+    val genres: List<String> = emptyList(),
+    val poster: String? = null,
+    val logo: String? = null,
+)
+
+data class StremioStreamItem(
+    val name: String = "",
+    val title: String = "",
+    val url: String,
+    val headers: Map<String, String> = emptyMap(),
+    val notWebReady: Boolean = false,
 )
 
 @Singleton
@@ -274,6 +292,94 @@ class StremioAddonClient @Inject constructor(
             )
 
         SubtitleSearchOutcome(identity = identity, results = deduped)
+    }
+
+    suspend fun fetchCatalogDescriptors(addon: StremioAddon): List<StremioCatalogDescriptor> =
+        withContext(Dispatchers.IO) {
+            if (addon.catalogs.isNotEmpty()) return@withContext addon.catalogs
+            val body = fetchText(addon.url)
+            val manifest = JSONObject(body)
+            extractCatalogDescriptors(manifest)
+        }
+
+    suspend fun fetchAddonCatalog(
+        addon: StremioAddon,
+        catalogId: String,
+        type: String = "tv",
+        extraQuery: String? = null,
+    ): List<StremioCatalogMeta> = withContext(Dispatchers.IO) {
+        val base = addon.baseUrl()
+        val encodedType = encodePathParam(type)
+        val encodedCatalog = encodePathParam(catalogId)
+        val extraSuffix = extraQuery?.trim()?.takeIf { it.isNotEmpty() }?.let { "/$it" }.orEmpty()
+        val url = "$base/catalog/$encodedType/$encodedCatalog$extraSuffix.json"
+        val payload = fetchText(url)
+        val root = JSONObject(payload)
+        val metas = root.optJSONArray("metas") ?: return@withContext emptyList()
+        buildList {
+            for (i in 0 until metas.length()) {
+                val obj = metas.optJSONObject(i) ?: continue
+                val id = obj.optString("id").trim()
+                val name = obj.optString("name").trim().ifBlank { obj.optString("title").trim() }
+                if (id.isBlank() || name.isBlank()) continue
+                val metaType = obj.optString("type").trim().ifBlank { type }
+                val genres = extractStringList(obj.optJSONArray("genres")) { it.toString() }
+                    .ifEmpty { extractStringList(obj.optJSONArray("genre")) { it.toString() } }
+                val poster = obj.optString("poster").trim().takeIf { it.isNotBlank() }
+                val logo = obj.optString("logo").trim().takeIf { it.isNotBlank() }
+                add(
+                    StremioCatalogMeta(
+                        id = id,
+                        type = metaType,
+                        name = name,
+                        genres = genres,
+                        poster = poster,
+                        logo = logo,
+                    ),
+                )
+            }
+        }
+    }
+
+    suspend fun fetchAddonStreams(
+        addon: StremioAddon,
+        type: String,
+        itemId: String,
+    ): List<StremioStreamItem> = withContext(Dispatchers.IO) {
+        val base = addon.baseUrl()
+        val encodedType = encodePathParam(type)
+        val encodedItemId = encodePathParam(itemId)
+        val url = "$base/stream/$encodedType/$encodedItemId.json"
+        val payload = fetchText(url)
+        val root = JSONObject(payload)
+        val rows = root.optJSONArray("streams") ?: return@withContext emptyList()
+        buildList {
+            for (i in 0 until rows.length()) {
+                val obj = rows.optJSONObject(i) ?: continue
+                val streamUrl = obj.optString("url").trim()
+                if (!streamUrl.startsWith("http://", true) && !streamUrl.startsWith("https://", true)) {
+                    continue
+                }
+                val name = obj.optString("name").trim()
+                val title = obj.optString("title").trim()
+                    .ifBlank { obj.optString("description").trim() }
+                val hints = obj.optJSONObject("behaviorHints")
+                val notWebReady = hints?.optBoolean("notWebReady", false) == true
+                val headers = buildMap {
+                    extractHeadersObject(hints?.optJSONObject("proxyHeaders")?.optJSONObject("request"), this)
+                    extractHeadersObject(obj.optJSONObject("headers"), this)
+                }
+                add(
+                    StremioStreamItem(
+                        name = name,
+                        title = title,
+                        url = streamUrl,
+                        headers = headers,
+                        notWebReady = notWebReady,
+                    ),
+                )
+            }
+        }
     }
 
     suspend fun downloadAndParseSubtitle(
@@ -512,6 +618,8 @@ class StremioAddonClient @Inject constructor(
         }
 
         val searchCatalogs = extractSearchCatalogIds(manifest)
+        val catalogDescriptors = extractCatalogDescriptors(manifest)
+            .ifEmpty { fallback?.catalogs.orEmpty() }
 
         return StremioAddon(
             id = id,
@@ -527,38 +635,79 @@ class StremioAddonClient @Inject constructor(
             configureUrl = derivedConfigureUrl,
             hasSearchCatalog = searchCatalogs.values.any { it.isNotEmpty() } || (fallback?.hasSearchCatalog == true),
             searchCatalogIdsByType = if (searchCatalogs.isNotEmpty()) searchCatalogs else fallback?.searchCatalogIdsByType.orEmpty(),
+            catalogs = catalogDescriptors,
         )
     }
 
+    private fun extractHeadersObject(obj: JSONObject?, out: MutableMap<String, String>) {
+        if (obj == null) return
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()?.trim().orEmpty()
+            val v = obj.optString(k).trim()
+            if (k.isNotBlank() && v.isNotBlank()) {
+                out[k] = v
+            }
+        }
+    }
+
+    private fun extractCatalogDescriptors(manifest: JSONObject): List<StremioCatalogDescriptor> {
+        val catalogs = manifest.optJSONArray("catalogs") ?: return emptyList()
+        return buildList {
+            for (i in 0 until catalogs.length()) {
+                val cat = catalogs.optJSONObject(i) ?: continue
+                val type = cat.optString("type").trim()
+                val id = cat.optString("id").trim()
+                if (type.isBlank() || id.isBlank()) continue
+                val name = cat.optString("name").trim()
+                val extraNames = mutableListOf<String>()
+                var searchRequired = false
+                val extra = cat.optJSONArray("extra")
+                if (extra != null) {
+                    for (j in 0 until extra.length()) {
+                        val extraObj = extra.optJSONObject(j) ?: continue
+                        val eName = extraObj.optString("name").trim()
+                        if (eName.isNotBlank()) {
+                            extraNames += eName
+                            if (eName == "search" && extraObj.optBoolean("isRequired", false)) {
+                                searchRequired = true
+                            }
+                        }
+                    }
+                }
+                val extraSupported = cat.optJSONArray("extraSupported")
+                if (extraSupported != null) {
+                    for (j in 0 until extraSupported.length()) {
+                        val eName = extraSupported.optString(j).trim()
+                        if (eName.isNotBlank() && eName !in extraNames) extraNames += eName
+                    }
+                }
+                val extraRequired = cat.optJSONArray("extraRequired")
+                if (extraRequired != null) {
+                    for (j in 0 until extraRequired.length()) {
+                        if (extraRequired.optString(j).trim() == "search") {
+                            searchRequired = true
+                        }
+                    }
+                }
+                add(
+                    StremioCatalogDescriptor(
+                        type = type,
+                        id = id,
+                        name = name,
+                        extraNames = extraNames.distinct(),
+                        searchRequired = searchRequired,
+                    ),
+                )
+            }
+        }
+    }
+
     private fun extractSearchCatalogIds(manifest: JSONObject): Map<String, List<String>> {
-        val catalogs = manifest.optJSONArray("catalogs") ?: return emptyMap()
         val result = mutableMapOf<String, MutableList<String>>()
-        for (i in 0 until catalogs.length()) {
-            val cat = catalogs.optJSONObject(i) ?: continue
-            val type = cat.optString("type").trim()
-            val id = cat.optString("id").trim()
-            if (type.isBlank() || id.isBlank()) continue
-            val extra = cat.optJSONArray("extra")
-            var supportsSearch = false
-            if (extra != null) {
-                for (j in 0 until extra.length()) {
-                    if (extra.optJSONObject(j)?.optString("name") == "search") {
-                        supportsSearch = true
-                        break
-                    }
-                }
-            }
-            val extraSupported = cat.optJSONArray("extraSupported")
-            if (!supportsSearch && extraSupported != null) {
-                for (j in 0 until extraSupported.length()) {
-                    if (extraSupported.optString(j) == "search") {
-                        supportsSearch = true
-                        break
-                    }
-                }
-            }
-            if (supportsSearch) {
-                result.getOrPut(type) { mutableListOf() }.add(id)
+        for (descriptor in extractCatalogDescriptors(manifest)) {
+            if ("search" in descriptor.extraNames) {
+                result.getOrPut(descriptor.type) { mutableListOf() }.add(descriptor.id)
             }
         }
         return result

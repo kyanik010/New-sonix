@@ -211,8 +211,14 @@ object AudioSourceClassifier {
         return channels.filter { channel ->
             val matchesBrand = when (brandFilter) {
                 AudioBrandFilter.ALL -> true
-                AudioBrandFilter.BEIN_SPORTS -> channel.brand == AudioChannelBrand.BEIN_SPORTS
-                AudioBrandFilter.ALWAN -> channel.brand == AudioChannelBrand.ALWAN
+                AudioBrandFilter.BEIN_SPORTS ->
+                    channel.sourceType == com.liquidtv.app.domain.model.ExternalAudioSourceType.M3U &&
+                        channel.brand == AudioChannelBrand.BEIN_SPORTS
+                AudioBrandFilter.ALWAN ->
+                    channel.sourceType == com.liquidtv.app.domain.model.ExternalAudioSourceType.M3U &&
+                        channel.brand == AudioChannelBrand.ALWAN
+                AudioBrandFilter.AUDIO_ADDONS ->
+                    channel.sourceType == com.liquidtv.app.domain.model.ExternalAudioSourceType.ADDON
             }
             if (!matchesBrand) return@filter false
             if (normalizedQuery.isBlank()) return@filter true
@@ -221,8 +227,88 @@ object AudioSourceClassifier {
                 AudioChannelBrand.ALWAN -> "alwan الوان"
                 AudioChannelBrand.OTHER -> ""
             }
-            val searchable = normalize("${channel.name} ${channel.categoryName} ${channel.number} ${channel.qualityLabel} $brandAliases")
+            val sourceAlias = if (channel.sourceType == com.liquidtv.app.domain.model.ExternalAudioSourceType.ADDON) {
+                "audio addons addon"
+            } else {
+                ""
+            }
+            val searchable = normalize("${channel.name} ${channel.categoryName} ${channel.number} ${channel.qualityLabel} $brandAliases $sourceAlias")
             searchable.contains(normalizedQuery)
+        }
+    }
+
+    private val addonBeinIdentityWords: List<List<String>> = listOf(
+        "bein", "be in", "بي ان", "بين", "بيان",
+    ).map(::toNormalizedWords)
+
+    private val addonNonSportsKeywords: List<List<String>> = listOf(
+        "movie", "movies", "film", "films", "cinema", "box office", "boxoffice",
+        "news", "اخبار", "الاخبار", "إخبارية", "اخبارية",
+        "kids", "kid", "child", "children", "baraem", "براعم", "jeem", "جيم",
+        "boomerang", "dreamworks", "junior", "cartoon", "اطفال", "أطفال",
+        "drama", "دراما", "series", "serial", "episode", "episodes", "season", "vod",
+        "مسلسل", "مسلسلات", "فيلم", "افلام", "أفلام", "حلقة", "حلقات",
+        "documentary", "doc", "وثائقي", "وثائقية",
+        "cooking", "gourmet", "food", "kitchen", "طبخ",
+        "entertainment", "music", "lifestyle", "travel", "outdoor",
+        "amc", "fox", "dtx", "crime", "life",
+    ).map(::toNormalizedWords)
+
+    private val addonExcludedGenres: Set<String> = setOf(
+        "movie", "movies", "film", "films",
+        "news",
+        "kids", "kid", "children", "family",
+        "drama", "series", "serial",
+        "documentary", "doc",
+        "cooking", "food", "lifestyle",
+        "entertainment", "music", "comedy", "action", "horror", "thriller",
+    )
+
+    private val addonSportSignalWords: List<List<String>> = listOf(
+        "sports", "sport", "beinsports", "beinsport",
+        "سبورت", "سبورتس", "رياضة", "الرياضية",
+        "afc", "premium", "premuim", "max", "xtra", "extra", "nba",
+    ).map(::toNormalizedWords)
+
+    /**
+     * Strict filter for beIN SPORTS channels coming from a Stremio addon catalog (e.g. Arabia).
+     * Excludes Movies, News, Kids, Drama, Series, Documentary, Cooking, and Entertainment channels
+     * even when their title starts with "beIN".
+     */
+    fun isAddonBeinSportsChannel(name: String?, genres: List<String> = emptyList()): Boolean {
+        val normalizedName = normalize(name)
+        if (normalizedName.isBlank()) return false
+        val nameWords = splitNormalizedWords(normalizedName)
+        if (nameWords.isEmpty()) return false
+
+        val hasBeinBrand = addonBeinIdentityWords.any { hasPhraseWords(nameWords, it) } ||
+            addonSportSignalWords.take(4).any { phrase ->
+                // Direct match for "beinsports" / "beinsport"
+                phrase.size == 1 && phrase[0].startsWith("beinsport") && nameWords.contains(phrase[0])
+            }
+        if (!hasBeinBrand) return false
+
+        if (episodePattern.containsMatchIn(normalizedName)) return false
+        if (addonNonSportsKeywords.any { hasPhraseWords(nameWords, it) }) return false
+
+        val normalizedGenres = genres.map(::normalize).filter { it.isNotBlank() }
+        if (normalizedGenres.isNotEmpty()) {
+            val hasExcludedGenre = normalizedGenres.any { g ->
+                splitNormalizedWords(g).any { it in addonExcludedGenres }
+            }
+            if (hasExcludedGenre) return false
+            val hasSportGenre = normalizedGenres.any { g ->
+                val gw = splitNormalizedWords(g)
+                gw.any { it == "sport" || it == "sports" || it == "رياضه" || it == "الرياضيه" }
+            }
+            if (hasSportGenre) return true
+        }
+
+        // Fallback when addon meta omitted genres (e.g., BEIN AFC1 HD, BEIN PREMUIM1 FHD):
+        // only accept if explicit sport token exists and no exclusion matched.
+        return addonSportSignalWords.any { phrase ->
+            hasPhraseWords(nameWords, phrase) ||
+                (phrase.size == 1 && nameWords.any { word -> word.trimEnd { it.isDigit() } == phrase[0] })
         }
     }
 

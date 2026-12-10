@@ -38,6 +38,7 @@ import com.liquidtv.app.data.audio.AudioNetworkSecurityValidator
 import com.liquidtv.app.data.security.LogSanitizer
 import com.liquidtv.app.di.NetworkModule
 import com.liquidtv.app.domain.model.ExternalAudioChannel
+import com.liquidtv.app.domain.model.ExternalAudioSourceType
 import com.liquidtv.app.domain.model.ExternalAudioStatus
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
@@ -162,6 +163,7 @@ class Media3ExternalAudioController @Inject constructor(
         val explicitExtension: String?,
         val forceAutoSniff: Boolean = false,
         val userAgentOverride: String? = null,
+        val customHeaders: Map<String, String> = emptyMap(),
     )
 
     override fun startSession() {
@@ -660,6 +662,7 @@ class Media3ExternalAudioController @Inject constructor(
                         explicitExtension = null,
                         forceAutoSniff = true,
                         userAgentOverride = FALLBACK_AUDIO_USER_AGENT,
+                        customHeaders = channel.httpHeaders,
                     )
                 }
 
@@ -723,11 +726,16 @@ class Media3ExternalAudioController @Inject constructor(
             val audioPlayer = ensurePlayer()
             installPlayerListeners(audioPlayer, activeGen, channel)
             val candidate = currentCandidate()
-                ?: AudioStreamCandidate(channel.streamUrl, channel.containerExtension)
-            activeAudioHeaders = if (candidate.userAgentOverride != null) {
-                mapOf("User-Agent" to candidate.userAgentOverride)
-            } else {
-                emptyMap()
+                ?: AudioStreamCandidate(
+                    url = channel.streamUrl,
+                    explicitExtension = channel.containerExtension,
+                    customHeaders = channel.httpHeaders,
+                )
+            activeAudioHeaders = buildMap {
+                putAll(candidate.customHeaders)
+                if (candidate.userAgentOverride != null) {
+                    put("User-Agent", candidate.userAgentOverride)
+                }
             }
             sourceAttemptNumber++
             sourceAttemptStartedRealtimeMs = SystemClock.elapsedRealtime()
@@ -775,21 +783,39 @@ class Media3ExternalAudioController @Inject constructor(
         val list = mutableListOf<AudioStreamCandidate>()
         val seen = HashSet<String>()
 
-        fun addCandidate(url: String, ext: String?, autoSniff: Boolean, ua: String? = null) {
+        fun addCandidate(
+            url: String,
+            ext: String?,
+            autoSniff: Boolean,
+            ua: String? = null,
+            headers: Map<String, String> = emptyMap(),
+        ) {
             val clean = url.trim()
             if (clean.isEmpty()) return
-            val key = "$clean|${if (autoSniff) "AUTO" else ext.orEmpty()}|${ua.orEmpty()}"
+            val key = "$clean|${if (autoSniff) "AUTO" else ext.orEmpty()}|${ua.orEmpty()}|${headers.hashCode()}"
             if (seen.add(key) && list.size < MAX_AUDIO_CANDIDATES) {
-                list += AudioStreamCandidate(clean, ext, autoSniff, ua)
+                list += AudioStreamCandidate(clean, ext, autoSniff, ua, headers)
             }
         }
 
         val cleanUrl = channel.streamUrl.trim()
         val extHint = channel.containerExtension.takeIf { it.isNotBlank() }
-        addCandidate(cleanUrl, extHint, autoSniff = false)
+        addCandidate(cleanUrl, extHint, autoSniff = false, headers = channel.httpHeaders)
 
         if (detectAudioStreamMimeType(cleanUrl, extHint) != null) {
-            addCandidate(cleanUrl, null, autoSniff = true)
+            addCandidate(cleanUrl, null, autoSniff = true, headers = channel.httpHeaders)
+        }
+
+        for (fallback in channel.fallbackCandidates) {
+            val fExt = fallback.containerExtension.takeIf { it.isNotBlank() }
+            addCandidate(fallback.url, fExt, autoSniff = false, headers = fallback.httpHeaders)
+            if (detectAudioStreamMimeType(fallback.url, fExt) != null) {
+                addCandidate(fallback.url, null, autoSniff = true, headers = fallback.httpHeaders)
+            }
+        }
+
+        if (channel.sourceType == ExternalAudioSourceType.ADDON) {
+            return list
         }
 
         val queryIdx = cleanUrl.indexOf('?')
@@ -809,13 +835,13 @@ class Media3ExternalAudioController @Inject constructor(
         when {
             pathOnly.endsWith(".m3u8", ignoreCase = true) -> {
                 val base = basePart.dropLast(5)
-                addCandidate("$base.ts$suffix", "ts", autoSniff = false)
-                addCandidate("$base$suffix", null, autoSniff = true)
+                addCandidate("$base.ts$suffix", "ts", autoSniff = false, headers = channel.httpHeaders)
+                addCandidate("$base$suffix", null, autoSniff = true, headers = channel.httpHeaders)
             }
             pathOnly.endsWith(".ts", ignoreCase = true) -> {
                 val base = basePart.dropLast(3)
-                addCandidate("$base.m3u8$suffix", "m3u8", autoSniff = false)
-                addCandidate("$base$suffix", null, autoSniff = true)
+                addCandidate("$base.m3u8$suffix", "m3u8", autoSniff = false, headers = channel.httpHeaders)
+                addCandidate("$base$suffix", null, autoSniff = true, headers = channel.httpHeaders)
             }
         }
         return list

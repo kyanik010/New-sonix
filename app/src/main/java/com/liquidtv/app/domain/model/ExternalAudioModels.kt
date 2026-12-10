@@ -14,7 +14,21 @@ enum class AudioBrandFilter(val labelAr: String) {
     ALL("الكل"),
     BEIN_SPORTS("beIN SPORTS"),
     ALWAN("ALWAN"),
+    AUDIO_ADDONS("Audio Addons"),
 }
+
+@Serializable
+enum class ExternalAudioSourceType {
+    M3U,
+    ADDON,
+}
+
+@Serializable
+data class ExternalAudioStreamCandidate(
+    val url: String,
+    val httpHeaders: Map<String, String> = emptyMap(),
+    val containerExtension: String = "",
+)
 
 @Serializable
 data class ExternalAudioChannel(
@@ -27,6 +41,11 @@ data class ExternalAudioChannel(
     val containerExtension: String = "m3u8",
     val qualityRank: Int = 99,
     val qualityLabel: String = "",
+    val sourceType: ExternalAudioSourceType = ExternalAudioSourceType.M3U,
+    val addonId: String? = null,
+    val addonItemId: String? = null,
+    val httpHeaders: Map<String, String> = emptyMap(),
+    val fallbackCandidates: List<ExternalAudioStreamCandidate> = emptyList(),
 )
 
 @Serializable
@@ -77,6 +96,12 @@ data class ExternalAudioUiState(
     val lastUpdatedAt: String? = null,
     val lastSyncedAtMs: Long? = null,
     val channels: List<ExternalAudioChannel> = emptyList(),
+    val addonChannels: List<ExternalAudioChannel> = emptyList(),
+    val isLoadingAddonCatalog: Boolean = false,
+    val addonAudioInstalled: Boolean = false,
+    val addonAudioEnabled: Boolean = false,
+    val addonAudioError: String? = null,
+    val activeAddonName: String? = null,
     val searchQuery: String = "",
     val selectedBrandFilter: AudioBrandFilter = AudioBrandFilter.ALL,
     val activeChannel: ExternalAudioChannel? = null,

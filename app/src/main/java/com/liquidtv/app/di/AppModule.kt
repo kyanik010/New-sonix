@@ -14,6 +14,8 @@ import com.liquidtv.app.data.security.LogSanitizer
 import com.liquidtv.app.data.sonix.HttpSonixControlApi
 import com.liquidtv.app.data.sonix.SonixControlApi
 import com.liquidtv.app.BuildConfig
+import com.liquidtv.app.data.audio.AddonAudioCatalogRepository
+import com.liquidtv.app.data.audio.DefaultAddonAudioCatalogRepository
 import com.liquidtv.app.data.audio.DefaultExternalAudioCatalogRepository
 import com.liquidtv.app.data.audio.ExternalAudioCatalogRepository
 import com.liquidtv.app.data.sonix.SonixControlRepositoryImpl
@@ -218,6 +220,12 @@ abstract class RepositoryModule {
     abstract fun bindExternalAudioCatalogRepository(
         impl: DefaultExternalAudioCatalogRepository,
     ): ExternalAudioCatalogRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindAddonAudioCatalogRepository(
+        impl: DefaultAddonAudioCatalogRepository,
+    ): AddonAudioCatalogRepository
 
     @Binds
     @Singleton

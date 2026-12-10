@@ -13,6 +13,15 @@ enum class AddonSource {
 }
 
 @Serializable
+data class StremioCatalogDescriptor(
+    val type: String,
+    val id: String,
+    val name: String = "",
+    val extraNames: List<String> = emptyList(),
+    val searchRequired: Boolean = false,
+)
+
+@Serializable
 data class StremioAddon(
     val id: String,
     val name: String,
@@ -27,9 +36,13 @@ data class StremioAddon(
     val configureUrl: String = "",
     val hasSearchCatalog: Boolean = false,
     val searchCatalogIdsByType: Map<String, List<String>> = emptyMap(),
+    val catalogs: List<StremioCatalogDescriptor> = emptyList(),
 ) {
     fun supportsResource(resourceName: String): Boolean =
         resources.any { it.equals(resourceName, ignoreCase = true) }
+
+    fun supportsType(typeName: String): Boolean =
+        types.any { it.equals(typeName, ignoreCase = true) }
 
     fun baseUrl(): String =
         url.replace(Regex("/manifest\\.json(?:\\?.*)?$", RegexOption.IGNORE_CASE), "")

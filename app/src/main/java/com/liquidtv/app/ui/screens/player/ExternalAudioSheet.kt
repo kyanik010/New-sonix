@@ -106,9 +106,24 @@ fun ExternalAudioSheet(
 ) {
     val colors = AppTheme.colors
     val initialFilterFocus = remember { FocusRequester() }
-    val filteredChannels = remember(state.channels, state.selectedBrandFilter, state.searchQuery) {
+    val allCombinedChannels = remember(state.channels, state.addonChannels) {
+        (state.channels + state.addonChannels).distinctBy { it.id }
+    }
+    val filteredChannels = remember(
+        state.channels,
+        state.addonChannels,
+        allCombinedChannels,
+        state.selectedBrandFilter,
+        state.searchQuery,
+    ) {
+        val pool = when (state.selectedBrandFilter) {
+            AudioBrandFilter.ALL -> allCombinedChannels
+            AudioBrandFilter.BEIN_SPORTS,
+            AudioBrandFilter.ALWAN -> state.channels
+            AudioBrandFilter.AUDIO_ADDONS -> state.addonChannels
+        }
         AudioSourceClassifier.filterChannels(
-            channels = state.channels,
+            channels = pool,
             brandFilter = state.selectedBrandFilter,
             query = state.searchQuery,
         )
@@ -119,6 +134,7 @@ fun ExternalAudioSheet(
     val alwanCount = remember(state.channels) {
         state.channels.count { it.brand == AudioChannelBrand.ALWAN }
     }
+    val totalCount = allCombinedChannels.size
 
     LaunchedEffect(Unit) {
         try {
@@ -268,7 +284,7 @@ fun ExternalAudioSheet(
                         SourcesToolbarRow(
                             searchQuery = state.searchQuery,
                             selectedFilter = state.selectedBrandFilter,
-                            allCount = state.channels.size,
+                            allCount = totalCount,
                             beinCount = beinCount,
                             alwanCount = alwanCount,
                             initialFocusRequester = initialFilterFocus,
@@ -306,7 +322,7 @@ fun ExternalAudioSheet(
                     SourcesToolbarRow(
                         searchQuery = state.searchQuery,
                         selectedFilter = state.selectedBrandFilter,
-                        allCount = state.channels.size,
+                        allCount = totalCount,
                         beinCount = beinCount,
                         alwanCount = alwanCount,
                         initialFocusRequester = initialFilterFocus,
@@ -440,8 +456,11 @@ private fun ExternalAudioTopHeaderBar(
                     .testTag("external_audio_count_badge"),
                 contentAlignment = Alignment.Center,
             ) {
+                val badgeCount = remember(state.channels, state.addonChannels) {
+                    (state.channels + state.addonChannels).distinctBy { it.id }.size
+                }
                 Text(
-                    text = state.channels.size.toString(),
+                    text = badgeCount.toString(),
                     style = LiquidTypography.LabelSmall.copy(
                         fontWeight = FontWeight.Bold,
                         fontSize = 11.sp,
@@ -461,7 +480,11 @@ private fun ExternalAudioTopHeaderBar(
                 ConnectionStatusPill(state = state)
             }
             SyncCatalogPillButton(
-                isSyncing = state.isLoadingCatalog,
+                isSyncing = if (state.selectedBrandFilter == AudioBrandFilter.AUDIO_ADDONS) {
+                    state.isLoadingAddonCatalog
+                } else {
+                    state.isLoadingCatalog
+                },
                 onClick = onSyncCatalog,
                 modifier = Modifier.testTag("external_audio_sync_catalog_button"),
             )
@@ -492,7 +515,7 @@ private fun ConnectionStatusPill(state: ExternalAudioUiState) {
         ExternalAudioStatus.RECOVERING -> "جارٍ الاتصال" to colors.accent
         ExternalAudioStatus.ERROR -> "خطأ اتصال" to colors.danger
         ExternalAudioStatus.LOADING_CATALOG -> "مزامنة" to colors.accent
-        ExternalAudioStatus.IDLE -> if (state.channels.isNotEmpty()) {
+        ExternalAudioStatus.IDLE -> if (state.channels.isNotEmpty() || state.addonChannels.isNotEmpty()) {
             "متصل" to colors.success
         } else {
             "جاهز" to colors.textSecondary
@@ -554,6 +577,7 @@ private fun SourcesToolbarRow(
                     AudioBrandFilter.ALL -> "${filter.labelAr} $allCount"
                     AudioBrandFilter.BEIN_SPORTS -> "beIN"
                     AudioBrandFilter.ALWAN -> "ALWAN"
+                    AudioBrandFilter.AUDIO_ADDONS -> "Audio Addons"
                 }
                 FilterPillButton(
                     label = pillLabel,
@@ -952,13 +976,21 @@ private fun AudioSheetAlerts(state: ExternalAudioUiState) {
     state.connectionLimitWarning?.let { warning ->
         StatusBanner(text = warning, accent = colors.warning)
     }
-    if (state.syncStage != ExternalAudioSyncStage.FAILED) {
+    if (state.selectedBrandFilter != AudioBrandFilter.AUDIO_ADDONS &&
+        state.syncStage != ExternalAudioSyncStage.FAILED
+    ) {
         state.catalogWarning?.let { warning ->
             StatusBanner(text = warning, accent = colors.warning)
         }
     }
     val activeError = state.errorMessage
-        ?: if (state.syncStage != ExternalAudioSyncStage.FAILED) state.catalogError else null
+        ?: if (state.selectedBrandFilter == AudioBrandFilter.AUDIO_ADDONS) {
+            state.addonAudioError?.takeIf { state.addonChannels.isNotEmpty() }
+        } else if (state.syncStage != ExternalAudioSyncStage.FAILED) {
+            state.catalogError
+        } else {
+            null
+        }
     if (activeError != null) {
         StatusBanner(text = activeError, accent = colors.danger)
     }
@@ -974,8 +1006,16 @@ private fun ExternalAudioChannelListContent(
     onRefreshCatalog: () -> Unit,
 ) {
     val colors = AppTheme.colors
+    val isAddonsTab = state.selectedBrandFilter == AudioBrandFilter.AUDIO_ADDONS
+    val isAllTab = state.selectedBrandFilter == AudioBrandFilter.ALL
+    val isLoadingActiveSource = when {
+        isAddonsTab -> state.isLoadingAddonCatalog && state.addonChannels.isEmpty()
+        isAllTab -> (state.isLoadingCatalog || state.isLoadingAddonCatalog) &&
+            state.channels.isEmpty() && state.addonChannels.isEmpty()
+        else -> state.isLoadingCatalog && state.channels.isEmpty()
+    }
     when {
-        state.isLoadingCatalog && state.channels.isEmpty() -> {
+        isLoadingActiveSource -> {
             Column(
                 modifier = Modifier.fillMaxSize(),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -988,8 +1028,12 @@ private fun ExternalAudioChannelListContent(
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = state.syncStageMessage?.takeIf { it.isNotBlank() }
-                        ?: "جارٍ تحميل وتصنيف قنوات الصوت الخارجي...",
+                    text = if (isAddonsTab) {
+                        "جارٍ جلب قنوات beIN SPORTS من الإضافة..."
+                    } else {
+                        state.syncStageMessage?.takeIf { it.isNotBlank() }
+                            ?: "جارٍ تحميل وتصنيف قنوات الصوت الخارجي..."
+                    },
                     style = LiquidTypography.BodySmall,
                     color = colors.textSecondary,
                     maxLines = 2,
@@ -998,8 +1042,29 @@ private fun ExternalAudioChannelListContent(
             }
         }
         filteredChannels.isEmpty() -> {
+            val activeSourceEmpty = when {
+                isAddonsTab -> state.addonChannels.isEmpty()
+                isAllTab -> state.channels.isEmpty() && state.addonChannels.isEmpty()
+                else -> state.channels.isEmpty()
+            }
+            val emptyMessage = when {
+                isAddonsTab && !state.addonAudioInstalled ->
+                    "لم يتم تثبيت إضافة SONIX ADDONS. ثبّتها من شاشة الإضافات."
+                isAddonsTab && !state.addonAudioEnabled ->
+                    state.addonAudioError ?: "إضافة SONIX ADDONS معطّلة حالياً. فعّلها من شاشة الإضافات."
+                isAddonsTab && !state.addonAudioError.isNullOrBlank() ->
+                    state.addonAudioError
+                isAddonsTab && state.addonChannels.isEmpty() ->
+                    "لا توجد قنوات beIN SPORTS رياضية متاحة في الإضافة."
+                activeSourceEmpty ->
+                    "لا توجد قنوات صوت محفوظة حالياً."
+                else ->
+                    "لا توجد نتائج مطابقة لبحثك."
+            }
             Column(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
@@ -1011,28 +1076,27 @@ private fun ExternalAudioChannelListContent(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = if (state.channels.isEmpty()) {
-                        "لا توجد قنوات صوت محفوظة حالياً."
-                    } else {
-                        "لا توجد نتائج مطابقة لبحثك."
-                    },
+                    text = emptyMessage,
                     style = LiquidTypography.BodySmall,
                     color = colors.textSecondary,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (state.channels.isEmpty()) {
+                if (activeSourceEmpty && (!isAddonsTab || state.addonAudioEnabled)) {
                     Spacer(Modifier.height(6.dp))
                     OutlinedButton(
                         onClick = onRefreshCatalog,
-                        enabled = !state.isLoadingCatalog,
+                        enabled = if (isAddonsTab) !state.isLoadingAddonCatalog else !state.isLoadingCatalog,
                         modifier = Modifier
                             .height(40.dp)
                             .testTag("external_audio_empty_sync_button"),
                     ) {
                         Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("مزامنة الصوتيات", style = LiquidTypography.LabelMedium)
+                        Text(
+                            text = if (isAddonsTab) "تحديث الإضافة" else "مزامنة الصوتيات",
+                            style = LiquidTypography.LabelMedium,
+                        )
                     }
                 }
             }
@@ -1495,7 +1559,7 @@ private fun ExternalAudioSyncStatusBadge(state: ExternalAudioUiState) {
     val stageText = when {
         state.syncStage != ExternalAudioSyncStage.IDLE && !state.syncStageMessage.isNullOrBlank() ->
             state.syncStageMessage
-        state.channels.isNotEmpty() ->
+        state.channels.isNotEmpty() || state.addonChannels.isNotEmpty() ->
             "محفوظ محلياً"
         else ->
             "غير متزامن"
