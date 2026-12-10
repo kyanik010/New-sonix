@@ -31,6 +31,7 @@ import java.io.InputStream
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -77,6 +78,11 @@ data class StremioStreamItem(
     val headers: Map<String, String> = emptyMap(),
     val notWebReady: Boolean = false,
 )
+
+class AddonHttpStatusException(
+    val statusCode: Int,
+    message: String,
+) : IllegalStateException(message)
 
 @Singleton
 class StremioAddonClient @Inject constructor(
@@ -313,7 +319,7 @@ class StremioAddonClient @Inject constructor(
         val encodedCatalog = encodePathParam(catalogId)
         val extraSuffix = extraQuery?.trim()?.takeIf { it.isNotEmpty() }?.let { "/$it" }.orEmpty()
         val url = "$base/catalog/$encodedType/$encodedCatalog$extraSuffix.json"
-        val payload = fetchText(url)
+        val payload = fetchText(url, callTimeoutMs = ADDON_CATALOG_TIMEOUT_MS)
         val root = JSONObject(payload)
         val metas = root.optJSONArray("metas") ?: return@withContext emptyList()
         buildList {
@@ -350,7 +356,7 @@ class StremioAddonClient @Inject constructor(
         val encodedType = encodePathParam(type)
         val encodedItemId = encodePathParam(itemId)
         val url = "$base/stream/$encodedType/$encodedItemId.json"
-        val payload = fetchText(url)
+        val payload = fetchText(url, callTimeoutMs = ADDON_STREAM_TIMEOUT_MS)
         val root = JSONObject(payload)
         val rows = root.optJSONArray("streams") ?: return@withContext emptyList()
         buildList {
@@ -366,8 +372,9 @@ class StremioAddonClient @Inject constructor(
                 val hints = obj.optJSONObject("behaviorHints")
                 val notWebReady = hints?.optBoolean("notWebReady", false) == true
                 val headers = buildMap {
-                    extractHeadersObject(hints?.optJSONObject("proxyHeaders")?.optJSONObject("request"), this)
+                    extractHeadersObject(hints?.optJSONObject("headers"), this)
                     extractHeadersObject(obj.optJSONObject("headers"), this)
+                    extractHeadersObject(hints?.optJSONObject("proxyHeaders")?.optJSONObject("request"), this)
                 }
                 add(
                     StremioStreamItem(
@@ -496,14 +503,30 @@ class StremioAddonClient @Inject constructor(
         }.getOrElse { emptyList() }
     }
 
-    private fun fetchText(url: String): String {
+    private fun fetchText(url: String, callTimeoutMs: Long? = null): String {
         val req = Request.Builder()
             .url(url)
             .header("Accept", "application/json, text/plain, */*")
             .build()
-        okHttpClient.newCall(req).execute().use { response ->
+        val client = if (callTimeoutMs != null) {
+            okHttpClient.newBuilder()
+                .connectTimeout(minOf(callTimeoutMs, 6_000L), TimeUnit.MILLISECONDS)
+                .readTimeout(callTimeoutMs, TimeUnit.MILLISECONDS)
+                .callTimeout(callTimeoutMs, TimeUnit.MILLISECONDS)
+                .build()
+        } else {
+            okHttpClient
+        }
+        client.newCall(req).execute().use { response ->
             if (!response.isSuccessful) {
-                throw IllegalStateException("تعذر الاتصال بخادم الإضافة حالياً")
+                val msg = when (response.code) {
+                    401, 403 -> "تم رفض الوصول من خادم الإضافة (HTTP ${response.code})"
+                    404, 410 -> "مسار البث غير متوفر في الإضافة (HTTP ${response.code})"
+                    429 -> "تم تجاوز حد الطلبات على خادم الإضافة (HTTP 429)"
+                    in 500..599 -> "خادم الإضافة غير متاح مؤقتاً (HTTP ${response.code})"
+                    else -> "تعذر الاتصال بخادم الإضافة حالياً (HTTP ${response.code})"
+                }
+                throw AddonHttpStatusException(response.code, msg)
             }
             val body = response.body ?: throw IllegalStateException("استجابة فارغة من خادم الإضافة")
             val bytes = readStreamBounded(body.byteStream(), MAX_JSON_BYTES)
@@ -748,6 +771,8 @@ class StremioAddonClient @Inject constructor(
 
     companion object {
         private const val MAX_JSON_BYTES = 10 * 1024 * 1024
+        private const val ADDON_CATALOG_TIMEOUT_MS = 15_000L
+        private const val ADDON_STREAM_TIMEOUT_MS = 8_000L
         private val IMDB_REGEX = Regex("^tt\\d+$")
 
         fun normalizeManifestUrl(url: String): String {

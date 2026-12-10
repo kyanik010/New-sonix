@@ -15,8 +15,23 @@ import androidx.media3.exoplayer.source.UnrecognizedInputFormatException
 import com.liquidtv.app.domain.model.TrackInfo
 import java.net.ConnectException
 import java.net.SocketTimeoutException
+import java.net.URI
 import java.net.UnknownHostException
 import javax.net.ssl.SSLException
+
+enum class AudioFailureCategory {
+    HTTP_401_403,
+    HTTP_404_410,
+    HTTP_429,
+    HTTP_5XX,
+    TIMEOUT,
+    INVALID_MANIFEST,
+    NO_AUDIO_TRACK,
+    HEADERS_ERROR,
+    DECODER_ERROR,
+    NETWORK_ERROR,
+    UNKNOWN,
+}
 
 data class VideoTrackSummary(
     val hasVideoTrackGroups: Boolean = false,
@@ -287,6 +302,116 @@ object PlayerMediaHelper {
                 "ترميز الصوت أو الفيديو غير مدعوم على هذا الجهاز."
             else -> "البث غير متاح مؤقتاً، يرجى المحاولة لاحقاً."
         }
+    }
+
+    fun classifyAudioFailure(
+        error: PlaybackException,
+        isNoAudioTrack: Boolean = false,
+    ): AudioFailureCategory {
+        if (isNoAudioTrack) return AudioFailureCategory.NO_AUDIO_TRACK
+        val httpCode = extractHttpStatusCode(error)
+        if (httpCode != null) {
+            return when (httpCode) {
+                401, 403 -> AudioFailureCategory.HTTP_401_403
+                404, 410 -> AudioFailureCategory.HTTP_404_410
+                429 -> AudioFailureCategory.HTTP_429
+                400, 405, 406, 415 -> AudioFailureCategory.HEADERS_ERROR
+                in 500..599 -> AudioFailureCategory.HTTP_5XX
+                else -> AudioFailureCategory.UNKNOWN
+            }
+        }
+        if (findCause<SocketTimeoutException>(error) != null ||
+            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+        ) {
+            return AudioFailureCategory.TIMEOUT
+        }
+        if (findCause<UnrecognizedInputFormatException>(error) != null ||
+            error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+            error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED ||
+            error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
+            error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED
+        ) {
+            return AudioFailureCategory.INVALID_MANIFEST
+        }
+        if (error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ||
+            error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+            error.errorCode == PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED ||
+            error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED ||
+            error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED
+        ) {
+            return AudioFailureCategory.DECODER_ERROR
+        }
+        if (findCause<UnknownHostException>(error) != null ||
+            findCause<ConnectException>(error) != null ||
+            findCause<SSLException>(error) != null ||
+            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
+        ) {
+            return AudioFailureCategory.NETWORK_ERROR
+        }
+        return AudioFailureCategory.UNKNOWN
+    }
+
+    fun formatExternalAudioUserError(
+        category: AudioFailureCategory,
+        httpCode: Int? = null,
+    ): String = when (category) {
+        AudioFailureCategory.HTTP_401_403 ->
+            "تم رفض الوصول لمصدر الصوت (HTTP ${httpCode ?: 403})؛ قد تكون الجلسة منتهية أو الترويسة مرفوضة."
+        AudioFailureCategory.HTTP_404_410 ->
+            "مصدر الصوت غير متوفر على الخادم حالياً (HTTP ${httpCode ?: 404})."
+        AudioFailureCategory.HTTP_429 ->
+            "تم تجاوز حد الطلبات على خادم الصوت (HTTP 429)، يرجى المحاولة لاحقاً."
+        AudioFailureCategory.HTTP_5XX ->
+            "خادم بث الصوت غير متاح مؤقتاً (HTTP ${httpCode ?: 502})، يرجى المحاولة لاحقاً."
+        AudioFailureCategory.TIMEOUT ->
+            "انتهت مهلة الاتصال بمصدر الصوت الخارجي."
+        AudioFailureCategory.INVALID_MANIFEST ->
+            "أعاد الخادم قائمة أو صيغة بث غير صالحة للصوت."
+        AudioFailureCategory.NO_AUDIO_TRACK ->
+            "مصدر البث المختار لا يحتوي على مسار صوتي قابل للتشغيل."
+        AudioFailureCategory.HEADERS_ERROR ->
+            "رفض الخادم ترويسات أو صيغة طلب البث (HTTP ${httpCode ?: 406})."
+        AudioFailureCategory.DECODER_ERROR ->
+            "ترميز الصوت الخارجي غير مدعوم على هذا الجهاز."
+        AudioFailureCategory.NETWORK_ERROR ->
+            "تعذّر الوصول إلى خادم الصوت الخارجي؛ تحقق من اتصال الإنترنت."
+        AudioFailureCategory.UNKNOWN ->
+            "تعذّر تشغيل الصوت الخارجي حالياً، يرجى المحاولة لاحقاً."
+    }
+
+    fun redactTargetHost(url: String?): String {
+        if (url.isNullOrBlank()) return ""
+        return runCatching {
+            val uri = URI(url.trim())
+            val scheme = uri.scheme ?: "http"
+            val host = uri.host ?: return ""
+            if (uri.port > 0) "$scheme://$host:${uri.port}" else "$scheme://$host"
+        }.getOrElse {
+            url.substringBefore("?").substringBefore("#").take(64)
+        }
+    }
+
+    fun formatSanitizedAudioDiagnostic(
+        channelId: String,
+        sourceLabel: String,
+        streamUrl: String?,
+        category: AudioFailureCategory,
+        httpCode: Int?,
+        media3ErrorCodeName: String?,
+        attempt: Int,
+        candidateIndex: Int,
+        candidateTotal: Int,
+        timingSummary: String = "",
+    ): String = buildString {
+        append("channelId=").append(channelId)
+        append(", source=").append(sourceLabel.ifBlank { "unknown" })
+        append(", host=").append(redactTargetHost(streamUrl))
+        append(", category=").append(category.name)
+        if (httpCode != null) append(", http=").append(httpCode)
+        if (!media3ErrorCodeName.isNullOrBlank()) append(", media3=").append(media3ErrorCodeName)
+        append(", attempt=").append(attempt)
+        append(", candidate=").append(candidateIndex + 1).append('/').append(candidateTotal.coerceAtLeast(1))
+        if (timingSummary.isNotBlank()) append(", ").append(timingSummary)
     }
 
     fun backoffDelayMs(attempt: Int): Long {

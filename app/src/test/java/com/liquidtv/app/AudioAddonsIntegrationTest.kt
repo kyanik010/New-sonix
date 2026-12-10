@@ -1,16 +1,27 @@
 package com.liquidtv.app
 
 import android.content.Context
+import android.net.Uri
+import android.os.Looper
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.source.UnrecognizedInputFormatException
 import androidx.test.core.app.ApplicationProvider
+import com.liquidtv.app.data.audio.AddonStreamProbeVerdict
 import com.liquidtv.app.data.audio.AudioSourceClassifier
 import com.liquidtv.app.data.audio.DefaultAddonAudioCatalogRepository
 import com.liquidtv.app.data.audio.ExternalAudioCatalogRepository
+import com.liquidtv.app.data.audio.MediaStreamAudioInspector
+import com.liquidtv.app.data.audio.OkHttpAddonStreamProbe
+import com.liquidtv.app.data.audio.SegmentAudioStatus
 import com.liquidtv.app.data.datastore.UserPreferencesDataStore
 import com.liquidtv.app.data.remote.StremioAddonClient
+import com.liquidtv.app.data.remote.StremioStreamItem
 import com.liquidtv.app.domain.model.AddonSource
 import com.liquidtv.app.domain.model.AudioBrandFilter
 import com.liquidtv.app.domain.model.AudioChannelBrand
@@ -19,12 +30,16 @@ import com.liquidtv.app.domain.model.ExternalAudioCatalogResult
 import com.liquidtv.app.domain.model.ExternalAudioChannel
 import com.liquidtv.app.domain.model.ExternalAudioSourceType
 import com.liquidtv.app.domain.model.ExternalAudioStatus
+import com.liquidtv.app.domain.model.ExternalAudioStreamCandidate
 import com.liquidtv.app.domain.model.MediaType
 import com.liquidtv.app.domain.model.StremioAddon
+import com.liquidtv.app.player.AudioFailureCategory
 import com.liquidtv.app.player.ExternalAudioController
 import com.liquidtv.app.player.ExternalAudioEngineState
 import com.liquidtv.app.player.Media3ExternalAudioController
+import com.liquidtv.app.player.PlayerMediaHelper
 import com.liquidtv.app.player.PlayerViewModel
+import org.robolectric.Shadows
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -142,9 +157,10 @@ class AudioAddonsIntegrationTest {
     }
 
     @Test
-    fun `DefaultAddonAudioCatalogRepository respects cfg prefix, filters Arabia sports, caches, and prioritizes NoFreeze stream with headers`() = runTest {
+    fun `DefaultAddonAudioCatalogRepository respects cfg prefix, filters Arabia sports, probes HLS and TS audio, avoids notWebReady penalty, and ranks direct sources first`() = runTest {
         val baseUrl = server.url("/").toString().trimEnd('/')
         val catalogRequests = AtomicInteger(0)
+        val tsWithAacAudio = buildTestMpegTsPacketPair(includeAudio = true)
 
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
@@ -188,24 +204,50 @@ class AudioAddonsIntegrationTest {
                         {
                           "streams": [
                             {
-                              "name": "Vavoo",
-                              "title": "[🏠] BEIN SPORTS 1 HD (Clean)",
-                              "url": "http://138.226.249.33:8008/sunshine/token/hls/index.m3u8",
-                              "behaviorHints": {
-                                "isLive": true,
-                                "proxyHeaders": { "request": { "User-Agent": "VAVOO/2.6" } }
-                              }
-                            },
-                            {
                               "name": "NoFreeze",
                               "title": "[⚡] BEIN SPORTS 1 HD (No-Freeze)",
                               "url": "$baseUrl/live/manifest.m3u8?url=https%3A%2F%2Fvavoo.to%2Fvavoo-iptv%2Fplay%2F123",
                               "behaviorHints": { "isLive": true }
+                            },
+                            {
+                              "name": "Vavoo",
+                              "title": "[🏠] BEIN SPORTS 1 HD (Clean)",
+                              "url": "$baseUrl/sunshine/token/hls/index.m3u8",
+                              "behaviorHints": {
+                                "isLive": true,
+                                "notWebReady": true,
+                                "proxyHeaders": { "request": { "User-Agent": "VAVOO/2.6", "Referer": "https://vavoo.to/" } }
+                              }
+                            },
+                            {
+                              "name": "Vavoo",
+                              "title": "[🏠] BEIN SPORTS 1 HD (Play3)",
+                              "url": "$baseUrl/live2/play3/999.m3u8",
+                              "behaviorHints": {
+                                "isLive": true,
+                                "notWebReady": true,
+                                "proxyHeaders": { "request": { "User-Agent": "VAVOO/2.6" } }
+                              }
                             }
                           ]
                         }
                         """.trimIndent(),
                     )
+                    path == "/sunshine/token/hls/index.m3u8" -> {
+                        if (request.getHeader("User-Agent") != "VAVOO/2.6") {
+                            MockResponse().setResponseCode(403)
+                        } else {
+                            MockResponse().setResponseCode(200).setBody("#EXTM3U\n#EXTINF:4.0,\n$baseUrl/seg/audio_ok.ts\n")
+                        }
+                    }
+                    path == "/live2/play3/999.m3u8" -> MockResponse().setResponseCode(200).setBody(
+                        "#EXTM3U\n#EXTINF:4.0,\n$baseUrl/seg/audio_ok.ts\n",
+                    )
+                    path.startsWith("/live/manifest.m3u8") -> MockResponse().setResponseCode(200).setBody(
+                        "#EXTM3U\n#EXTINF:4.0,\n$baseUrl/seg/audio_ok.ts\n",
+                    )
+                    path == "/seg/audio_ok.ts" -> MockResponse().setResponseCode(200)
+                        .setBody(okio.Buffer().write(tsWithAacAudio))
                     else -> MockResponse().setResponseCode(404)
                 }
             }
@@ -220,15 +262,19 @@ class AudioAddonsIntegrationTest {
             resources = listOf("catalog", "meta", "stream"),
             enabled = true,
             source = AddonSource.CUSTOM,
-            // Deliberately empty catalogs to verify dynamic manifest hydration for already-installed addons
             catalogs = emptyList(),
         )
         val addonRepo = InMemoryAddonPreferencesRepository(
             initialAddons = listOf(installedAddon),
         )
         val client = StremioAddonClient(OkHttpClient(), context)
+        val probe = com.liquidtv.app.data.audio.OkHttpAddonStreamProbe(
+            okHttpClient = OkHttpClient(),
+            allowLoopbackForTesting = true,
+            probeBudgetMs = 2_500L,
+        )
         var nowMs = 1_000_000L
-        val audioAddonRepo = DefaultAddonAudioCatalogRepository(addonRepo, client) { nowMs }
+        val audioAddonRepo = DefaultAddonAudioCatalogRepository(addonRepo, client, probe) { nowMs }
 
         val outcome1 = audioAddonRepo.loadCatalog(forceRefresh = false)
         assertTrue(outcome1.addonInstalled)
@@ -237,27 +283,27 @@ class AudioAddonsIntegrationTest {
         assertEquals(listOf("BEIN SPORTS 1 HD", "BEIN PREMUIM1 FHD"), outcome1.channels.map { it.name })
         assertEquals(1, catalogRequests.get())
 
-        // Cached within TTL
         val outcome2 = audioAddonRepo.loadCatalog(forceRefresh = false)
         assertTrue(outcome2.fromCache)
         assertEquals(1, catalogRequests.get())
 
-        // Forced refresh fetches again
         val outcome3 = audioAddonRepo.loadCatalog(forceRefresh = true)
         assertFalse(outcome3.fromCache)
         assertEquals(2, catalogRequests.get())
 
-        // Stream resolution prioritizes NoFreeze first and attaches Clean as fallback with headers
+        // Direct verified audio sources (Clean / Play3) rank ahead of NoFreeze even when notWebReady=true
         val resolved = audioAddonRepo.resolveStreamForChannel(outcome1.channels.first()).getOrThrow()
-        assertTrue(resolved.streamUrl.contains("/live/manifest.m3u8"))
-        assertEquals(1, resolved.fallbackCandidates.size)
-        assertEquals("VAVOO/2.6", resolved.fallbackCandidates.first().httpHeaders["User-Agent"])
+        assertFalse(resolved.streamUrl.contains("/live/manifest.m3u8"))
+        assertTrue(resolved.activeSourceLabel in setOf("Clean", "Play3"))
+        assertEquals("VAVOO/2.6", resolved.httpHeaders["User-Agent"])
+        assertTrue(resolved.fallbackCandidates.any { it.url.contains("/live/manifest.m3u8") })
 
-        // Media3 candidate builder preserves fallback candidates and avoids fake .ts swaps for ADDON
+        // Media3 candidate builder preserves ALL ADDON candidates without duplicate autoSniff entries and avoids fake .ts swaps
         val media3Controller = Media3ExternalAudioController(context, OkHttpClient())
         val media3Candidates = media3Controller.buildAudioCandidatesForTesting(resolved)
-        assertTrue(media3Candidates.any { it.url == resolved.streamUrl })
-        assertTrue(media3Candidates.any { it.url.contains("/hls/index.m3u8") && it.customHeaders["User-Agent"] == "VAVOO/2.6" })
+        assertEquals(3, media3Candidates.size)
+        assertEquals(media3Candidates.map { it.url }.distinct().size, media3Candidates.size)
+        assertTrue(media3Candidates.any { it.url.contains("/live2/play3/") })
         assertFalse(media3Candidates.any { it.url.contains("/live/manifest.ts") })
     }
 
@@ -470,5 +516,391 @@ class AudioAddonsIntegrationTest {
         assertEquals(1, vm.state.value.externalAudio.addonChannels.size)
 
         store.clear()
+    }
+
+    @Test
+    fun `MediaStreamAudioInspector distinguishes audio-bearing PMT, video-only PMT, and fake HTML error payloads`() {
+        val validTs = buildTestMpegTsPacketPair(includeAudio = true)
+        val audioResult = MediaStreamAudioInspector.inspectSegmentBytes(validTs)
+        assertEquals(SegmentAudioStatus.AUDIO_CONFIRMED, audioResult.kind)
+        assertEquals("aac-adts", audioResult.codecHint)
+
+        val videoOnlyTs = buildTestMpegTsPacketPair(includeAudio = false)
+        val videoOnlyResult = MediaStreamAudioInspector.inspectSegmentBytes(videoOnlyTs)
+        assertEquals(SegmentAudioStatus.VIDEO_ONLY_NO_AUDIO, videoOnlyResult.kind)
+
+        val htmlError = "<!DOCTYPE html><html><body>502 Bad Gateway</body></html>".toByteArray(Charsets.UTF_8)
+        val htmlResult = MediaStreamAudioInspector.inspectSegmentBytes(htmlError)
+        assertEquals(SegmentAudioStatus.NOT_MEDIA, htmlResult.kind)
+    }
+
+    @Test
+    fun `OkHttpAddonStreamProbe rejects HTTP 200 HTML and video-only streams, selects Play3 when others fail, and skips broken proxy`() = runTest {
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val validTs = buildTestMpegTsPacketPair(includeAudio = true)
+        val videoOnlyTs = buildTestMpegTsPacketPair(includeAudio = false)
+
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path == "/proxy/dead.m3u8" -> MockResponse().setResponseCode(502).setBody("Bad Gateway")
+                    path == "/nofreeze/html.m3u8" -> MockResponse().setResponseCode(200)
+                        .setHeader("Content-Type", "text/html")
+                        .setBody("<html><body>Blocked</body></html>")
+                    path == "/clean/video_only.m3u8" -> MockResponse().setResponseCode(200)
+                        .setBody("#EXTM3U\n#EXTINF:4.0,\n$baseUrl/seg/video_only.ts\n")
+                    path == "/seg/video_only.ts" -> MockResponse().setResponseCode(200)
+                        .setBody(okio.Buffer().write(videoOnlyTs))
+                    path == "/live2/play3/working.m3u8" -> {
+                        if (request.getHeader("User-Agent") == "VAVOO/2.6" &&
+                            request.getHeader("Referer") == "https://vavoo.to/"
+                        ) {
+                            MockResponse().setResponseCode(200)
+                                .setBody("#EXTM3U\n#EXTINF:4.0,\n$baseUrl/seg/valid_audio.ts\n")
+                        } else {
+                            MockResponse().setResponseCode(403)
+                        }
+                    }
+                    path == "/seg/valid_audio.ts" -> MockResponse().setResponseCode(200)
+                        .setBody(okio.Buffer().write(validTs))
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val probe = OkHttpAddonStreamProbe(
+            okHttpClient = OkHttpClient(),
+            allowLoopbackForTesting = true,
+            probeBudgetMs = 2_500L,
+        )
+        val items = listOf(
+            StremioStreamItem(name = "Proxy", title = "[P] (Proxy)", url = "$baseUrl/proxy/dead.m3u8"),
+            StremioStreamItem(name = "NoFreeze", title = "[⚡] (No-Freeze)", url = "$baseUrl/nofreeze/html.m3u8"),
+            StremioStreamItem(
+                name = "Vavoo",
+                title = "[🏠] (Clean)",
+                url = "$baseUrl/clean/video_only.m3u8",
+                notWebReady = true,
+                headers = mapOf("User-Agent" to "VAVOO/2.6"),
+            ),
+            StremioStreamItem(
+                name = "Vavoo",
+                title = "[🏠] (Play3)",
+                url = "$baseUrl/live2/play3/working.m3u8",
+                notWebReady = true,
+                headers = mapOf("User-Agent" to "VAVOO/2.6", "Referer" to "https://vavoo.to/"),
+            ),
+        )
+
+        val outcome = probe.evaluateAndOrder(items)
+        val winner = outcome.orderedResults.first()
+        assertEquals("Play3", winner.kind.label)
+        assertEquals(AddonStreamProbeVerdict.VERIFIED_AUDIO, winner.verdict)
+        assertTrue(outcome.orderedResults.any { it.kind.label == "Clean" && it.verdict == AddonStreamProbeVerdict.NO_AUDIO_TRACK })
+        assertTrue(outcome.orderedResults.any { it.kind.label == "NoFreeze" && it.verdict == AddonStreamProbeVerdict.INVALID_MANIFEST })
+        assertTrue(outcome.orderedResults.any { it.kind.label == "Proxy" && it.verdict == AddonStreamProbeVerdict.HTTP_ERROR && it.httpCode == 502 })
+        assertEquals(null, outcome.failureMessageAr)
+    }
+
+    @Test
+    fun `DefaultAddonAudioCatalogRepository fails fast with clear Arabic error when all streams fail and bypasses stream cache on forceRefresh`() = runTest {
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val validTs = buildTestMpegTsPacketPair(includeAudio = true)
+        val streamHits = AtomicInteger(0)
+        var serveWorkingAfterRefresh = false
+
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path.startsWith("/stream/tv/") -> {
+                        streamHits.incrementAndGet()
+                        if (!serveWorkingAfterRefresh) {
+                            MockResponse().setResponseCode(200).setBody(
+                                """{"streams":[{"name":"Vavoo","title":"(Clean)","url":"$baseUrl/dead/403.m3u8","behaviorHints":{"notWebReady":true,"proxyHeaders":{"request":{"User-Agent":"VAVOO/2.6"}}}}]}""",
+                            )
+                        } else {
+                            MockResponse().setResponseCode(200).setBody(
+                                """{"streams":[{"name":"Vavoo","title":"(Play3)","url":"$baseUrl/ok/play3.m3u8","behaviorHints":{"notWebReady":true,"proxyHeaders":{"request":{"User-Agent":"VAVOO/2.6"}}}}]}""",
+                            )
+                        }
+                    }
+                    path == "/dead/403.m3u8" -> MockResponse().setResponseCode(403)
+                    path == "/ok/play3.m3u8" -> MockResponse().setResponseCode(200).setBody("#EXTM3U\n#EXTINF:4.0,\n$baseUrl/seg/ok.ts\n")
+                    path == "/seg/ok.ts" -> MockResponse().setResponseCode(200).setBody(okio.Buffer().write(validTs))
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val installedAddon = StremioAddon(
+            id = "org.stremio.vavoo.clean",
+            name = "SONIX ADDONS",
+            version = "5.1.0",
+            url = "$baseUrl/manifest.json",
+            types = listOf("tv"),
+            resources = listOf("catalog", "meta", "stream"),
+            enabled = true,
+            source = AddonSource.CUSTOM,
+        )
+        val addonRepo = InMemoryAddonPreferencesRepository(listOf(installedAddon))
+        val client = StremioAddonClient(OkHttpClient(), context)
+        val probe = OkHttpAddonStreamProbe(OkHttpClient(), allowLoopbackForTesting = true, probeBudgetMs = 2_000L)
+        var nowMs = 5_000_000L
+        val repo = DefaultAddonAudioCatalogRepository(addonRepo, client, probe) { nowMs }
+
+        val ch = ExternalAudioChannel(
+            id = "addon:org.stremio.vavoo.clean:vavoo_1",
+            name = "BEIN SPORTS 1 HD",
+            number = "1",
+            streamUrl = "",
+            brand = AudioChannelBrand.BEIN_SPORTS,
+            categoryName = "Audio Addons • Arabia",
+            sourceType = ExternalAudioSourceType.ADDON,
+            addonId = "org.stremio.vavoo.clean",
+            addonItemId = "vavoo_1",
+        )
+
+        val failRes = repo.resolveStreamForChannel(ch, forceRefresh = false)
+        assertTrue(failRes.isFailure)
+        assertTrue(failRes.exceptionOrNull()?.message.orEmpty().contains("403"))
+
+        serveWorkingAfterRefresh = true
+        val okRes1 = repo.resolveStreamForChannel(ch, forceRefresh = true)
+        assertTrue(okRes1.isSuccess)
+        assertEquals("Play3", okRes1.getOrThrow().activeSourceLabel)
+        assertEquals(2, streamHits.get())
+
+        // Subsequent non-forced call within 25s reuses cached stream
+        val okRes2 = repo.resolveStreamForChannel(ch, forceRefresh = false)
+        assertTrue(okRes2.isSuccess)
+        assertEquals(2, streamHits.get())
+
+        // forceRefresh=true hits addon /stream endpoint again
+        val okRes3 = repo.resolveStreamForChannel(ch, forceRefresh = true)
+        assertTrue(okRes3.isSuccess)
+        assertEquals(3, streamHits.get())
+    }
+
+    @Test
+    fun `Media3ExternalAudioController keeps all 5 ADDON candidates without duplicate autoSniff entries including Play3`() {
+        val controller = Media3ExternalAudioController(context, OkHttpClient())
+        val addonCh = ExternalAudioChannel(
+            id = "addon:1",
+            name = "BEIN SPORTS 1",
+            number = "1",
+            streamUrl = "https://edge1.example/sunshine/t1/hls/index.m3u8",
+            brand = AudioChannelBrand.BEIN_SPORTS,
+            categoryName = "Audio Addons",
+            containerExtension = "m3u8",
+            sourceType = ExternalAudioSourceType.ADDON,
+            httpHeaders = mapOf("User-Agent" to "VAVOO/2.6"),
+            activeSourceLabel = "Clean",
+            fallbackCandidates = listOf(
+                ExternalAudioStreamCandidate("https://edge2.example/v2.m3u8", mapOf("User-Agent" to "VAVOO/2.6"), "m3u8", "V2"),
+                ExternalAudioStreamCandidate("https://edge3.example/live2/play3/999", mapOf("User-Agent" to "VAVOO/2.6", "Referer" to "https://vavoo.to/"), "m3u8", "Play3"),
+                ExternalAudioStreamCandidate("https://addon.example/live/manifest.m3u8?url=1", emptyMap(), "m3u8", "NoFreeze"),
+                ExternalAudioStreamCandidate("https://addon.example/proxy/1.m3u8", emptyMap(), "m3u8", "Proxy"),
+            ),
+        )
+
+        val candidates = controller.buildAudioCandidatesForTesting(addonCh)
+        assertEquals(5, candidates.size)
+        assertEquals(listOf("Clean", "V2", "Play3", "NoFreeze", "Proxy"), candidates.map { it.sourceLabel })
+        assertTrue(candidates.none { it.forceAutoSniff })
+        assertEquals("https://vavoo.to/", candidates[2].customHeaders["Referer"])
+    }
+
+    @Test
+    fun `Media3ExternalAudioController renews expired ADDON stream once, stops on identical dead URLs, and cancels cleanly on channel switch`() = runBlocking {
+        val controller = Media3ExternalAudioController(context, OkHttpClient())
+        val refreshCalls = AtomicInteger(0)
+        var returnIdentical = false
+        controller.setAddonStreamRefresher { ch ->
+            val callNum = refreshCalls.incrementAndGet()
+            if (returnIdentical) {
+                Result.success(ch)
+            } else {
+                Result.success(
+                    ch.copy(
+                        streamUrl = "https://renewed$callNum.example/hls/index.m3u8",
+                        activeSourceLabel = "Play3",
+                    ),
+                )
+            }
+        }
+
+        val initialCh = ExternalAudioChannel(
+            id = "addon:ch1",
+            name = "BEIN 1",
+            number = "1",
+            streamUrl = "https://93.184.216.34/hls/index.m3u8",
+            brand = AudioChannelBrand.BEIN_SPORTS,
+            categoryName = "Audio Addons",
+            sourceType = ExternalAudioSourceType.ADDON,
+            addonId = "org.stremio.vavoo.clean",
+            addonItemId = "vavoo_1",
+            activeSourceLabel = "Clean",
+        )
+        controller.attach(
+            channel = initialCh,
+            initialVideoPositionMs = 0L,
+            isVideoLive = true,
+            initialOffsetMs = 0L,
+            volumePercent = 100,
+            loudnessBoostEnabled = false,
+            startPaused = true,
+        )
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        // 1) Simulate permanent HTTP 403 on expired URL -> triggers addon stream renewal to Play3
+        controller.simulateErrorForTesting(
+            message = "HTTP 403",
+            isPermanent = true,
+            tryAlternateCandidate = true,
+            failureCategory = AudioFailureCategory.HTTP_401_403,
+        )
+        val renewDeadline = System.currentTimeMillis() + 5_000L
+        while ((refreshCalls.get() == 0 || controller.engineState.value.activeSourceLabel != "Play3") &&
+            System.currentTimeMillis() < renewDeadline
+        ) {
+            kotlinx.coroutines.delay(20L)
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+        }
+        assertEquals(1, refreshCalls.get())
+        assertEquals("Play3", controller.engineState.value.activeSourceLabel)
+
+        // 2) If renewed URL also fails permanently and refresher returns identical dead URL -> stops cleanly at ERROR without loop
+        returnIdentical = true
+        controller.simulateErrorForTesting(
+            message = "HTTP 403",
+            isPermanent = true,
+            tryAlternateCandidate = true,
+            failureCategory = AudioFailureCategory.HTTP_401_403,
+        )
+        val stopDeadline = System.currentTimeMillis() + 5_000L
+        while (controller.engineState.value.status != ExternalAudioStatus.ERROR && System.currentTimeMillis() < stopDeadline) {
+            kotlinx.coroutines.delay(20L)
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+        }
+        assertEquals(2, refreshCalls.get())
+        assertEquals(ExternalAudioStatus.ERROR, controller.engineState.value.status)
+
+        // 3) Detach cancels cleanly to IDLE
+        controller.detach()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(ExternalAudioStatus.IDLE, controller.engineState.value.status)
+        controller.release()
+    }
+
+    @Test
+    fun `PlayerMediaHelper classifies audio failure categories and redacts tokens and credentials in diagnostics`() {
+        val ds = DataSpec(Uri.parse("https://cdn.example/sunshine/secretToken123/hls/index.m3u8?n=abc&sig=xyz"))
+        val http403 = HttpDataSource.InvalidResponseCodeException(403, "Forbidden", null, emptyMap(), ds, ByteArray(0))
+        val err403 = PlaybackException("403", http403, PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)
+        assertEquals(AudioFailureCategory.HTTP_401_403, PlayerMediaHelper.classifyAudioFailure(err403))
+        assertTrue(PlayerMediaHelper.formatExternalAudioUserError(AudioFailureCategory.HTTP_401_403, 403).contains("403"))
+
+        val http429 = HttpDataSource.InvalidResponseCodeException(429, "Too Many Requests", null, emptyMap(), ds, ByteArray(0))
+        assertEquals(
+            AudioFailureCategory.HTTP_429,
+            PlayerMediaHelper.classifyAudioFailure(PlaybackException("429", http429, PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)),
+        )
+
+        val http502 = HttpDataSource.InvalidResponseCodeException(502, "Bad Gateway", null, emptyMap(), ds, ByteArray(0))
+        assertEquals(
+            AudioFailureCategory.HTTP_5XX,
+            PlayerMediaHelper.classifyAudioFailure(PlaybackException("502", http502, PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)),
+        )
+
+        val parseErr = PlaybackException(
+            "Invalid",
+            UnrecognizedInputFormatException("no", Uri.parse("https://cdn.example/x"), com.google.common.collect.ImmutableList.of()),
+            PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
+        )
+        assertEquals(AudioFailureCategory.INVALID_MANIFEST, PlayerMediaHelper.classifyAudioFailure(parseErr))
+        assertEquals(AudioFailureCategory.NO_AUDIO_TRACK, PlayerMediaHelper.classifyAudioFailure(parseErr, isNoAudioTrack = true))
+
+        val diag = PlayerMediaHelper.formatSanitizedAudioDiagnostic(
+            channelId = "addon:1",
+            sourceLabel = "Play3",
+            streamUrl = "https://cdn.example:8443/sunshine/secretToken123/hls/index.m3u8?n=abc&sig=xyz",
+            category = AudioFailureCategory.HTTP_401_403,
+            httpCode = 403,
+            media3ErrorCodeName = "ERROR_CODE_IO_BAD_HTTP_STATUS",
+            attempt = 1,
+            candidateIndex = 0,
+            candidateTotal = 4,
+            timingSummary = "dnsMs=12 connectMs=28 ttfbMs=95",
+        )
+        assertTrue(diag.contains("source=Play3"))
+        assertTrue(diag.contains("host=https://cdn.example:8443"))
+        assertTrue(diag.contains("ttfbMs=95"))
+        assertFalse(diag.contains("secretToken123"))
+        assertFalse(diag.contains("sig=xyz"))
+        assertFalse(diag.contains("index.m3u8"))
+    }
+
+    private fun buildTestMpegTsPacketPair(includeAudio: Boolean): ByteArray {
+        val pat = ByteArray(188) { 0xFF.toByte() }
+        // TS header: sync 0x47, PUSI=1, PID=0x0000
+        pat[0] = 0x47
+        pat[1] = 0x40
+        pat[2] = 0x00
+        pat[3] = 0x10
+        pat[4] = 0x00 // pointer_field
+        val patSec = 5
+        pat[patSec] = 0x00 // table_id PAT
+        pat[patSec + 1] = 0xB0.toByte()
+        pat[patSec + 2] = 0x0D // section_length = 13 (9 header+entry + 4 CRC)
+        pat[patSec + 3] = 0x00
+        pat[patSec + 4] = 0x01
+        pat[patSec + 5] = 0xC1.toByte()
+        pat[patSec + 6] = 0x00
+        pat[patSec + 7] = 0x00
+        // Program 1 -> PMT PID 0x0100
+        pat[patSec + 8] = 0x00
+        pat[patSec + 9] = 0x01
+        pat[patSec + 10] = 0xE1.toByte()
+        pat[patSec + 11] = 0x00
+
+        val pmt = ByteArray(188) { 0xFF.toByte() }
+        pmt[0] = 0x47
+        pmt[1] = 0x41 // PUSI + PID 0x0100
+        pmt[2] = 0x00
+        pmt[3] = 0x10
+        pmt[4] = 0x00 // pointer_field
+        val pmtSec = 5
+        val esBytesLen = if (includeAudio) 10 else 5
+        val sectionLen = 9 + esBytesLen + 4
+        pmt[pmtSec] = 0x02 // table_id PMT
+        pmt[pmtSec + 1] = 0xB0.toByte()
+        pmt[pmtSec + 2] = sectionLen.toByte()
+        pmt[pmtSec + 3] = 0x00
+        pmt[pmtSec + 4] = 0x01
+        pmt[pmtSec + 5] = 0xC1.toByte()
+        pmt[pmtSec + 6] = 0x00
+        pmt[pmtSec + 7] = 0x00
+        pmt[pmtSec + 8] = 0xE1.toByte()
+        pmt[pmtSec + 9] = 0x01
+        pmt[pmtSec + 10] = 0xF0.toByte()
+        pmt[pmtSec + 11] = 0x00 // program_info_length = 0
+        // ES 1: Video H.264 (0x1B) on PID 0x0101
+        pmt[pmtSec + 12] = 0x1B
+        pmt[pmtSec + 13] = 0xE1.toByte()
+        pmt[pmtSec + 14] = 0x01
+        pmt[pmtSec + 15] = 0xF0.toByte()
+        pmt[pmtSec + 16] = 0x00
+        if (includeAudio) {
+            // ES 2: Audio AAC ADTS (0x0F) on PID 0x0102
+            pmt[pmtSec + 17] = 0x0F
+            pmt[pmtSec + 18] = 0xE1.toByte()
+            pmt[pmtSec + 19] = 0x02
+            pmt[pmtSec + 20] = 0xF0.toByte()
+            pmt[pmtSec + 21] = 0x00
+        }
+
+        return pat + pmt
     }
 }

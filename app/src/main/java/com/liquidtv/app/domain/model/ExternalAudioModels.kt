@@ -28,6 +28,7 @@ data class ExternalAudioStreamCandidate(
     val url: String,
     val httpHeaders: Map<String, String> = emptyMap(),
     val containerExtension: String = "",
+    val sourceLabel: String = "",
 )
 
 @Serializable
@@ -46,6 +47,7 @@ data class ExternalAudioChannel(
     val addonItemId: String? = null,
     val httpHeaders: Map<String, String> = emptyMap(),
     val fallbackCandidates: List<ExternalAudioStreamCandidate> = emptyList(),
+    val activeSourceLabel: String = "",
 )
 
 @Serializable
@@ -115,6 +117,7 @@ data class ExternalAudioUiState(
     val syncOffsetMs: Long = 0L,
     val isPcmVerified: Boolean = false,
     val connectionLimitWarning: String? = null,
+    val activeSourceLabel: String? = null,
 ) {
     val isAttached: Boolean
         get() = activeChannel != null && status != ExternalAudioStatus.IDLE

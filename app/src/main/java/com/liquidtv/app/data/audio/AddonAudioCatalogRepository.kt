@@ -1,5 +1,8 @@
 package com.liquidtv.app.data.audio
 
+import android.util.Log
+import com.liquidtv.app.BuildConfig
+import com.liquidtv.app.data.remote.AddonHttpStatusException
 import com.liquidtv.app.data.remote.StremioAddonClient
 import com.liquidtv.app.data.remote.StremioCatalogMeta
 import com.liquidtv.app.domain.model.AudioChannelBrand
@@ -13,8 +16,9 @@ import com.liquidtv.app.domain.repository.AddonPreferencesRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.net.SocketTimeoutException
 import java.net.URI
-import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -32,7 +36,10 @@ interface AddonAudioCatalogRepository {
     fun findCandidateAddon(addons: List<StremioAddon>): StremioAddon?
     fun peekCached(manifestUrl: String): AddonAudioCatalogOutcome?
     suspend fun loadCatalog(forceRefresh: Boolean = false): AddonAudioCatalogOutcome
-    suspend fun resolveStreamForChannel(channel: ExternalAudioChannel): Result<ExternalAudioChannel>
+    suspend fun resolveStreamForChannel(
+        channel: ExternalAudioChannel,
+        forceRefresh: Boolean = false,
+    ): Result<ExternalAudioChannel>
     fun clearCache()
 }
 
@@ -40,6 +47,7 @@ interface AddonAudioCatalogRepository {
 class DefaultAddonAudioCatalogRepository(
     private val addonPreferencesRepository: AddonPreferencesRepository,
     private val stremioAddonClient: StremioAddonClient,
+    private val addonStreamProbe: AddonStreamProbe,
     private val clockMs: () -> Long,
 ) : AddonAudioCatalogRepository {
 
@@ -47,10 +55,23 @@ class DefaultAddonAudioCatalogRepository(
     constructor(
         addonPreferencesRepository: AddonPreferencesRepository,
         stremioAddonClient: StremioAddonClient,
+        addonStreamProbe: AddonStreamProbe,
     ) : this(
         addonPreferencesRepository = addonPreferencesRepository,
         stremioAddonClient = stremioAddonClient,
+        addonStreamProbe = addonStreamProbe,
         clockMs = { System.currentTimeMillis() },
+    )
+
+    constructor(
+        addonPreferencesRepository: AddonPreferencesRepository,
+        stremioAddonClient: StremioAddonClient,
+        clockMs: () -> Long = { System.currentTimeMillis() },
+    ) : this(
+        addonPreferencesRepository = addonPreferencesRepository,
+        stremioAddonClient = stremioAddonClient,
+        addonStreamProbe = NoOpAddonStreamProbe,
+        clockMs = clockMs,
     )
 
     private data class CacheEntry(
@@ -59,7 +80,13 @@ class DefaultAddonAudioCatalogRepository(
         val outcome: AddonAudioCatalogOutcome,
     )
 
+    private data class StreamCacheEntry(
+        val fetchedAtMs: Long,
+        val candidates: List<ExternalAudioStreamCandidate>,
+    )
+
     private val loadMutex = Mutex()
+    private val streamCache = ConcurrentHashMap<String, StreamCacheEntry>()
 
     @Volatile
     private var cachedEntry: CacheEntry? = null
@@ -205,7 +232,10 @@ class DefaultAddonAudioCatalogRepository(
         }
     }
 
-    override suspend fun resolveStreamForChannel(channel: ExternalAudioChannel): Result<ExternalAudioChannel> {
+    override suspend fun resolveStreamForChannel(
+        channel: ExternalAudioChannel,
+        forceRefresh: Boolean,
+    ): Result<ExternalAudioChannel> {
         val addons = addonPreferencesRepository.getInstalledAddonsOnce()
         val addon = findAddonForChannel(addons, channel.addonId)
             ?: return Result.failure(
@@ -219,7 +249,27 @@ class DefaultAddonAudioCatalogRepository(
         val itemId = channel.addonItemId?.trim().takeIf { !it.isNullOrEmpty() }
             ?: return Result.failure(IllegalStateException("معرّف القناة داخل الإضافة غير متاح."))
 
+        val cacheKey = "${addon.id}:$itemId"
+        if (!forceRefresh) {
+            val cached = streamCache[cacheKey]
+            if (cached != null && (clockMs() - cached.fetchedAtMs) <= STREAM_CACHE_TTL_MS && cached.candidates.isNotEmpty()) {
+                val primary = cached.candidates.first()
+                return Result.success(
+                    channel.copy(
+                        streamUrl = primary.url,
+                        containerExtension = primary.containerExtension.ifBlank { "m3u8" },
+                        httpHeaders = primary.httpHeaders,
+                        fallbackCandidates = cached.candidates.drop(1),
+                        activeSourceLabel = primary.sourceLabel,
+                    ),
+                )
+            }
+        } else {
+            streamCache.remove(cacheKey)
+        }
+
         return try {
+            val startedMs = clockMs()
             val rawStreams = stremioAddonClient.fetchAddonStreams(
                 addon = addon,
                 type = "tv",
@@ -229,22 +279,50 @@ class DefaultAddonAudioCatalogRepository(
                 return Result.failure(IllegalStateException("لا توجد مسارات بث متاحة لقناة ${channel.name} في الإضافة."))
             }
 
-            val prioritized = rawStreams.sortedBy { streamPriority(it.name, it.title, it.url, it.notWebReady) }
+            val evaluation = addonStreamProbe.evaluateAndOrder(rawStreams)
+            val usableResults = evaluation.orderedResults.filter { res ->
+                res.verdict.isPlayable || (evaluation.failureMessageAr == null && res.verdict == AddonStreamProbeVerdict.TIMEOUT)
+            }
+            if (BuildConfig.DEBUG) {
+                Log.i(
+                    TAG,
+                    "stream_eval channelId=${channel.id}, elapsedMs=${(clockMs() - startedMs).coerceAtLeast(0L)}, " +
+                        "forceRefresh=$forceRefresh, summary=[${evaluation.diagnosticSummary}]",
+                )
+            }
+
+            if (evaluation.failureMessageAr != null || usableResults.none { it.verdict.isPlayable }) {
+                return Result.failure(
+                    IllegalStateException(
+                        evaluation.failureMessageAr ?: "تعذّر العثور على مسار صوتي صالح لقناة ${channel.name}.",
+                    ),
+                )
+            }
+
             val candidates = mutableListOf<ExternalAudioStreamCandidate>()
-            val seenUrls = HashSet<String>()
-            for (item in prioritized) {
+            val seenKeys = HashSet<String>()
+            for (result in usableResults) {
+                val item = result.item
                 val cleanUrl = item.url.trim()
-                if (cleanUrl.isEmpty() || !seenUrls.add(cleanUrl)) continue
+                if (cleanUrl.isEmpty()) continue
+                val dedupKey = "$cleanUrl|${item.headers.entries.sortedBy { it.key.lowercase() }.joinToString("&") { "${it.key.lowercase()}=${it.value}" }}"
+                if (!seenKeys.add(dedupKey)) continue
                 val ext = inferStreamExtension(cleanUrl)
                 candidates += ExternalAudioStreamCandidate(
                     url = cleanUrl,
                     httpHeaders = item.headers,
                     containerExtension = ext,
+                    sourceLabel = result.kind.label,
                 )
             }
             if (candidates.isEmpty()) {
                 return Result.failure(IllegalStateException("لم تُعد الإضافة روابط بث صالحة لقناة ${channel.name}."))
             }
+
+            streamCache[cacheKey] = StreamCacheEntry(
+                fetchedAtMs = clockMs(),
+                candidates = candidates,
+            )
 
             val primary = candidates.first()
             Result.success(
@@ -253,10 +331,15 @@ class DefaultAddonAudioCatalogRepository(
                     containerExtension = primary.containerExtension.ifBlank { "m3u8" },
                     httpHeaders = primary.httpHeaders,
                     fallbackCandidates = candidates.drop(1),
+                    activeSourceLabel = primary.sourceLabel,
                 ),
             )
         } catch (ce: CancellationException) {
             throw ce
+        } catch (e: AddonHttpStatusException) {
+            Result.failure(e)
+        } catch (e: SocketTimeoutException) {
+            Result.failure(IllegalStateException("انتهت مهلة الاتصال بخادم الإضافة أثناء جلب روابط الصوت.", e))
         } catch (e: Exception) {
             Result.failure(
                 IllegalStateException(e.message ?: "تعذّر جلب رابط الصوت لقناة ${channel.name} من الإضافة", e),
@@ -266,6 +349,7 @@ class DefaultAddonAudioCatalogRepository(
 
     override fun clearCache() {
         cachedEntry = null
+        streamCache.clear()
     }
 
     private fun findAddonForChannel(addons: List<StremioAddon>, targetAddonId: String?): StremioAddon? {
@@ -324,21 +408,6 @@ class DefaultAddonAudioCatalogRepository(
         }
     }
 
-    private fun streamPriority(name: String, title: String, url: String, notWebReady: Boolean): Int {
-        val n = name.lowercase(Locale.ROOT)
-        val t = title.lowercase(Locale.ROOT)
-        val u = url.lowercase(Locale.ROOT)
-        val base = when {
-            n == "proxy" || t.contains("proxy") -> 0
-            n == "nofreeze" || t.contains("no-freeze") || u.contains("/live/manifest.m3u8") -> 1
-            t.contains("(clean)") || n == "vavoo" && u.contains("/hls/") -> 2
-            t.contains("(v2)") -> 3
-            t.contains("(play3)") || u.contains("/live2/play3/") -> 4
-            else -> 5
-        }
-        return if (notWebReady) base + 10 else base
-    }
-
     private fun inferStreamExtension(url: String): String {
         val path = runCatching { URI(url).path.orEmpty() }.getOrDefault("")
         return when {
@@ -351,7 +420,9 @@ class DefaultAddonAudioCatalogRepository(
     }
 
     companion object {
+        private const val TAG = "AddonAudioCatalogRepo"
         const val SONIX_ADDONS_ID = "org.stremio.vavoo.clean"
         private const val CACHE_TTL_MS = 5 * 60 * 1000L
+        private const val STREAM_CACHE_TTL_MS = 25_000L
     }
 }

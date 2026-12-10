@@ -307,6 +307,9 @@ class PlayerViewModel @Inject constructor(
     init {
         connectMediaController()
         observeChannelsAndPreferences()
+        externalAudioController.setAddonStreamRefresher { ch ->
+            addonAudioCatalogRepository.resolveStreamForChannel(ch, forceRefresh = true)
+        }
         observeExternalAudioEngine()
         observeInstalledAudioAddon()
         preloadExternalAudioCatalog()
@@ -417,6 +420,7 @@ class PlayerViewModel @Inject constructor(
                             retryAttempt = engine.retryAttempt,
                             maxRetries = engine.maxRetries,
                             connectionLimitWarning = if (engine.status == ExternalAudioStatus.IDLE) null else it.externalAudio.connectionLimitWarning,
+                            activeSourceLabel = if (engine.status == ExternalAudioStatus.IDLE) null else engine.activeSourceLabel ?: it.externalAudio.activeSourceLabel,
                         ),
                     )
                 }
@@ -1846,6 +1850,7 @@ class PlayerViewModel @Inject constructor(
                     retryAttempt = 0,
                     isPcmVerified = false,
                     connectionLimitWarning = null,
+                    activeSourceLabel = null,
                 ),
             )
         }

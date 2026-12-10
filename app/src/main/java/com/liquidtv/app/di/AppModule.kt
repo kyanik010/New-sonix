@@ -15,9 +15,11 @@ import com.liquidtv.app.data.sonix.HttpSonixControlApi
 import com.liquidtv.app.data.sonix.SonixControlApi
 import com.liquidtv.app.BuildConfig
 import com.liquidtv.app.data.audio.AddonAudioCatalogRepository
+import com.liquidtv.app.data.audio.AddonStreamProbe
 import com.liquidtv.app.data.audio.DefaultAddonAudioCatalogRepository
 import com.liquidtv.app.data.audio.DefaultExternalAudioCatalogRepository
 import com.liquidtv.app.data.audio.ExternalAudioCatalogRepository
+import com.liquidtv.app.data.audio.OkHttpAddonStreamProbe
 import com.liquidtv.app.data.sonix.SonixControlRepositoryImpl
 import com.liquidtv.app.player.ExternalAudioController
 import com.liquidtv.app.player.Media3ExternalAudioController
@@ -220,6 +222,12 @@ abstract class RepositoryModule {
     abstract fun bindExternalAudioCatalogRepository(
         impl: DefaultExternalAudioCatalogRepository,
     ): ExternalAudioCatalogRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindAddonStreamProbe(
+        impl: OkHttpAddonStreamProbe,
+    ): AddonStreamProbe
 
     @Binds
     @Singleton
