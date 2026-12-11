@@ -10,7 +10,9 @@ import androidx.test.core.app.ApplicationProvider
 import com.liquidtv.app.data.audio.AudioHttpHeaderPolicy
 import com.liquidtv.app.data.audio.AudioM3uParser
 import com.liquidtv.app.data.audio.AudioSourceClassifier
+import com.liquidtv.app.data.audio.AddonProbeFailureStage
 import com.liquidtv.app.data.audio.AddonStreamProbeVerdict
+import com.liquidtv.app.data.audio.AddonStreamSourceKind
 import com.liquidtv.app.data.audio.DefaultAddonAudioCatalogRepository
 import com.liquidtv.app.data.audio.OkHttpAddonStreamProbe
 import com.liquidtv.app.data.remote.StremioAddonClient
@@ -54,6 +56,9 @@ import java.net.InetAddress
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import javax.crypto.Cipher
+import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -153,7 +158,7 @@ class AudioAddonsAuthAndHlsIntegrationTest {
                         }
                     }
                     path == "/play3/direct" -> MockResponse().setResponseCode(200)
-                        .setHeadersDelay(30L, TimeUnit.MILLISECONDS)
+                        .setHeadersDelay(250L, TimeUnit.MILLISECONDS)
                         .setHeader("Content-Type", "video/mp2t")
                         .setBody(okio.Buffer().write(validTs))
                     else -> MockResponse().setResponseCode(404)
@@ -744,6 +749,317 @@ class AudioAddonsAuthAndHlsIntegrationTest {
         assertTrue(alwanCandidates.any { it.url == "https://m3u.example.com/alwan/1.ts" && !it.forceAutoSniff })
         assertTrue(alwanCandidates.any { it.url == "https://m3u.example.com/alwan/1.m3u8" })
         controller.release()
+    }
+
+    // Case 16: Manifest 200 + Segment HTTP 401 -> Probe returns HTTP_ERROR(401, SEGMENT) & 401 is not masked by another candidate's 502
+    @Test
+    fun `case 16 manifest 200 with segment 401 fails at SEGMENT stage and is not masked by candidate 502`() = runTest {
+        val baseA = serverA.url("/").toString().trimEnd('/')
+
+        serverA.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                return when (request.path) {
+                    "/seg401/index.m3u8" -> MockResponse().setResponseCode(200)
+                        .setBody("#EXTM3U\n#EXTINF:4.0,\nchunk.ts\n")
+                    "/seg401/chunk.ts" -> MockResponse().setResponseCode(401)
+                    "/relay502/index.m3u8" -> MockResponse().setResponseCode(502)
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val probe = OkHttpAddonStreamProbe(OkHttpClient(), allowLoopbackForTesting = true, probeBudgetMs = 3_000L)
+        val outcome = probe.evaluateAndOrder(
+            listOf(
+                StremioStreamItem(name = "NoFreeze", title = "[No-Freeze]", url = "$baseA/relay502/index.m3u8"),
+                StremioStreamItem(name = "Vavoo", title = "(Clean)", url = "$baseA/seg401/index.m3u8"),
+            ),
+        )
+
+        val cleanRes = outcome.orderedResults.first { it.item.url.endsWith("/seg401/index.m3u8") }
+        assertEquals(AddonStreamProbeVerdict.HTTP_ERROR, cleanRes.verdict)
+        assertEquals(401, cleanRes.httpCode)
+        assertEquals(AddonProbeFailureStage.SEGMENT, cleanRes.failureStage)
+        assertFalse(cleanRes.verdict.isPlayable)
+
+        val errMsg = outcome.failureMessageAr.orEmpty()
+        assertTrue("Expected 401 not masked by 502, got: $errMsg", errMsg.contains("401"))
+        assertTrue("Expected segment stage context in error, got: $errMsg", errMsg.contains("مقاطع البث"))
+    }
+
+    // Case 17: AES-128 #EXT-X-KEY in Probe (passes on 200, fails at KEY on 401) and Media3ExternalAudioController (delivers auth + Set-Cookie to KEY & encrypted segment)
+    @Test
+    fun `case 17 EXT-X-KEY AES-128 checks auth and cookie in Probe and delivers exact auth and merged Set-Cookie in Media3`() = runBlocking {
+        val baseA = serverA.url("/").toString().trimEnd('/')
+        val aesKeyBytes = "0123456789abcdef".toByteArray(Charsets.US_ASCII)
+        val aesIv = ByteArray(16) { 0 }.apply { this[15] = 1 }
+        val plainTs = buildTestMpegTsPacketPair(includeAudio = true)
+        val encryptedTs = aes128CbcEncrypt(plainTs, aesKeyBytes, aesIv)
+
+        val keyRequests = CopyOnWriteArrayList<RecordedRequest>()
+        val segRequests = CopyOnWriteArrayList<RecordedRequest>()
+
+        serverA.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when (path) {
+                    "/enc-ok/start.m3u8" -> MockResponse()
+                        .setResponseCode(302)
+                        .setHeader("Set-Cookie", "cdn_hop=hop_cookie_2; Path=/")
+                        .setHeader("Location", "$baseA/enc-ok/sub/playlist.m3u8")
+                    "/enc-ok/sub/playlist.m3u8" -> {
+                        val cookie = request.getHeader("Cookie").orEmpty()
+                        if (request.getHeader("Authorization") == "Bearer enc_tok" &&
+                            cookie.contains("init_cook=1") &&
+                            cookie.contains("cdn_hop=hop_cookie_2")
+                        ) {
+                            MockResponse().setResponseCode(200)
+                                .setHeader("Content-Type", "application/vnd.apple.mpegurl")
+                                .setBody(
+                                    """
+                                    #EXTM3U
+                                    #EXT-X-VERSION:3
+                                    #EXT-X-TARGETDURATION:4
+                                    #EXT-X-MEDIA-SEQUENCE:1
+                                    #EXT-X-KEY:METHOD=AES-128,URI="key.bin"
+                                    #EXTINF:4.0,
+                                    chunk1.ts
+                                    """.trimIndent(),
+                                )
+                        } else {
+                            MockResponse().setResponseCode(401)
+                        }
+                    }
+                    "/enc-ok/sub/key.bin" -> {
+                        keyRequests.add(request)
+                        val cookie = request.getHeader("Cookie").orEmpty()
+                        if (request.getHeader("Authorization") == "Bearer enc_tok" &&
+                            cookie.contains("init_cook=1") &&
+                            cookie.contains("cdn_hop=hop_cookie_2") &&
+                            request.getHeader("User-Agent") == "VAVOO/2.6" &&
+                            request.getHeader("Referer") == "https://vavoo.to/"
+                        ) {
+                            MockResponse().setResponseCode(200).setBody(okio.Buffer().write(aesKeyBytes))
+                        } else {
+                            MockResponse().setResponseCode(401)
+                        }
+                    }
+                    "/enc-ok/sub/chunk1.ts" -> {
+                        segRequests.add(request)
+                        val cookie = request.getHeader("Cookie").orEmpty()
+                        if (request.getHeader("Authorization") == "Bearer enc_tok" &&
+                            cookie.contains("init_cook=1") &&
+                            cookie.contains("cdn_hop=hop_cookie_2")
+                        ) {
+                            MockResponse().setResponseCode(200)
+                                .setHeader("Content-Type", "video/mp2t")
+                                .setBody(okio.Buffer().write(encryptedTs))
+                        } else {
+                            MockResponse().setResponseCode(401)
+                        }
+                    }
+                    "/enc-key401/playlist.m3u8" -> MockResponse().setResponseCode(200)
+                        .setBody("#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"locked.key\"\n#EXTINF:4.0,\nseg.ts\n")
+                    "/enc-key401/locked.key" -> MockResponse().setResponseCode(401)
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val headers = mapOf(
+            "User-Agent" to "VAVOO/2.6",
+            "Referer" to "https://vavoo.to/",
+            "Origin" to "https://vavoo.to",
+            "Authorization" to "Bearer enc_tok",
+            "Cookie" to "init_cook=1",
+        )
+        val probe = OkHttpAddonStreamProbe(OkHttpClient(), allowLoopbackForTesting = true, probeBudgetMs = 3_000L)
+
+        // 1. Key 401 rejects cleanly at KEY stage with Arabic context
+        val keyFailOutcome = probe.evaluateAndOrder(
+            listOf(StremioStreamItem(name = "Vavoo", title = "(Clean)", url = "$baseA/enc-key401/playlist.m3u8", headers = headers)),
+        )
+        val keyFailRes = keyFailOutcome.orderedResults.first()
+        assertEquals(AddonStreamProbeVerdict.HTTP_ERROR, keyFailRes.verdict)
+        assertEquals(401, keyFailRes.httpCode)
+        assertEquals(AddonProbeFailureStage.KEY, keyFailRes.failureStage)
+        assertTrue(keyFailOutcome.failureMessageAr.orEmpty().contains("مفتاح التشفير"))
+
+        // 2. Valid 302 Set-Cookie + relative AES-128 key + encrypted segment passes Probe
+        keyRequests.clear()
+        segRequests.clear()
+        val okOutcome = probe.evaluateAndOrder(
+            listOf(StremioStreamItem(name = "Vavoo", title = "(Clean)", url = "$baseA/enc-ok/start.m3u8", headers = headers)),
+        )
+        assertNull(okOutcome.failureMessageAr)
+        assertTrue(okOutcome.orderedResults.first().verdict.isPlayable)
+        assertTrue(keyRequests.isNotEmpty())
+        assertTrue(segRequests.isNotEmpty())
+
+        // 3. Real Media3ExternalAudioController fetches relative AES-128 key & encrypted segment with auth + merged Set-Cookie
+        keyRequests.clear()
+        segRequests.clear()
+        val controller = Media3ExternalAudioController(context, OkHttpClient(), allowLoopbackForTesting = true)
+        val channel = ExternalAudioChannel(
+            id = "addon:aes:1",
+            name = "BEIN SPORTS 10",
+            number = "10",
+            streamUrl = "$baseA/enc-ok/start.m3u8",
+            brand = AudioChannelBrand.BEIN_SPORTS,
+            categoryName = "Audio Addons",
+            containerExtension = "m3u8",
+            sourceType = ExternalAudioSourceType.ADDON,
+            httpHeaders = headers,
+            activeSourceLabel = "Clean",
+        )
+
+        controller.attach(
+            channel = channel,
+            initialVideoPositionMs = 0L,
+            isVideoLive = true,
+            initialOffsetMs = 0L,
+            volumePercent = 100,
+            loudnessBoostEnabled = false,
+            startPaused = true,
+        )
+
+        pumpRobolectricPlayback(timeoutMs = 10_000L) {
+            keyRequests.isNotEmpty() && segRequests.isNotEmpty()
+        }
+
+        assertTrue("Media3 must request AES-128 key URI", keyRequests.isNotEmpty())
+        assertTrue("Media3 must request encrypted TS segment", segRequests.isNotEmpty())
+        val keyReq = keyRequests.first()
+        assertEquals("Bearer enc_tok", keyReq.getHeader("Authorization"))
+        assertTrue(keyReq.getHeader("Cookie").orEmpty().contains("init_cook=1"))
+        assertTrue(keyReq.getHeader("Cookie").orEmpty().contains("cdn_hop=hop_cookie_2"))
+        assertEquals("VAVOO/2.6", keyReq.getHeader("User-Agent"))
+        assertEquals("https://vavoo.to/", keyReq.getHeader("Referer"))
+
+        val segReq = segRequests.first()
+        assertEquals("Bearer enc_tok", segReq.getHeader("Authorization"))
+        assertTrue(segReq.getHeader("Cookie").orEmpty().contains("cdn_hop=hop_cookie_2"))
+
+        controller.release()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    // Case 18: Parallel OkHttpAddonStreamProbe candidates on same host strictly isolate Set-Cookie & auth headers (no cross-candidate bleed)
+    @Test
+    fun `case 18 parallel OkHttpAddonStreamProbe candidates on same host isolate Set-Cookie and auth headers`() = runTest {
+        val baseA = serverA.url("/").toString().trimEnd('/')
+        val validTs = buildTestMpegTsPacketPair(includeAudio = true)
+        val cand2Seen = CopyOnWriteArrayList<RecordedRequest>()
+
+        serverA.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when (path) {
+                    "/iso1/start.m3u8" -> MockResponse()
+                        .setResponseCode(302)
+                        .setHeader("Set-Cookie", "cand1_poison=secret_1; Path=/")
+                        .setHeader("Location", "$baseA/iso1/final.m3u8")
+                    "/iso1/final.m3u8" -> MockResponse().setResponseCode(401)
+                    "/iso2/master.m3u8" -> {
+                        cand2Seen.add(request)
+                        MockResponse().setResponseCode(200)
+                            .setBody("#EXTM3U\n#EXTINF:4.0,\nseg.ts\n")
+                    }
+                    "/iso2/seg.ts" -> {
+                        cand2Seen.add(request)
+                        MockResponse().setResponseCode(200).setBody(okio.Buffer().write(validTs))
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val probe = OkHttpAddonStreamProbe(OkHttpClient(), allowLoopbackForTesting = true, probeBudgetMs = 3_000L)
+        val outcome = probe.evaluateAndOrder(
+            listOf(
+                StremioStreamItem(
+                    name = "Vavoo",
+                    title = "(Clean)",
+                    url = "$baseA/iso1/start.m3u8",
+                    headers = mapOf(
+                        "User-Agent" to "Cand1UA/1.0",
+                        "Authorization" to "Bearer secret_cand1",
+                        "Cookie" to "cand1_explicit=a",
+                    ),
+                ),
+                StremioStreamItem(
+                    name = "Vavoo",
+                    title = "(Play3)",
+                    url = "$baseA/iso2/master.m3u8",
+                    headers = mapOf(
+                        "User-Agent" to "Cand2UA/2.0",
+                        "Cookie" to "cand2_explicit=b",
+                    ),
+                ),
+            ),
+        )
+
+        assertNull(outcome.failureMessageAr)
+        assertEquals(AddonStreamSourceKind.PLAY3, outcome.orderedResults.first().kind)
+        assertEquals(AddonStreamProbeVerdict.VERIFIED_AUDIO, outcome.orderedResults.first().verdict)
+        assertTrue(cand2Seen.size >= 2)
+        for (req in cand2Seen) {
+            assertEquals("Cand2UA/2.0", req.getHeader("User-Agent"))
+            assertEquals("cand2_explicit=b", req.getHeader("Cookie"))
+            assertNull("Candidate 1 Authorization bled into Candidate 2", req.getHeader("Authorization"))
+            assertFalse("Candidate 1 Set-Cookie bled into Candidate 2", req.getHeader("Cookie").orEmpty().contains("cand1_poison"))
+        }
+    }
+
+    // Case 19: Mixed failures (401 + 502 + video-only) still select working direct source over proxy
+    @Test
+    fun `case 19 probe filters out 401 502 and video-only candidates and ranks working direct audio before proxy`() = runTest {
+        val baseA = serverA.url("/").toString().trimEnd('/')
+        val audioTs = buildTestMpegTsPacketPair(includeAudio = true)
+        val videoOnlyTs = buildTestMpegTsPacketPair(includeAudio = false)
+
+        serverA.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                return when (request.path) {
+                    "/fail401/m.m3u8" -> MockResponse().setResponseCode(401)
+                    "/fail502/m.m3u8" -> MockResponse().setResponseCode(502)
+                    "/videoonly/m.m3u8" -> MockResponse().setResponseCode(200)
+                        .setBody("#EXTM3U\n#EXTINF:4.0,\n$baseA/videoonly/s.ts\n")
+                    "/videoonly/s.ts" -> MockResponse().setResponseCode(200).setBody(okio.Buffer().write(videoOnlyTs))
+                    "/proxy/m.m3u8" -> MockResponse().setResponseCode(200)
+                        .setHeadersDelay(40L, TimeUnit.MILLISECONDS)
+                        .setBody("#EXTM3U\n#EXTINF:4.0,\n$baseA/proxy/s.ts\n")
+                    "/proxy/s.ts" -> MockResponse().setResponseCode(200).setBody(okio.Buffer().write(audioTs))
+                    "/play3/m.m3u8" -> MockResponse().setResponseCode(200)
+                        .setBody("#EXTM3U\n#EXTINF:4.0,\n$baseA/play3/s.ts\n")
+                    "/play3/s.ts" -> MockResponse().setResponseCode(200).setBody(okio.Buffer().write(audioTs))
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val probe = OkHttpAddonStreamProbe(OkHttpClient(), allowLoopbackForTesting = true, probeBudgetMs = 3_500L)
+        val outcome = probe.evaluateAndOrder(
+            listOf(
+                StremioStreamItem(name = "Vavoo", title = "(Clean)", url = "$baseA/fail401/m.m3u8"),
+                StremioStreamItem(name = "Vavoo", title = "(V2)", url = "$baseA/videoonly/m.m3u8"),
+                StremioStreamItem(name = "NoFreeze", title = "[No-Freeze]", url = "$baseA/fail502/m.m3u8"),
+                StremioStreamItem(name = "Proxy", title = "(Proxy)", url = "$baseA/proxy/m.m3u8"),
+                StremioStreamItem(name = "Vavoo", title = "(Play3)", url = "$baseA/play3/m.m3u8"),
+            ),
+        )
+
+        assertNull(outcome.failureMessageAr)
+        val usable = outcome.orderedResults.filter { it.verdict.isPlayable }
+        assertEquals(2, usable.size)
+        assertEquals(AddonStreamSourceKind.PLAY3, usable[0].kind)
+        assertEquals(AddonStreamSourceKind.PROXY, usable[1].kind)
+    }
+
+    private fun aes128CbcEncrypt(input: ByteArray, key: ByteArray, iv: ByteArray): ByteArray {
+        val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(iv))
+        return cipher.doFinal(input)
     }
 
     private fun pumpRobolectricPlayback(

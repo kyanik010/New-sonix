@@ -182,24 +182,42 @@ object AudioHttpHeaderPolicy {
             }
             val normalizedInitialHeaders = normalizeHeaders(initialHeadersMap)
 
-            // Tell ScopedAudioCookieJar whether this request already specifies an explicit Cookie header
-            // so BridgeInterceptor will NOT overwrite the candidate's Cookie with cached cookies.
-            val hasExplicitCookie = normalizedInitialHeaders.keys.any { it.equals("Cookie", ignoreCase = true) }
+            // Tell ScopedAudioCookieJar whether this interceptor manages Cookie merging for this request
+            // so BridgeInterceptor will NOT overwrite the merged Cookie header.
+            val initialExplicitCookie = normalizedInitialHeaders.entries
+                .firstOrNull { it.key.equals("Cookie", ignoreCase = true) }?.value
+            val initialManagedHeaders = filterHeadersForTargetUrl(
+                headers = normalizedInitialHeaders,
+                originUrl = originUrl,
+                targetUrl = initialRequest.url.toString(),
+            ).toMutableMap()
+            if (scopedCookieJar != null && isSameTrustedOrigin(originUrl, initialRequest.url.toString())) {
+                val merged = scopedCookieJar.mergedCookieHeader(
+                    url = initialRequest.url,
+                    originUrl = originUrl,
+                    explicitCookie = initialExplicitCookie,
+                )
+                if (!merged.isNullOrBlank()) {
+                    initialManagedHeaders["Cookie"] = merged
+                }
+            }
+            val initialHasExplicitOrManagedCookie =
+                initialManagedHeaders.keys.any { it.equals("Cookie", ignoreCase = true) }
             if (scopedCookieJar != null) {
                 scopedCookieJar.markRequestPolicy(
                     url = initialRequest.url,
                     originUrl = originUrl,
-                    hasExplicitCookie = hasExplicitCookie,
+                    hasExplicitCookie = initialHasExplicitOrManagedCookie,
                 )
             }
 
             var currentReq = rebuildRequestWithHeaders(
                 template = initialRequest,
                 targetUrl = initialRequest.url,
-                headers = filterHeadersForTargetUrl(normalizedInitialHeaders, originUrl, initialRequest.url.toString()),
+                headers = initialManagedHeaders,
             )
 
-            // Per-call local Set-Cookie store (isolated when no shared ScopedAudioCookieJar is used, e.g. parallel probes)
+            // Per-call local Set-Cookie store (isolated when no shared ScopedAudioCookieJar is used)
             val localRedirectCookies = LinkedHashMap<String, String>()
             var response = chain.proceed(currentReq)
             var redirects = 0
@@ -249,10 +267,20 @@ object AudioHttpHeaderPolicy {
                     targetUrl = nextUrl.toString(),
                 ).toMutableMap()
 
-                if (sameTrustedOrigin && localRedirectCookies.isNotEmpty() && scopedCookieJar == null) {
+                if (sameTrustedOrigin) {
                     val existingCookie = filtered.entries.firstOrNull { it.key.equals("Cookie", ignoreCase = true) }?.value
-                    val mergedCookie = mergeCookies(existingCookie, localRedirectCookies)
-                    if (mergedCookie.isNotBlank()) {
+                    val mergedCookie = if (scopedCookieJar != null) {
+                        scopedCookieJar.mergedCookieHeader(
+                            url = nextUrl,
+                            originUrl = originUrl,
+                            explicitCookie = existingCookie,
+                        )
+                    } else if (localRedirectCookies.isNotEmpty()) {
+                        mergeCookies(existingCookie, localRedirectCookies)
+                    } else {
+                        existingCookie
+                    }
+                    if (!mergedCookie.isNullOrBlank()) {
                         filtered["Cookie"] = mergedCookie
                     }
                 }
@@ -381,6 +409,40 @@ object AudioHttpHeaderPolicy {
                     repeat(excess) { bucket.removeAt(0) }
                 }
             }
+        }
+
+        fun mergedCookieHeader(
+            url: HttpUrl,
+            originUrl: String,
+            explicitCookie: String?,
+        ): String? {
+            if (!isSameTrustedOrigin(originUrl, url.toString())) return null
+            val merged = LinkedHashMap<String, String>()
+            if (!explicitCookie.isNullOrBlank()) {
+                explicitCookie.split(';').forEach { pair ->
+                    val idx = pair.indexOf('=')
+                    if (idx > 0) {
+                        val k = pair.substring(0, idx).trim()
+                        val v = pair.substring(idx + 1).trim()
+                        if (k.isNotEmpty()) merged[k] = v
+                    }
+                }
+            }
+            if (store.isNotEmpty()) {
+                val now = clockMs()
+                for ((_, bucket) in store) {
+                    synchronized(bucket) {
+                        bucket.removeAll { it.expiresAt < now }
+                        for (cookie in bucket) {
+                            if (cookie.matches(url)) {
+                                merged[cookie.name] = cookie.value
+                            }
+                        }
+                    }
+                }
+            }
+            if (merged.isEmpty()) return null
+            return merged.entries.joinToString("; ") { "${it.key}=${it.value}" }
         }
 
         override fun loadForRequest(url: HttpUrl): List<Cookie> {
