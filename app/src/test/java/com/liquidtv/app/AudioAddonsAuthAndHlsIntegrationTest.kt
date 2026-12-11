@@ -208,8 +208,11 @@ class AudioAddonsAuthAndHlsIntegrationTest {
         assertEquals("Bearer clean_token_123", resolved.httpHeaders["Authorization"])
         assertEquals("Play3", resolved.fallbackCandidates.first().sourceLabel)
         assertEquals("okhttp/4.11.0", resolved.fallbackCandidates.first().httpHeaders["User-Agent"])
-        // Extensionless raw MPEG-TS stream gets inferred "ts" from probe instead of forced "m3u8"
-        assertEquals("ts", resolved.fallbackCandidates.first().containerExtension)
+
+        // Background probe refines extensionless raw MPEG-TS stream to inferred "ts" without blocking initial startup
+        repo.awaitPendingProbesForTesting()
+        val refined = repo.resolveStreamForChannel(channel).getOrThrow()
+        assertEquals("ts", refined.fallbackCandidates.first().containerExtension)
     }
 
     // Case 5, 6, 7: Real Media3ExternalAudioController (ExoPlayer + ResolvingDataSource + OkHttpDataSource) sends exact headers to Master Playlist, Media Playlist, KEY, and TS Segments

@@ -604,7 +604,7 @@ class AudioAddonsIntegrationTest {
     }
 
     @Test
-    fun `DefaultAddonAudioCatalogRepository fails fast with clear Arabic error when all streams fail and bypasses stream cache on forceRefresh`() = runTest {
+    fun `DefaultAddonAudioCatalogRepository passes candidate to Media3 without pre-gate rejection, Media3 surfaces real 403 error, and forceRefresh bypasses cache`() = runBlocking {
         val baseUrl = server.url("/").toString().trimEnd('/')
         val validTs = buildTestMpegTsPacketPair(includeAudio = true)
         val streamHits = AtomicInteger(0)
@@ -662,9 +662,33 @@ class AudioAddonsIntegrationTest {
             addonItemId = "vavoo_1",
         )
 
-        val failRes = repo.resolveStreamForChannel(ch, forceRefresh = false)
-        assertTrue(failRes.isFailure)
-        assertTrue(failRes.exceptionOrNull()?.message.orEmpty().contains("403"))
+        // Repository must NOT block or reject on 403 probe result; candidate must reach Media3 immediately.
+        val initialRes = repo.resolveStreamForChannel(ch, forceRefresh = false)
+        assertTrue(initialRes.isSuccess)
+        val initialChannel = initialRes.getOrThrow()
+        assertEquals("Clean", initialChannel.activeSourceLabel)
+
+        val controller = Media3ExternalAudioController(context, OkHttpClient(), allowLoopbackForTesting = true)
+        controller.attach(
+            channel = initialChannel,
+            initialVideoPositionMs = 0L,
+            isVideoLive = true,
+            initialOffsetMs = 0L,
+            volumePercent = 100,
+            loudnessBoostEnabled = false,
+            startPaused = true,
+        )
+        val deadline = System.currentTimeMillis() + 8_000L
+        val mainLooper = Shadows.shadowOf(Looper.getMainLooper())
+        while (controller.engineState.value.status != ExternalAudioStatus.ERROR && System.currentTimeMillis() < deadline) {
+            mainLooper.idleFor(50L, java.util.concurrent.TimeUnit.MILLISECONDS)
+            Thread.sleep(15L)
+        }
+        mainLooper.idle()
+        assertEquals(ExternalAudioStatus.ERROR, controller.engineState.value.status)
+        assertTrue(controller.engineState.value.errorMessage.orEmpty().contains("403"))
+        controller.release()
+        mainLooper.idle()
 
         serveWorkingAfterRefresh = true
         val okRes1 = repo.resolveStreamForChannel(ch, forceRefresh = true)

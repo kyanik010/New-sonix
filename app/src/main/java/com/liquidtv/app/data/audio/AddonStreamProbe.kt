@@ -460,6 +460,29 @@ class OkHttpAddonStreamProbe internal constructor(
         val stage: AddonProbeFailureStage = AddonProbeFailureStage.NONE,
     )
 
+    private data class HlsAudioRenditionCandidate(
+        val resolvedUrl: String,
+        val isDefault: Boolean,
+        val isAutoSelect: Boolean,
+    )
+
+    private data class HlsVariantCandidate(
+        val resolvedUrl: String,
+        val hasAudioHint: Boolean,
+    )
+
+    private fun pickBetterHlsFailure(current: HlsCheckResult?, candidate: HlsCheckResult): HlsCheckResult {
+        if (current == null) return candidate
+        if (candidate.stage == AddonProbeFailureStage.KEY && current.stage != AddonProbeFailureStage.KEY) {
+            return candidate
+        }
+        val candAuth = candidate.httpCode == 401 || candidate.httpCode == 403
+        val currAuth = current.httpCode == 401 || current.httpCode == 403
+        if (candAuth && !currAuth) return candidate
+        if (currAuth && !candAuth) return current
+        return if (candidate.verdict.priorityTier < current.verdict.priorityTier) candidate else current
+    }
+
     private fun inspectHlsPlaylist(
         client: OkHttpClient,
         originUrl: String,
@@ -478,55 +501,143 @@ class OkHttpAddonStreamProbe internal constructor(
 
         val lines = playlistText.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
 
-        // Master playlist: check separate audio rendition URI or first variant URI
-        val audioMediaUri = lines.firstNotNullOfOrNull { line ->
+        // Master playlist: explore all suitable #EXT-X-MEDIA TYPE=AUDIO renditions (DEFAULT/AUTOSELECT first).
+        val audioRenditions = lines.mapNotNull { line ->
             if (line.startsWith("#EXT-X-MEDIA:", ignoreCase = true) &&
                 line.contains("TYPE=AUDIO", ignoreCase = true)
             ) {
-                extractQuotedAttr(line, "URI")
+                val uri = extractQuotedAttr(line, "URI") ?: return@mapNotNull null
+                HlsAudioRenditionCandidate(
+                    resolvedUrl = resolveRelativeUrl(baseUrl, uri),
+                    isDefault = extractAttr(line, "DEFAULT").equals("YES", ignoreCase = true),
+                    isAutoSelect = extractAttr(line, "AUTOSELECT").equals("YES", ignoreCase = true),
+                )
             } else {
                 null
             }
         }
-        if (audioMediaUri != null) {
-            val resolvedAudio = resolveRelativeUrl(baseUrl, audioMediaUri)
-            val sub = fetchAndInspectChildPlaylistOrSegment(client, originUrl, resolvedAudio, headers, depth + 1)
-            if (sub.verdict == AddonStreamProbeVerdict.VERIFIED_AUDIO ||
-                (sub.verdict == AddonStreamProbeVerdict.HTTP_ERROR && sub.httpCode in setOf(401, 403)) ||
-                sub.stage == AddonProbeFailureStage.KEY
-            ) {
-                return sub
+            .sortedWith(
+                compareByDescending<HlsAudioRenditionCandidate> { it.isDefault }
+                    .thenByDescending { it.isAutoSelect },
+            )
+            .distinctBy { it.resolvedUrl }
+            .take(MAX_HLS_AUDIO_RENDITIONS)
+
+        var bestAudioUnconfirmed: HlsCheckResult? = null
+        var bestAudioFailure: HlsCheckResult? = null
+        for (rendition in audioRenditions) {
+            val sub = fetchAndInspectChildPlaylistOrSegment(
+                client = client,
+                originUrl = originUrl,
+                url = rendition.resolvedUrl,
+                headers = headers,
+                depth = depth + 1,
+            )
+            when (sub.verdict) {
+                AddonStreamProbeVerdict.VERIFIED_AUDIO -> return sub
+                AddonStreamProbeVerdict.MANIFEST_OK_UNCONFIRMED -> {
+                    if (bestAudioUnconfirmed == null) bestAudioUnconfirmed = sub
+                }
+                else -> bestAudioFailure = pickBetterHlsFailure(bestAudioFailure, sub)
             }
         }
 
-        val variantIdx = lines.indexOfFirst { it.startsWith("#EXT-X-STREAM-INF", ignoreCase = true) }
-        if (variantIdx >= 0) {
-            val nextUriLine = lines.drop(variantIdx + 1).firstOrNull { !it.startsWith("#") }
-            if (nextUriLine.isNullOrBlank()) {
+        // Collect all #EXT-X-STREAM-INF variants (ignoring #EXT-X-I-FRAME-STREAM-INF).
+        val variants = buildList {
+            for (i in lines.indices) {
+                val line = lines[i]
+                if (line.startsWith("#EXT-X-STREAM-INF", ignoreCase = true)) {
+                    val uriLine = lines.drop(i + 1).firstOrNull { !it.startsWith("#") }
+                    if (!uriLine.isNullOrBlank()) {
+                        val codecs = extractQuotedAttr(line, "CODECS").orEmpty().lowercase(Locale.ROOT)
+                        val audioGroup = extractQuotedAttr(line, "AUDIO")
+                        val hasAudioHint = audioGroup != null ||
+                            codecs.contains("mp4a") ||
+                            codecs.contains("ac-3") ||
+                            codecs.contains("ec-3") ||
+                            codecs.contains("opus") ||
+                            codecs.contains("flac") ||
+                            codecs.contains("mp3")
+                        add(
+                            HlsVariantCandidate(
+                                resolvedUrl = resolveRelativeUrl(baseUrl, uriLine),
+                                hasAudioHint = hasAudioHint,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+            .sortedByDescending { it.hasAudioHint }
+            .distinctBy { it.resolvedUrl }
+            .take(MAX_HLS_VARIANTS)
+
+        val hasMasterTags = audioRenditions.isNotEmpty() ||
+            lines.any { it.startsWith("#EXT-X-STREAM-INF", ignoreCase = true) }
+
+        if (hasMasterTags) {
+            if (bestAudioUnconfirmed != null && variants.isEmpty()) {
+                return bestAudioUnconfirmed
+            }
+
+            var bestVariantUnconfirmed: HlsCheckResult? = null
+            var bestVariantFailure: HlsCheckResult? = null
+            for (variant in variants) {
+                val sub = fetchAndInspectChildPlaylistOrSegment(
+                    client = client,
+                    originUrl = originUrl,
+                    url = variant.resolvedUrl,
+                    headers = headers,
+                    depth = depth + 1,
+                )
+                when (sub.verdict) {
+                    AddonStreamProbeVerdict.VERIFIED_AUDIO -> return sub
+                    AddonStreamProbeVerdict.MANIFEST_OK_UNCONFIRMED -> {
+                        // A valid HLS variant playlist is playable even if segment head inspection is inconclusive.
+                        return sub
+                    }
+                    else -> bestVariantFailure = pickBetterHlsFailure(bestVariantFailure, sub)
+                }
+            }
+
+            // Never let a video-only variant downgrade a valid separate audio rendition!
+            if (bestAudioUnconfirmed != null) return bestAudioUnconfirmed
+            if (bestVariantUnconfirmed != null) return bestVariantUnconfirmed
+
+            if (variants.isEmpty() && audioRenditions.isEmpty()) {
                 return HlsCheckResult(
                     verdict = AddonStreamProbeVerdict.INVALID_MANIFEST,
                     detail = "master_no_variant_uri",
                     stage = AddonProbeFailureStage.VARIANT,
                 )
             }
-            val resolvedVariant = resolveRelativeUrl(baseUrl, nextUriLine)
-            return fetchAndInspectChildPlaylistOrSegment(client, originUrl, resolvedVariant, headers, depth + 1)
+            return listOfNotNull(bestAudioFailure, bestVariantFailure)
+                .reduceOrNull { acc, next -> pickBetterHlsFailure(acc, next) }
+                ?: HlsCheckResult(
+                    verdict = AddonStreamProbeVerdict.MANIFEST_OK_UNCONFIRMED,
+                    detail = "master_unconfirmed",
+                    stage = AddonProbeFailureStage.NONE,
+                )
         }
 
-        // Verify #EXT-X-KEY encryption key reachability and auth before segment inspection
-        val keyUri = lines.firstNotNullOfOrNull { line ->
+        // Media playlist: verify #EXT-X-KEY encryption key reachability & auth before segment inspection.
+        var hasEncryptionKey = false
+        val keyUris = lines.mapNotNull { line ->
             if (line.startsWith("#EXT-X-KEY:", ignoreCase = true)) {
                 val method = extractAttr(line, "METHOD")
                 if (method.equals("NONE", ignoreCase = true)) {
                     null
                 } else {
+                    hasEncryptionKey = true
                     extractQuotedAttr(line, "URI")
                 }
             } else {
                 null
             }
-        }
-        if (keyUri != null) {
+        }.distinct()
+
+        for (keyUri in keyUris) {
+            if (keyUri.startsWith("data:", ignoreCase = true)) continue
             val keyResult = probeHlsKeyUrl(
                 client = client,
                 originUrl = originUrl,
@@ -538,44 +649,65 @@ class OkHttpAddonStreamProbe internal constructor(
             }
         }
 
-        // Media playlist: check #EXT-X-MAP init segment or first media segment
+        // Media playlist: check #EXT-X-MAP init segment and first segments (trying second if first fails non-auth).
         val mapUri = lines.firstNotNullOfOrNull { line ->
             if (line.startsWith("#EXT-X-MAP:", ignoreCase = true)) extractQuotedAttr(line, "URI") else null
         }
-        val firstSegment = lines.firstOrNull { !it.startsWith("#") }
-        val targetSegment = firstSegment ?: mapUri
-            ?: return HlsCheckResult(
+        val mediaSegments = lines.filter { !it.startsWith("#") }.take(MAX_HLS_SEGMENTS_PER_PLAYLIST)
+        val targets = if (mediaSegments.isNotEmpty()) {
+            mediaSegments
+        } else if (mapUri != null) {
+            listOf(mapUri)
+        } else {
+            return HlsCheckResult(
                 verdict = AddonStreamProbeVerdict.INVALID_MANIFEST,
                 detail = "hls_no_segments",
                 stage = if (depth == 0) AddonProbeFailureStage.MANIFEST else AddonProbeFailureStage.VARIANT,
             )
+        }
 
-        val segResult = probeHlsSegmentUrl(
-            client = client,
-            originUrl = originUrl,
-            targetUrl = resolveRelativeUrl(baseUrl, targetSegment),
-            headers = headers,
-        )
-
-        // If first media segment was encrypted or fMP4 moof without init moov and #EXT-X-MAP exists, inspect init map too
-        if (segResult.verdict == AddonStreamProbeVerdict.MANIFEST_OK_UNCONFIRMED &&
-            mapUri != null &&
-            targetSegment != mapUri
-        ) {
-            val mapResult = probeHlsSegmentUrl(
+        var lastSegResult: HlsCheckResult? = null
+        for (targetSegment in targets) {
+            val segResult = probeHlsSegmentUrl(
                 client = client,
                 originUrl = originUrl,
-                targetUrl = resolveRelativeUrl(baseUrl, mapUri),
+                targetUrl = resolveRelativeUrl(baseUrl, targetSegment),
                 headers = headers,
+                isEncrypted = hasEncryptionKey,
             )
-            if (mapResult.verdict == AddonStreamProbeVerdict.VERIFIED_AUDIO ||
-                mapResult.verdict == AddonStreamProbeVerdict.NO_AUDIO_TRACK ||
-                mapResult.verdict == AddonStreamProbeVerdict.HTTP_ERROR
-            ) {
-                return mapResult
+            if (segResult.verdict == AddonStreamProbeVerdict.VERIFIED_AUDIO) {
+                return segResult
+            }
+            if (segResult.verdict == AddonStreamProbeVerdict.MANIFEST_OK_UNCONFIRMED) {
+                // If first media segment was encrypted or fMP4 moof without init moov and #EXT-X-MAP exists, inspect init map too.
+                if (mapUri != null && targetSegment != mapUri) {
+                    val mapResult = probeHlsSegmentUrl(
+                        client = client,
+                        originUrl = originUrl,
+                        targetUrl = resolveRelativeUrl(baseUrl, mapUri),
+                        headers = headers,
+                        isEncrypted = false,
+                    )
+                    if (mapResult.verdict == AddonStreamProbeVerdict.VERIFIED_AUDIO ||
+                        mapResult.verdict == AddonStreamProbeVerdict.NO_AUDIO_TRACK ||
+                        (mapResult.verdict == AddonStreamProbeVerdict.HTTP_ERROR && mapResult.httpCode in setOf(401, 403))
+                    ) {
+                        return mapResult
+                    }
+                }
+                return segResult
+            }
+            lastSegResult = segResult
+            // Auth rejections apply to the playlist token; no need to probe additional segments.
+            if (segResult.httpCode == 401 || segResult.httpCode == 403) {
+                return segResult
             }
         }
-        return segResult
+        return lastSegResult ?: HlsCheckResult(
+            verdict = AddonStreamProbeVerdict.MANIFEST_OK_UNCONFIRMED,
+            detail = "hls_segments_unconfirmed",
+            stage = AddonProbeFailureStage.NONE,
+        )
     }
 
     /**
@@ -646,6 +778,7 @@ class OkHttpAddonStreamProbe internal constructor(
         originUrl: String,
         targetUrl: String,
         headers: Map<String, String>,
+        isEncrypted: Boolean = false,
     ): HlsCheckResult {
         if (!allowLoopbackForTesting) {
             try {
@@ -680,8 +813,7 @@ class OkHttpAddonStreamProbe internal constructor(
         }
 
         if (segResp.error != null) {
-            // Hard network/SSL/connect failures at segment stage must fail cleanly instead of being marked playable;
-            // only slow segment read timeout after HTTP 200 #EXTM3U retains MANIFEST_OK_UNCONFIRMED below verified streams.
+            // Hard network/SSL/connect failures at segment stage vs segment read timeout after HTTP 200 #EXTM3U.
             if (segResp.error is SocketTimeoutException) {
                 return HlsCheckResult(
                     verdict = AddonStreamProbeVerdict.MANIFEST_OK_UNCONFIRMED,
@@ -702,6 +834,35 @@ class OkHttpAddonStreamProbe internal constructor(
                 httpCode = segResp.httpCode,
                 detail = "seg_http_${segResp.httpCode}",
                 stage = AddonProbeFailureStage.SEGMENT,
+            )
+        }
+
+        val ct = segResp.contentType.lowercase(Locale.ROOT)
+        if (isEncrypted) {
+            val preview = segResp.bytes.copyOfRange(0, minOf(segResp.bytes.size, 64))
+                .toString(Charsets.UTF_8)
+                .trimStart()
+            if (segResp.bytes.isEmpty() || ct.contains("text/html") || ct.contains("application/json")) {
+                return HlsCheckResult(
+                    verdict = AddonStreamProbeVerdict.INVALID_MANIFEST,
+                    httpCode = segResp.httpCode,
+                    detail = if (segResp.bytes.isEmpty()) "empty_encrypted_segment" else "encrypted_seg_html_json",
+                    stage = AddonProbeFailureStage.SEGMENT,
+                )
+            }
+            if (looksLikeHtmlOrJsonError(preview, ct)) {
+                return HlsCheckResult(
+                    verdict = AddonStreamProbeVerdict.MANIFEST_OK_UNCONFIRMED,
+                    httpCode = segResp.httpCode,
+                    detail = "encrypted_segment_unconfirmed",
+                    stage = AddonProbeFailureStage.NONE,
+                )
+            }
+            return HlsCheckResult(
+                verdict = AddonStreamProbeVerdict.MANIFEST_OK_UNCONFIRMED,
+                httpCode = segResp.httpCode,
+                detail = "encrypted_segment_ok",
+                stage = AddonProbeFailureStage.NONE,
             )
         }
 
@@ -950,6 +1111,9 @@ class OkHttpAddonStreamProbe internal constructor(
         private const val MAX_PLAYLIST_BYTES = 128 * 1024
         private const val MAX_KEY_BYTES = 16 * 1024
         private const val SEGMENT_PROBE_BYTES = 24 * 1024
+        private const val MAX_HLS_AUDIO_RENDITIONS = 4
+        private const val MAX_HLS_VARIANTS = 4
+        private const val MAX_HLS_SEGMENTS_PER_PLAYLIST = 2
     }
 }
 
@@ -989,13 +1153,19 @@ object MediaStreamAudioInspector {
             return inspectMpegTs(bytes, tsOffset)
         }
 
-        // Check fMP4 boxes (ftyp / moov / moof / styp)
+        // Check fMP4 boxes (ftyp / moov / moof / styp / sidx)
         if (bytes.size >= 8) {
             val box = String(bytes, 4, 4, Charsets.US_ASCII)
             if (box in setOf("ftyp", "styp", "moov", "moof", "sidx")) {
                 val hasSoun = containsAsciiBytes(bytes, "soun")
-                val hasMp4a = containsAsciiBytes(bytes, "mp4a") || containsAsciiBytes(bytes, "ac-3") || containsAsciiBytes(bytes, "ec-3")
-                return if (hasSoun || hasMp4a) {
+                val hasAudioAtom = containsAsciiBytes(bytes, "mp4a") ||
+                    containsAsciiBytes(bytes, "ac-3") ||
+                    containsAsciiBytes(bytes, "ec-3") ||
+                    containsAsciiBytes(bytes, "opus") ||
+                    containsAsciiBytes(bytes, "fLaC") ||
+                    containsAsciiBytes(bytes, "alac") ||
+                    containsAsciiBytes(bytes, "mlpa")
+                return if (hasSoun || hasAudioAtom) {
                     SegmentAudioInspection(SegmentAudioStatus.AUDIO_CONFIRMED, codecHint = "fmp4-audio", detail = "fmp4_soun")
                 } else {
                     SegmentAudioInspection(SegmentAudioStatus.UNKNOWN_MEDIA, detail = "fmp4_no_soun_in_head")
@@ -1003,7 +1173,7 @@ object MediaStreamAudioInspector {
             }
         }
 
-        // Check ADTS AAC (0xFF 0xF0..0xF9) or ID3 / MP3 frame sync
+        // Check ADTS AAC (0xFF 0xF0..0xF9), LATM AAC (0x56 0xE0..0xFF), ID3, or MP3 frame sync
         if (bytes.size >= 4) {
             val b0 = bytes[0].toInt() and 0xFF
             val b1 = bytes[1].toInt() and 0xFF
@@ -1012,6 +1182,9 @@ object MediaStreamAudioInspector {
             }
             if (b0 == 0xFF && (b1 and 0xF6) == 0xF0) {
                 return SegmentAudioInspection(SegmentAudioStatus.AUDIO_CONFIRMED, codecHint = "aac-adts", detail = "adts_aac")
+            }
+            if (b0 == 0x56 && (b1 and 0xE0) == 0xE0) {
+                return SegmentAudioInspection(SegmentAudioStatus.AUDIO_CONFIRMED, codecHint = "aac-latm", detail = "latm_aac")
             }
             if (b0 == 0xFF && (b1 and 0xE0) == 0xE0) {
                 return SegmentAudioInspection(SegmentAudioStatus.AUDIO_CONFIRMED, codecHint = "mp3", detail = "mp3_frame")

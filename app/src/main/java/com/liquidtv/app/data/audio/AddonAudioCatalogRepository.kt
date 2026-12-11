@@ -1,10 +1,12 @@
 package com.liquidtv.app.data.audio
 
 import android.util.Log
+import androidx.annotation.VisibleForTesting
 import com.liquidtv.app.BuildConfig
 import com.liquidtv.app.data.remote.AddonHttpStatusException
 import com.liquidtv.app.data.remote.StremioAddonClient
 import com.liquidtv.app.data.remote.StremioCatalogMeta
+import com.liquidtv.app.data.remote.StremioStreamItem
 import com.liquidtv.app.domain.model.AudioChannelBrand
 import com.liquidtv.app.domain.model.DefaultAddonsRegistry
 import com.liquidtv.app.domain.model.ExternalAudioChannel
@@ -14,6 +16,14 @@ import com.liquidtv.app.domain.model.StremioAddon
 import com.liquidtv.app.domain.model.StremioCatalogDescriptor
 import com.liquidtv.app.domain.repository.AddonPreferencesRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.net.SocketTimeoutException
@@ -33,6 +43,9 @@ data class AddonAudioCatalogOutcome(
 )
 
 interface AddonAudioCatalogRepository {
+    val refinedStreamEvents: SharedFlow<ExternalAudioChannel>
+        get() = MutableSharedFlow<ExternalAudioChannel>().asSharedFlow()
+
     fun findCandidateAddon(addons: List<StremioAddon>): StremioAddon?
     fun peekCached(manifestUrl: String): AddonAudioCatalogOutcome?
     suspend fun loadCatalog(forceRefresh: Boolean = false): AddonAudioCatalogOutcome
@@ -87,6 +100,10 @@ class DefaultAddonAudioCatalogRepository(
 
     private val loadMutex = Mutex()
     private val streamCache = ConcurrentHashMap<String, StreamCacheEntry>()
+    private val probeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val backgroundProbeJobs = ConcurrentHashMap<String, Job>()
+    private val _refinedStreamEvents = MutableSharedFlow<ExternalAudioChannel>(extraBufferCapacity = 8)
+    override val refinedStreamEvents: SharedFlow<ExternalAudioChannel> = _refinedStreamEvents.asSharedFlow()
 
     @Volatile
     private var cachedEntry: CacheEntry? = null
@@ -266,6 +283,7 @@ class DefaultAddonAudioCatalogRepository(
             }
         } else {
             streamCache.remove(cacheKey)
+            backgroundProbeJobs.remove(cacheKey)?.cancel()
         }
 
         return try {
@@ -279,59 +297,34 @@ class DefaultAddonAudioCatalogRepository(
                 return Result.failure(IllegalStateException("لا توجد مسارات بث متاحة لقناة ${channel.name} في الإضافة."))
             }
 
-            val evaluation = addonStreamProbe.evaluateAndOrder(rawStreams)
-            val usableResults = evaluation.orderedResults.filter { res ->
-                res.verdict.isPlayable || (evaluation.failureMessageAr == null && res.verdict == AddonStreamProbeVerdict.TIMEOUT)
-            }
-            if (BuildConfig.DEBUG) {
-                Log.i(
-                    TAG,
-                    "stream_eval channelId=${channel.id}, elapsedMs=${(clockMs() - startedMs).coerceAtLeast(0L)}, " +
-                        "forceRefresh=$forceRefresh, summary=[${evaluation.diagnosticSummary}]",
-                )
-            }
-
-            if (evaluation.failureMessageAr != null || usableResults.none { it.verdict.isPlayable }) {
-                return Result.failure(
-                    IllegalStateException(
-                        evaluation.failureMessageAr ?: "تعذّر العثور على مسار صوتي صالح لقناة ${channel.name}.",
-                    ),
-                )
-            }
-
-            val candidates = mutableListOf<ExternalAudioStreamCandidate>()
-            val seenKeys = HashSet<String>()
-            for (result in usableResults) {
-                val item = result.item
-                val cleanUrl = item.url.trim()
-                if (cleanUrl.isEmpty()) continue
-                val cleanHeaders = AudioHttpHeaderPolicy.normalizeHeaders(item.headers)
-                val dedupKey = "$cleanUrl|${cleanHeaders.entries.sortedBy { it.key.lowercase() }.joinToString("&") { "${it.key.lowercase()}=${it.value}" }}"
-                if (!seenKeys.add(dedupKey)) continue
-                val ext = inferStreamExtension(cleanUrl, result.detectedExtension)
-                candidates += ExternalAudioStreamCandidate(
-                    url = cleanUrl,
-                    httpHeaders = cleanHeaders,
-                    containerExtension = ext,
-                    sourceLabel = result.kind.label,
-                )
-            }
-            if (candidates.isEmpty()) {
+            // Immediately build statically ranked candidates (0ms probe delay) and NEVER drop any candidate.
+            val initialEval = NoOpAddonStreamProbe.evaluateAndOrder(rawStreams)
+            val initialCandidates = buildCandidatesFromProbeResults(initialEval.orderedResults)
+            if (initialCandidates.isEmpty()) {
                 return Result.failure(IllegalStateException("لم تُعد الإضافة روابط بث صالحة لقناة ${channel.name}."))
             }
 
             streamCache[cacheKey] = StreamCacheEntry(
-                fetchedAtMs = clockMs(),
-                candidates = candidates,
+                fetchedAtMs = startedMs,
+                candidates = initialCandidates,
             )
 
-            val primary = candidates.first()
+            // Run probe asynchronously in background solely to refine candidate ordering and codec hints
+            // without ever blocking or rejecting Media3 playback startup.
+            scheduleBackgroundProbe(
+                cacheKey = cacheKey,
+                fetchedAtMs = startedMs,
+                channel = channel,
+                rawStreams = rawStreams,
+            )
+
+            val primary = initialCandidates.first()
             Result.success(
                 channel.copy(
                     streamUrl = primary.url,
                     containerExtension = primary.containerExtension,
                     httpHeaders = primary.httpHeaders,
-                    fallbackCandidates = candidates.drop(1),
+                    fallbackCandidates = initialCandidates.drop(1),
                     activeSourceLabel = primary.sourceLabel,
                 ),
             )
@@ -348,9 +341,88 @@ class DefaultAddonAudioCatalogRepository(
         }
     }
 
+    private fun scheduleBackgroundProbe(
+        cacheKey: String,
+        fetchedAtMs: Long,
+        channel: ExternalAudioChannel,
+        rawStreams: List<StremioStreamItem>,
+    ) {
+        if (addonStreamProbe === NoOpAddonStreamProbe) return
+        backgroundProbeJobs.remove(cacheKey)?.cancel()
+        val job = probeScope.launch {
+            val probeStartMs = clockMs()
+            val evaluation = runCatching { addonStreamProbe.evaluateAndOrder(rawStreams) }
+                .getOrNull()
+                ?: return@launch
+            // Keep ALL ordered results (VERIFIED_AUDIO -> MANIFEST_OK_UNCONFIRMED/UNPROBED/TIMEOUT -> errors),
+            // never deleting or rejecting candidates based on probe verdicts.
+            val refinedCandidates = buildCandidatesFromProbeResults(evaluation.orderedResults)
+            if (refinedCandidates.isEmpty()) return@launch
+
+            if (BuildConfig.DEBUG) {
+                Log.i(
+                    TAG,
+                    "stream_bg_probe channelId=${channel.id}, elapsedMs=${(clockMs() - probeStartMs).coerceAtLeast(0L)}, " +
+                        "summary=[${evaluation.diagnosticSummary}]",
+                )
+            }
+
+            val current = streamCache[cacheKey]
+            if (current != null && current.fetchedAtMs == fetchedAtMs) {
+                streamCache[cacheKey] = current.copy(candidates = refinedCandidates)
+                val primary = refinedCandidates.first()
+                _refinedStreamEvents.tryEmit(
+                    channel.copy(
+                        streamUrl = primary.url,
+                        containerExtension = primary.containerExtension,
+                        httpHeaders = primary.httpHeaders,
+                        fallbackCandidates = refinedCandidates.drop(1),
+                        activeSourceLabel = primary.sourceLabel,
+                    ),
+                )
+            }
+        }
+        backgroundProbeJobs[cacheKey] = job
+        job.invokeOnCompletion {
+            backgroundProbeJobs.remove(cacheKey, job)
+        }
+    }
+
+    private fun buildCandidatesFromProbeResults(
+        results: List<AddonStreamProbeResult>,
+    ): List<ExternalAudioStreamCandidate> {
+        val candidates = mutableListOf<ExternalAudioStreamCandidate>()
+        val seenKeys = HashSet<String>()
+        for (result in results) {
+            val item = result.item
+            val cleanUrl = item.url.trim()
+            if (cleanUrl.isEmpty()) continue
+            val cleanHeaders = AudioHttpHeaderPolicy.normalizeHeaders(item.headers)
+            val dedupKey = "$cleanUrl|${cleanHeaders.entries.sortedBy { it.key.lowercase() }.joinToString("&") { "${it.key.lowercase()}=${it.value}" }}"
+            if (!seenKeys.add(dedupKey)) continue
+            val ext = inferStreamExtension(cleanUrl, result.detectedExtension)
+            candidates += ExternalAudioStreamCandidate(
+                url = cleanUrl,
+                httpHeaders = cleanHeaders,
+                containerExtension = ext,
+                sourceLabel = result.kind.label,
+            )
+        }
+        return candidates
+    }
+
+    @VisibleForTesting
+    internal suspend fun awaitPendingProbesForTesting() {
+        val snapshot = backgroundProbeJobs.values.toList()
+        snapshot.forEach { it.join() }
+    }
+
     override fun clearCache() {
         cachedEntry = null
         streamCache.clear()
+        val jobs = backgroundProbeJobs.values.toList()
+        backgroundProbeJobs.clear()
+        jobs.forEach { it.cancel() }
     }
 
     private fun findAddonForChannel(addons: List<StremioAddon>, targetAddonId: String?): StremioAddon? {

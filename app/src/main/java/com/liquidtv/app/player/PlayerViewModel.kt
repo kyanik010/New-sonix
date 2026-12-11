@@ -3,6 +3,7 @@ package com.liquidtv.app.player
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.VisibleForTesting
 import androidx.lifecycle.ViewModel
@@ -309,6 +310,11 @@ class PlayerViewModel @Inject constructor(
         observeChannelsAndPreferences()
         externalAudioController.setAddonStreamRefresher { ch ->
             addonAudioCatalogRepository.resolveStreamForChannel(ch, forceRefresh = true)
+        }
+        viewModelScope.launch {
+            addonAudioCatalogRepository.refinedStreamEvents.collect { refined ->
+                externalAudioController.updatePendingAddonCandidates(refined)
+            }
         }
         observeExternalAudioEngine()
         observeInstalledAudioAddon()
@@ -1760,8 +1766,10 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun selectExternalAudioChannel(channel: ExternalAudioChannel) {
+        val selectionStartedAtMs = SystemClock.elapsedRealtime()
         val selectionGen = ++addonAudioSelectionGeneration
         addonAudioSelectJob?.cancel()
+        externalAudioController.recordChannelSelectionTimestamp(selectionStartedAtMs)
         addonAudioSelectJob = viewModelScope.launch {
             val warning = checkConcurrentConnectionWarning(channel)
             val extState = _state.value.externalAudio
