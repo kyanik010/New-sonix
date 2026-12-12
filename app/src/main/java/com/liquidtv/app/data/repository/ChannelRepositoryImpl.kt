@@ -445,8 +445,9 @@ class ChannelRepositoryImpl @Inject constructor(
 
     private fun ChannelEntity.toDomain(): Channel {
         val rawHeadersJson = httpHeadersJson
-        val headers = if (!rawHeadersJson.isNullOrBlank()) {
-            runCatching {
+        val headers = when {
+            rawHeadersJson.isNullOrBlank() || rawHeadersJson == "{}" -> emptyMap()
+            else -> runCatching {
                 val json = JSONObject(rawHeadersJson)
                 buildMap {
                     val keys = json.keys()
@@ -456,13 +457,20 @@ class ChannelRepositoryImpl @Inject constructor(
                     }
                 }
             }.getOrDefault(emptyMap())
-        } else emptyMap()
+        }
+
+        val resolvedMediaType = when (mediaType) {
+            "LIVE" -> MediaType.LIVE
+            "MOVIE" -> MediaType.MOVIE
+            "SERIES_EPISODE" -> MediaType.SERIES_EPISODE
+            else -> MediaType.LIVE
+        }
 
         return Channel(
             id = id,
             subscriptionId = subscriptionId,
             externalId = externalId,
-            mediaType = runCatching { MediaType.valueOf(mediaType) }.getOrDefault(MediaType.LIVE),
+            mediaType = resolvedMediaType,
             name = name,
             streamUrl = streamUrl,
             logoUrl = logoUrl,

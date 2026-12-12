@@ -1,11 +1,6 @@
 package com.liquidtv.app.ui.navigation
 
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.annotation.StringRes
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
@@ -22,9 +17,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -55,9 +49,10 @@ enum class NavDestination(
 }
 
 private val NAV_ITEMS = NavDestination.entries
+private val PillShape = RoundedCornerShape(50)
 
 /**
- * Floating Mirror Bubble navigation bar — the app's signature visual identity.
+ * Floating Mirror Bubble navigation bar — calm Navy/Gold identity with zero-jank cached drawing.
  */
 @Composable
 fun MirrorBubbleNavigation(
@@ -69,54 +64,37 @@ fun MirrorBubbleNavigation(
     val colors = AppTheme.colors
     val isLight = colors.isLight
 
-    // Outer glass pill
     Box(
         modifier = modifier
             .padding(horizontal = 12.dp)
             .wrapContentWidth()
-            .height(56.dp)
-            .drawBehind {
-                val w = size.width
+            .height(52.dp)
+            .drawWithCache {
                 val h = size.height
-                val cr = h / 2f
-
-                // Subtle ambient glow behind the nav pill
-                drawRoundRect(
-                    color = colors.accent.copy(alpha = if (isLight) 0.14f else 0.12f),
-                    topLeft = Offset(-4.dp.toPx(), -2.dp.toPx()),
-                    size = Size(w + 8.dp.toPx(), h + 4.dp.toPx()),
-                    cornerRadius = CornerRadius(cr + 4.dp.toPx()),
+                val cr = CornerRadius(h / 2f)
+                val pillFill = colors.panel.copy(alpha = if (isLight) 0.92f else 0.90f)
+                val borderColor = colors.border.copy(alpha = if (isLight) 0.72f else 0.65f)
+                val borderStroke = Stroke(width = 1.dp.toPx())
+                val topSheen = Brush.verticalGradient(
+                    colors = listOf(Color.White.copy(alpha = if (isLight) 0.25f else 0.08f), Color.Transparent),
+                    startY = 0f,
+                    endY = h * 0.40f,
                 )
 
-                // Theme-tinted glass pill fill
-                drawRoundRect(
-                    color = colors.panel.copy(alpha = if (isLight) 0.90f else 0.80f),
-                    cornerRadius = CornerRadius(cr),
-                )
-                // Top specular highlight
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(Color.White.copy(alpha = if (isLight) 0.55f else 0.18f), Color.Transparent),
-                        startY = 0f,
-                        endY = h * 0.45f,
-                    ),
-                    cornerRadius = CornerRadius(cr),
-                )
-                // Border
-                drawRoundRect(
-                    color = colors.border.copy(alpha = if (isLight) 0.72f else 0.55f),
-                    cornerRadius = CornerRadius(cr),
-                    style = Stroke(width = 1.2.dp.toPx()),
-                )
+                onDrawBehind {
+                    drawRoundRect(color = pillFill, cornerRadius = cr)
+                    drawRoundRect(brush = topSheen, cornerRadius = cr)
+                    drawRoundRect(color = borderColor, cornerRadius = cr, style = borderStroke)
+                }
             }
-            .clip(RoundedCornerShape(50)),
+            .clip(PillShape),
         contentAlignment = Alignment.CenterStart,
     ) {
         Row(
             modifier = Modifier
                 .wrapContentWidth()
                 .horizontalScroll(scrollState)
-                .padding(horizontal = 8.dp),
+                .padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
@@ -143,79 +121,47 @@ private fun NavTab(
     val isFocused by interactionSource.collectIsFocusedAsState()
     val labelText = stringResource(destination.labelRes)
 
-    val iconScale by animateFloatAsState(
-        targetValue = if (isSelected) 1.15f else if (isFocused) 1.08f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-        label = "iconScale_${destination.name}",
-    )
-
-    val bubbleAlpha by animateFloatAsState(
-        targetValue = if (isSelected) 1f else if (isFocused) 0.55f else 0f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
-        label = "bubbleAlpha_${destination.name}",
-    )
-
-    val labelAlpha by animateFloatAsState(
-        targetValue = if (isSelected) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
-        label = "labelAlpha_${destination.name}",
-    )
-
-    val activeTint = if (isSelected) colors.text else if (isFocused) colors.accentText else colors.textSecondary
+    val activeTint = when {
+        isSelected -> colors.text
+        isFocused -> colors.focus
+        else -> colors.textSecondary
+    }
 
     Box(
         modifier = Modifier
-            .animateContentSize(
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessMediumLow,
-                ),
-            )
-            .widthIn(min = if (isSelected) 112.dp else if (isFocused) 64.dp else 50.dp)
-            .height(48.dp)
-            .drawBehind {
-                if (bubbleAlpha > 0.01f) {
-                    val w = size.width
-                    val h = size.height
-                    val cr = h / 2f
-                    // Gradient fill for active bubble tinted with theme selected + accent
-                    drawRoundRect(
-                        brush = Brush.horizontalGradient(
-                            listOf(
-                                colors.selected.copy(alpha = (if (isLight) 0.92f else 0.85f) * bubbleAlpha),
-                                colors.accent.copy(alpha = (if (isLight) 0.28f else 0.24f) * bubbleAlpha),
-                            )
-                        ),
-                        cornerRadius = CornerRadius(cr),
-                        size = Size(w, h),
+            .widthIn(min = if (isSelected) 110.dp else 46.dp)
+            .height(44.dp)
+            .drawWithCache {
+                val w = size.width
+                val h = size.height
+                val cr = CornerRadius(h / 2f)
+                val showBubble = isSelected || isFocused
+                val activeFill = if (isSelected) {
+                    Brush.horizontalGradient(
+                        listOf(
+                            colors.selected.copy(alpha = if (isLight) 0.94f else 0.92f),
+                            colors.accent.copy(alpha = if (isLight) 0.22f else 0.18f),
+                        )
                     )
-                    // Specular highlight on top half
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = (if (isLight) 0.50f else 0.26f) * bubbleAlpha),
-                                Color.Transparent,
-                            ),
-                            startY = 0f,
-                            endY = h * 0.5f,
-                        ),
-                        cornerRadius = CornerRadius(cr),
-                    )
-                    // Border
-                    drawRoundRect(
-                        color = (if (isFocused) colors.focus else colors.accent).copy(alpha = 0.88f * bubbleAlpha),
-                        cornerRadius = CornerRadius(cr),
-                        style = Stroke(width = if (isFocused) 1.6.dp.toPx() else 1.2.dp.toPx()),
-                    )
-                    // Lens glint
-                    drawCircle(
-                        color = colors.accent.copy(alpha = 0.65f * bubbleAlpha),
-                        radius = 3.dp.toPx(),
-                        center = Offset(cr, cr * 0.5f),
-                    )
+                } else {
+                    null
+                }
+                val focusFill = colors.selected.copy(alpha = 0.65f)
+                val strokeColor = if (isFocused) colors.focus else colors.accent.copy(alpha = 0.72f)
+                val stroke = Stroke(width = if (isFocused) 1.8.dp.toPx() else 1.dp.toPx())
+
+                onDrawBehind {
+                    if (showBubble) {
+                        if (activeFill != null) {
+                            drawRoundRect(brush = activeFill, cornerRadius = cr, size = Size(w, h))
+                        } else {
+                            drawRoundRect(color = focusFill, cornerRadius = cr, size = Size(w, h))
+                        }
+                        drawRoundRect(color = strokeColor, cornerRadius = cr, style = stroke)
+                    }
                 }
             }
-            .clip(RoundedCornerShape(50))
+            .clip(PillShape)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -234,18 +180,13 @@ private fun NavTab(
                 imageVector = destination.icon,
                 contentDescription = labelText,
                 tint = activeTint,
-                modifier = Modifier
-                    .size(20.dp)
-                    .graphicsLayer {
-                        scaleX = iconScale
-                        scaleY = iconScale
-                    },
+                modifier = Modifier.size(20.dp),
             )
-            if (isSelected && labelAlpha > 0.01f) {
+            if (isSelected) {
                 Text(
                     text = labelText,
                     style = LiquidTypography.NavLabel,
-                    color = colors.text.copy(alpha = labelAlpha),
+                    color = colors.text,
                     maxLines = 1,
                 )
             }

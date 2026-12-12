@@ -169,6 +169,7 @@ fun PlaylistSubscriptionCard(
         glassAlpha = if (subscription.isActive) 0.90f else 0.78f,
         borderAlpha = if (subscription.isActive) 0.85f else 0.42f,
         borderColor = if (subscription.isActive) colors.accent else colors.border,
+        lightweight = true,
     ) {
         Column(
             modifier = Modifier

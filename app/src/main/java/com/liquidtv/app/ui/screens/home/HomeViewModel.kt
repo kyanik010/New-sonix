@@ -128,7 +128,9 @@ class HomeViewModel @Inject constructor(
                 channelRepository.getFavoriteChannels(),
                 channelRepository.getAllCategories(MediaType.LIVE),
                 channelRepository.getPlaylistInfo(),
-                userPreferencesRepository.userPreferences,
+                userPreferencesRepository.userPreferences
+                    .map { it.clockVisible to it.parentalControlEnabled }
+                    .distinctUntilChanged(),
                 channelRepository.getLockedCategoryNames(),
             ) { values ->
                 @Suppress("UNCHECKED_CAST")
@@ -146,11 +148,14 @@ class HomeViewModel @Inject constructor(
                 @Suppress("UNCHECKED_CAST")
                 val categories = values[6] as List<Category>
                 val playlistInfo = values[7] as PlaylistInfo
-                val prefs = values[8] as UserPreferences
+                @Suppress("UNCHECKED_CAST")
+                val prefPair = values[8] as Pair<Boolean, Boolean>
+                val clockVisible = prefPair.first
+                val parentalControlEnabled = prefPair.second
                 @Suppress("UNCHECKED_CAST")
                 val lockedCats = values[9] as Set<String>
 
-                val visibleChannels = if (prefs.parentalControlEnabled && lockedCats.isNotEmpty()) {
+                val visibleChannels = if (parentalControlEnabled && lockedCats.isNotEmpty()) {
                     allChannels.filter { ch ->
                         val cat = ch.groupTitle?.trim()?.lowercase()
                         cat == null || cat !in lockedCats
@@ -170,9 +175,9 @@ class HomeViewModel @Inject constructor(
                     favorites = favorites,
                     categories = categories.take(12),
                     playlistInfo = playlistInfo,
-                    clockVisible = prefs.clockVisible,
+                    clockVisible = clockVisible,
                 )
-            }
+            }.distinctUntilChanged()
 
             combine(
                 baseSnapshotFlow,
@@ -235,9 +240,11 @@ class HomeViewModel @Inject constructor(
                     if (featured == null) {
                         flowOf(state)
                     } else {
-                        channelRepository.observeChannelEpg(featured).combine(flowOf(state)) { epg, s ->
-                            s.copy(featuredEpg = epg)
-                        }
+                        channelRepository.observeChannelEpg(featured)
+                            .distinctUntilChanged()
+                            .combine(flowOf(state)) { epg, s ->
+                                s.copy(featuredEpg = epg)
+                            }
                     }
                 }
                 .catch { throwable ->

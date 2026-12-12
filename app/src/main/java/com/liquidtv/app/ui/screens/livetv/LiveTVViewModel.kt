@@ -16,6 +16,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -36,7 +37,7 @@ data class LiveTVUiState(
     val error: String? = null,
 )
 
-@OptIn(ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 @HiltViewModel
 class LiveTVViewModel @Inject constructor(
     private val channelRepository: ChannelRepository,
@@ -74,12 +75,12 @@ class LiveTVViewModel @Inject constructor(
         channelRepository.getAllCategories(MediaType.LIVE),
         _filter,
         channelRepository.getLockedCategoryNames(),
-        userPreferencesRepository.userPreferences,
-    ) { allChannels, allCategories, filter, lockedCategories, prefs ->
+        userPreferencesRepository.userPreferences
+            .map { it.parentalControlEnabled && it.hasParentalPin }
+            .distinctUntilChanged(),
+    ) { allChannels, allCategories, filter, lockedCategories, parentalActive ->
         val buildSnapshot: () -> FilteredCatalogSnapshot = {
-            val enforceLock = prefs.parentalControlEnabled &&
-                prefs.hasParentalPin &&
-                lockedCategories.isNotEmpty()
+            val enforceLock = parentalActive && lockedCategories.isNotEmpty()
 
             val protectAllMode = enforceLock && filter.category.isNullOrBlank()
 
@@ -182,7 +183,8 @@ class LiveTVViewModel @Inject constructor(
             uiState
                 .mapNotNull { it.selectedChannel }
                 .distinctUntilChangedBy { it.id }
-                .collect { ch ->
+                .debounce(220L)
+                .collectLatest { ch ->
                     if (lastFetchedEpgChannelId != ch.id) {
                         lastFetchedEpgChannelId = ch.id
                         try {

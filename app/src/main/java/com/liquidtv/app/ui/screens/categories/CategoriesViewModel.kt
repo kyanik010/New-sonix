@@ -13,6 +13,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -44,8 +46,10 @@ class CategoriesViewModel @Inject constructor(
                 channelRepository.getAllCategories(MediaType.LIVE),
                 channelRepository.getPlaylistInfo(),
                 channelRepository.getLockedCategoryNames(),
-                userPreferencesRepository.userPreferences,
-            ) { categories, playlistInfo, lockedNames, prefs ->
+                userPreferencesRepository.userPreferences
+                    .map { it.parentalControlEnabled && it.hasParentalPin }
+                    .distinctUntilChanged(),
+            ) { categories, playlistInfo, lockedNames, parentalActive ->
                 val message = if (playlistInfo.isLoading) {
                     playlistInfo.statusMessage
                         ?: "جارٍ مزامنة التصنيفات (${(playlistInfo.loadingProgress * 100).toInt()}%)..."
@@ -53,7 +57,7 @@ class CategoriesViewModel @Inject constructor(
                 CategoriesUiState(
                     categories = categories,
                     lockedCategories = lockedNames,
-                    parentalControlActive = prefs.parentalControlEnabled && prefs.hasParentalPin,
+                    parentalControlActive = parentalActive,
                     isLoading = playlistInfo.isLoading,
                     loadingMessage = message,
                 )

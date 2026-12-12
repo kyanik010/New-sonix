@@ -66,7 +66,7 @@ class LiquidTVApplication : Application(), Configuration.Provider, ImageLoaderFa
                     .build()
             }
             .allowRgb565(isLowRam)
-            .crossfade(!isLowRam)
+            .crossfade(false)
             .respectCacheHeaders(false)
             .build()
     }

@@ -1,5 +1,6 @@
 package com.liquidtv.app.domain.model
 
+import androidx.compose.runtime.Immutable
 import kotlinx.serialization.Serializable
 
 enum class SubscriptionType {
@@ -52,6 +53,7 @@ data class Subscription(
  * Unified channel / playable media domain model supporting Live TV, Movies (VOD),
  * and Series episodes for Xtream Codes subscriptions.
  */
+@Immutable
 @Serializable
 data class Channel(
     val id: String,
@@ -81,6 +83,7 @@ data class Channel(
     val sourceOrder: Int = 0,
 )
 
+@Immutable
 @Serializable
 data class SeriesItem(
     val id: String,
@@ -102,6 +105,7 @@ data class SeriesItem(
     val sourceOrder: Int = 0,
 )
 
+@Immutable
 @Serializable
 data class EpisodeItem(
     val id: String,
@@ -120,11 +124,13 @@ data class EpisodeItem(
     val resumePositionMs: Long = 0L,
 )
 
+@Immutable
 data class SeasonGroup(
     val seasonNumber: Int,
     val episodes: List<EpisodeItem>,
 )
 
+@Immutable
 @Serializable
 data class Category(
     val id: String,
@@ -137,6 +143,7 @@ data class Category(
     val isLocked: Boolean = false,
 )
 
+@Immutable
 @Serializable
 data class Language(
     val code: String,
@@ -144,6 +151,7 @@ data class Language(
     val channelCount: Int = 0,
 )
 
+@Immutable
 @Serializable
 data class Country(
     val code: String,
@@ -152,6 +160,7 @@ data class Country(
     val channelCount: Int = 0,
 )
 
+@Immutable
 @Serializable
 data class EpgProgram(
     val id: Long = 0L,
@@ -169,6 +178,7 @@ data class EpgProgram(
     }
 }
 
+@Immutable
 data class ChannelEpgSummary(
     val current: EpgProgram? = null,
     val next: EpgProgram? = null,
@@ -221,6 +231,7 @@ enum class SyncSection {
     SERIES,
 }
 
+@Immutable
 data class PlaylistInfo(
     val subscriptionId: String? = null,
     val url: String = "",
@@ -246,6 +257,7 @@ data class PlaylistInfo(
     }
 }
 
+@Immutable
 data class UserPreferences(
     val glassIntensity: Float = 0.8f,
     val blurIntensity: Float = 0.6f,

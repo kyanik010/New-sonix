@@ -918,43 +918,23 @@ private fun HeroPanel(
 @Composable
 private fun HeroLogoBox(channel: Channel, size: Dp) {
     val colors = AppTheme.colors
-    Box(contentAlignment = Alignment.Center) {
-        Box(
-            modifier = Modifier
-                .size(size + 24.dp)
-                .background(
-                    Brush.radialGradient(
-                        listOf(colors.accent.copy(alpha = 0.28f), Color.Transparent)
-                    ),
-                    CircleShape,
-                ),
-        )
-        Box(
-            modifier = Modifier
-                .size(size)
-                .background(
-                    Brush.radialGradient(
-                        listOf(
-                            colors.accent.copy(alpha = 0.18f),
-                            colors.surface.copy(alpha = 0.85f),
-                        )
-                    ),
-                    RoundedCornerShape(22.dp),
-                )
-                .border(1.dp, colors.border.copy(alpha = 0.7f), RoundedCornerShape(22.dp))
-                .padding(10.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (!channel.logoUrl.isNullOrBlank()) {
-                AsyncImage(
-                    model = channel.logoUrl,
-                    contentDescription = channel.name,
-                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)),
-                    contentScale = ContentScale.Fit,
-                )
-            } else {
-                Icon(Icons.Filled.LiveTv, null, tint = colors.accentText.copy(alpha = 0.6f), modifier = Modifier.size(size * 0.44f))
-            }
+    Box(
+        modifier = Modifier
+            .size(size)
+            .background(colors.surface.copy(alpha = 0.88f), RoundedCornerShape(22.dp))
+            .border(1.dp, colors.border.copy(alpha = 0.7f), RoundedCornerShape(22.dp))
+            .padding(10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (!channel.logoUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = channel.logoUrl,
+                contentDescription = channel.name,
+                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)),
+                contentScale = ContentScale.Fit,
+            )
+        } else {
+            Icon(Icons.Filled.LiveTv, null, tint = colors.accentText.copy(alpha = 0.6f), modifier = Modifier.size(size * 0.44f))
         }
     }
 }
@@ -1002,7 +982,11 @@ private fun GlassButton(
 ) {
     val colors = AppTheme.colors
     val isFocused by interactionSource.collectIsFocusedAsState()
-    val scaleState = animateFloatAsState(if (isFocused) 1.05f else 1f, label = "btn_scale")
+    val scaleState = animateFloatAsState(
+        targetValue = if (isFocused) 1.02f else 1f,
+        animationSpec = androidx.compose.animation.core.tween(durationMillis = 90),
+        label = "btn_scale",
+    )
     val fgColor = if (isPrimary) colors.onAccent else colors.text
 
     Box(
@@ -1130,6 +1114,7 @@ private fun SeriesRow(
                     glassAlpha = if (isFocused) 0.34f else 0.18f,
                     borderAlpha = if (isFocused) 0.90f else 0.28f,
                     isFocused = isFocused,
+                    lightweight = true,
                 ) {
                     Column(modifier = Modifier.fillMaxSize()) {
                         Box(
@@ -1227,6 +1212,7 @@ private fun MiniChannelCard(
         glassAlpha = if (isFocused) 0.34f else 0.18f,
         borderAlpha = if (isFocused) 0.90f else 0.28f,
         isFocused = isFocused,
+        lightweight = true,
     ) {
         Column(
             modifier = Modifier.fillMaxSize(),
@@ -1237,12 +1223,7 @@ private fun MiniChannelCard(
                     .fillMaxWidth()
                     .height(105.dp)
                     .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                colors.accent.copy(alpha = if (isFocused) 0.22f else 0.10f),
-                                colors.surface.copy(alpha = 0.85f),
-                            )
-                        ),
+                        colors.surface.copy(alpha = 0.85f),
                         RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
                     )
                     .padding(10.dp),
@@ -1291,21 +1272,13 @@ private fun MiniCategoryCard(category: Category, onClick: () -> Unit) {
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
 
-    val catColors = getCategoryCardColors(category.name)
-
     Box(
         modifier = Modifier
             .width(150.dp)
             .height(90.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(colors.card.copy(alpha = if (colors.isLight) 0.94f else 0.78f))
             .background(
-                Brush.linearGradient(
-                    listOf(
-                        catColors.first.copy(alpha = if (isFocused) 0.36f else 0.18f),
-                        catColors.second.copy(alpha = if (isFocused) 0.28f else 0.12f),
-                    )
-                )
+                if (isFocused) colors.selected else colors.card.copy(alpha = if (colors.isLight) 0.94f else 0.85f)
             )
             .border(
                 width = if (isFocused) 2.dp else 1.dp,

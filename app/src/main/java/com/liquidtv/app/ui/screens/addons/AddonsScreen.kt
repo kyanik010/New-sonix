@@ -635,6 +635,7 @@ private fun AddonTabPill(
         },
         borderAlpha = if (selected || isFocused) 0.95f else 0.5f,
         isFocused = isFocused,
+        lightweight = true,
     ) {
         Box(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
@@ -673,6 +674,7 @@ private fun AddonCard(
         glassAlpha = 0.20f,
         borderColor = if (addon.enabled || !isInstalledTab) colors.border else colors.muted,
         borderAlpha = 0.55f,
+        lightweight = true,
     ) {
         Column(
             modifier = Modifier

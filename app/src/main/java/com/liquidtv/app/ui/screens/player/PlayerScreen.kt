@@ -405,8 +405,8 @@ fun PlayerScreen(
         // Overlay Controls
         AnimatedVisibility(
             visible = uiState.showControls,
-            enter = fadeIn(animationSpec = spring(stiffness = 500f)),
-            exit = fadeOut(animationSpec = spring(stiffness = 500f)),
+            enter = fadeIn(animationSpec = androidx.compose.animation.core.tween(durationMillis = 100)),
+            exit = fadeOut(animationSpec = androidx.compose.animation.core.tween(durationMillis = 100)),
         ) {
             Box(
                 modifier = Modifier
@@ -455,6 +455,7 @@ fun PlayerScreen(
                         glassAlpha = 0.88f,
                         borderAlpha = 0.65f,
                         borderColor = colors.border,
+                        lightweight = true,
                     ) {
                         Row(
                             modifier = Modifier
@@ -620,8 +621,8 @@ private fun PlayerControlButton(
     }
 
     val scaleState = animateFloatAsState(
-        targetValue = if (isFocused) 1.25f else 1f,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = 500f),
+        targetValue = if (isFocused) 1.08f else 1f,
+        animationSpec = androidx.compose.animation.core.tween(durationMillis = 90),
         label = "btnScale",
     )
 

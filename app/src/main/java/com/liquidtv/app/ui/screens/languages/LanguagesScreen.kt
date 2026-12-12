@@ -65,11 +65,8 @@ fun LanguagesScreen(
                     Column {
                         Text(
                             text = "تصفح حسب اللغة",
-                            style = LiquidTypography.HeadlineMedium.copy(
-                                brush = Brush.linearGradient(
-                                    listOf(colors.text, colors.accentText)
-                                )
-                            ),
+                            style = LiquidTypography.HeadlineMedium,
+                            color = colors.text,
                         )
                         Text(
                             text = if (uiState.isLoading) {
@@ -158,15 +155,7 @@ private fun LanguageGridTile(
             .height(116.dp)
             .clip(RoundedCornerShape(18.dp))
             .background(
-                if (isFocused) colors.selected else colors.card.copy(alpha = if (colors.isLight) 0.94f else 0.78f)
-            )
-            .background(
-                Brush.linearGradient(
-                    listOf(
-                        accentColor.copy(alpha = if (isFocused) 0.22f else 0.10f),
-                        colors.surface.copy(alpha = if (colors.isLight) 0.45f else 0.30f),
-                    )
-                )
+                if (isFocused) colors.selected else colors.card.copy(alpha = if (colors.isLight) 0.94f else 0.86f)
             )
             .border(
                 width = if (isFocused) 2.dp else 1.dp,
@@ -176,19 +165,6 @@ private fun LanguageGridTile(
             .clickable(interactionSource, null, onClick = onClick)
             .focusable(interactionSource = interactionSource),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(50.dp)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            (if (colors.isLight) Color.White else colors.text).copy(alpha = if (isFocused) 0.20f else 0.08f),
-                            Color.Transparent,
-                        )
-                    )
-                ),
-        )
 
         Row(
             modifier = Modifier

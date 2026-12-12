@@ -410,6 +410,7 @@ private fun SettingsSectionTab(
         borderAlpha = if (isFocused) 0.95f else if (isSelected) 0.85f else 0.45f,
         borderColor = if (isSelected) colors.accent else colors.border,
         isFocused = isFocused,
+        lightweight = true,
     ) {
         Row(
             modifier = Modifier
@@ -457,6 +458,7 @@ private fun SettingsSectionPill(
         borderAlpha = if (isFocused) 0.95f else if (isSelected) 0.85f else 0.45f,
         borderColor = if (isSelected) colors.accent else colors.border,
         isFocused = isFocused,
+        lightweight = true,
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -1039,6 +1041,7 @@ private fun ThemeSelectionCard(
         },
         borderAlpha = if (isSelected || isFocused) 0.95f else 0.55f,
         isFocused = isFocused,
+        lightweight = true,
     ) {
         Column(
             modifier = Modifier
@@ -1323,6 +1326,7 @@ private fun SettingItemTile(
         borderAlpha = if (isFocused) 0.95f else 0.50f,
         borderColor = if (isFocused) colors.focus else colors.border,
         isFocused = isFocused,
+        lightweight = true,
     ) {
         Row(
             modifier = Modifier

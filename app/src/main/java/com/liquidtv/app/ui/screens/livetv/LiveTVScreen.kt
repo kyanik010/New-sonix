@@ -368,11 +368,8 @@ private fun LiveTVHeader(
             ) {
                 Text(
                     text = filterTitle,
-                    style = (if (compactHeight) LiquidTypography.TitleMedium else LiquidTypography.TitleLarge).copy(
-                        brush = Brush.linearGradient(
-                            listOf(colors.text, colors.accentText),
-                        ),
-                    ),
+                    style = if (compactHeight) LiquidTypography.TitleMedium else LiquidTypography.TitleLarge,
+                    color = colors.text,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
@@ -450,11 +447,8 @@ private fun LiveTVHeader(
                 ) {
                     Text(
                         text = filterTitle,
-                        style = LiquidTypography.TitleLarge.copy(
-                            brush = Brush.linearGradient(
-                                listOf(colors.text, colors.accentText),
-                            ),
-                        ),
+                        style = LiquidTypography.TitleLarge,
+                        color = colors.text,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
@@ -555,6 +549,7 @@ private fun ViewModeIconButton(
         borderAlpha = if (isFocused) 0.95f else if (selected) 0.75f else 0.45f,
         borderColor = if (isFocused) colors.focus else if (selected) colors.accent else colors.border,
         isFocused = isFocused,
+        lightweight = true,
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Icon(
@@ -663,6 +658,7 @@ private fun CategorySidebarRow(
         borderAlpha = if (isFocused) 0.95f else if (isSelected) 0.75f else 0.28f,
         borderColor = if (isFocused) colors.focus else if (isSelected) colors.accent else colors.border,
         isFocused = isFocused,
+        lightweight = true,
     ) {
         Row(
             modifier = Modifier
@@ -743,26 +739,33 @@ private fun LiveChannelsPane(
         }
         ViewMode.LIST -> {
             val listState = rememberLazyListState()
-            LazyColumn(
-                state = listState,
-                contentPadding = contentPadding,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = modifier
-                    .fillMaxSize()
-                    .testTag("live_channels_list"),
-            ) {
-                items(channels.size, key = { idx -> channels[idx].id }, contentType = { "live_channel_row" }) { idx ->
-                    val channel = channels[idx]
-                    LiveTVListRow(
-                        index = idx + 1,
-                        channel = channel,
-                        isSelected = channel.id == selectedChannelId,
-                        compactHeight = compactHeight,
-                        onFocused = { onChannelFocused(channel) },
-                        onClick = { onChannelClicked(channel) },
-                        onPlayClick = { onChannelPlayDirect(channel) },
-                        onFavoriteToggle = { onFavoriteToggle(channel.id) },
-                    )
+            BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+                val showLiveBadgeInline = maxWidth >= 320.dp
+                val showPlayIcon = maxWidth >= 280.dp
+
+                LazyColumn(
+                    state = listState,
+                    contentPadding = contentPadding,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("live_channels_list"),
+                ) {
+                    items(channels.size, key = { idx -> channels[idx].id }, contentType = { "live_channel_row" }) { idx ->
+                        val channel = channels[idx]
+                        LiveTVListRow(
+                            index = idx + 1,
+                            channel = channel,
+                            isSelected = channel.id == selectedChannelId,
+                            compactHeight = compactHeight,
+                            showLiveBadgeInline = showLiveBadgeInline,
+                            showPlayIcon = showPlayIcon,
+                            onFocused = { onChannelFocused(channel) },
+                            onClick = { onChannelClicked(channel) },
+                            onPlayClick = { onChannelPlayDirect(channel) },
+                            onFavoriteToggle = { onFavoriteToggle(channel.id) },
+                        )
+                    }
                 }
             }
         }
@@ -1060,6 +1063,7 @@ private fun CompactFilterChip(
         borderAlpha = if (isFocused) 0.95f else if (selected) 0.75f else 0.35f,
         borderColor = if (isFocused) colors.focus else if (selected) colors.accent else colors.border,
         isFocused = isFocused,
+        lightweight = true,
     ) {
         Box(
             modifier = Modifier.padding(horizontal = if (compact) 10.dp else 11.dp, vertical = 4.dp),
@@ -1101,25 +1105,18 @@ private fun LiveTVGridCard(
         borderAlpha = if (isFocused || isSelected) 0.92f else 0.38f,
         borderColor = if (isFocused) colors.focus else if (isSelected) colors.accent else colors.border,
         isFocused = isFocused,
+        lightweight = true,
     ) {
         Column(
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            val cardLogoBrush = remember(colors.accent, colors.surface, isFocused) {
-                Brush.verticalGradient(
-                    listOf(
-                        colors.accent.copy(alpha = if (isFocused) 0.18f else 0.08f),
-                        colors.surface.copy(alpha = 0.85f),
-                    ),
-                )
-            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
                     .background(
-                        cardLogoBrush,
+                        colors.surface.copy(alpha = 0.85f),
                         RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
                     ),
                 contentAlignment = Alignment.Center,
@@ -1190,6 +1187,8 @@ private fun LiveTVListRow(
     channel: Channel,
     isSelected: Boolean,
     compactHeight: Boolean,
+    showLiveBadgeInline: Boolean,
+    showPlayIcon: Boolean,
     onFocused: () -> Unit,
     onClick: () -> Unit,
     onPlayClick: () -> Unit,
@@ -1198,7 +1197,9 @@ private fun LiveTVListRow(
     val colors = AppTheme.colors
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
-    val displayNumber = String.format(Locale.US, "%03d", channel.channelNumber ?: index)
+    val displayNumber = remember(channel.channelNumber, index) {
+        String.format(Locale.US, "%03d", channel.channelNumber ?: index)
+    }
 
     LiquidGlassSurface(
         modifier = Modifier
@@ -1213,128 +1214,116 @@ private fun LiveTVListRow(
         borderAlpha = if (isFocused) 0.95f else if (isSelected) 0.72f else 0.30f,
         borderColor = if (isFocused) colors.focus else if (isSelected) colors.accent else colors.border,
         isFocused = isFocused,
+        lightweight = true,
     ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val showLiveBadgeInline = maxWidth >= 320.dp
-            val showPlayIcon = maxWidth >= 280.dp
-
-            Row(
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            // Channel Number Badge
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    .widthIn(min = 32.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(colors.panel.copy(alpha = 0.75f))
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                // Channel Number Badge
-                Box(
-                    modifier = Modifier
-                        .widthIn(min = 32.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(colors.panel.copy(alpha = 0.75f))
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = displayNumber,
-                        style = LiquidTypography.LabelSmall,
-                        color = if (isFocused || isSelected) colors.accentText else colors.muted,
-                    )
-                }
+                Text(
+                    text = displayNumber,
+                    style = LiquidTypography.LabelSmall,
+                    color = if (isFocused || isSelected) colors.accentText else colors.muted,
+                )
+            }
 
-                // Uncropped Logo Container
-                Box(
-                    modifier = Modifier
-                        .size(if (compactHeight) 32.dp else 34.dp)
-                        .background(
-                            Brush.linearGradient(
-                                listOf(
-                                    colors.accent.copy(alpha = if (isFocused) 0.22f else 0.12f),
-                                    colors.panel.copy(alpha = 0.85f),
-                                ),
-                            ),
-                            RoundedCornerShape(8.dp),
-                        ),
-                    contentAlignment = Alignment.Center,
+            // Uncropped Logo Container (flat solid container, zero per-row gradient allocation)
+            Box(
+                modifier = Modifier
+                    .size(if (compactHeight) 32.dp else 34.dp)
+                    .background(colors.panel.copy(alpha = 0.85f), RoundedCornerShape(8.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (!channel.logoUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = channel.logoUrl,
+                        contentDescription = channel.name,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(2.dp),
+                        contentScale = ContentScale.Fit,
+                    )
+                } else {
+                    Icon(Icons.Filled.Tv, null, tint = colors.accentText.copy(alpha = 0.6f), modifier = Modifier.size(18.dp))
+                }
+            }
+
+            // Channel Name & Metadata always receive guaranteed flexible width
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(0.dp),
+            ) {
+                Text(
+                    text = channel.name,
+                    style = LiquidTypography.TitleSmall,
+                    color = colors.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (!channel.logoUrl.isNullOrBlank()) {
-                        AsyncImage(
-                            model = channel.logoUrl,
-                            contentDescription = channel.name,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(2.dp),
-                            contentScale = ContentScale.Fit,
+                    channel.groupTitle?.takeIf { it.isNotBlank() }?.let {
+                        Text(
+                            text = it,
+                            style = LiquidTypography.LabelSmall,
+                            color = colors.accentText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                    } else {
-                        Icon(Icons.Filled.Tv, null, tint = colors.accentText.copy(alpha = 0.6f), modifier = Modifier.size(18.dp))
+                    }
+                    channel.language?.takeIf { it.isNotBlank() }?.let {
+                        Text(it, style = LiquidTypography.LabelSmall, color = colors.muted, maxLines = 1)
+                    }
+                    channel.country?.takeIf { it.isNotBlank() }?.let {
+                        Text(it, style = LiquidTypography.LabelSmall, color = colors.muted, maxLines = 1)
                     }
                 }
+            }
 
-                // Channel Name & Metadata always receive guaranteed flexible width
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(0.dp),
-                ) {
-                    Text(
-                        text = channel.name,
-                        style = LiquidTypography.TitleSmall,
-                        color = colors.text,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        channel.groupTitle?.takeIf { it.isNotBlank() }?.let {
-                            Text(
-                                text = it,
-                                style = LiquidTypography.LabelSmall,
-                                color = colors.accentText,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        channel.language?.takeIf { it.isNotBlank() }?.let {
-                            Text(it, style = LiquidTypography.LabelSmall, color = colors.muted, maxLines = 1)
-                        }
-                        channel.country?.takeIf { it.isNotBlank() }?.let {
-                            Text(it, style = LiquidTypography.LabelSmall, color = colors.muted, maxLines = 1)
-                        }
-                    }
-                }
+            if (showLiveBadgeInline) {
+                LiveBadge()
+            }
 
-                if (showLiveBadgeInline) {
-                    LiveBadge()
-                }
+            IconButton(
+                onClick = onFavoriteToggle,
+                modifier = Modifier.size(34.dp),
+            ) {
+                Icon(
+                    imageVector = if (channel.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                    contentDescription = if (channel.isFavorite) "إزالة من المفضلة" else "إضافة إلى المفضلة",
+                    tint = if (channel.isFavorite) colors.danger else colors.muted,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
 
+            if (showPlayIcon) {
                 IconButton(
-                    onClick = onFavoriteToggle,
-                    modifier = Modifier.size(34.dp),
+                    onClick = onPlayClick,
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(colors.accent.copy(alpha = 0.22f)),
                 ) {
                     Icon(
-                        imageVector = if (channel.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                        contentDescription = if (channel.isFavorite) "إزالة من المفضلة" else "إضافة إلى المفضلة",
-                        tint = if (channel.isFavorite) colors.danger else colors.muted,
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = "تشغيل القناة",
+                        tint = colors.accentText,
                         modifier = Modifier.size(16.dp),
                     )
-                }
-
-                if (showPlayIcon) {
-                    IconButton(
-                        onClick = onPlayClick,
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(colors.accent.copy(alpha = 0.22f)),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.PlayArrow,
-                            contentDescription = "تشغيل القناة",
-                            tint = colors.accentText,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
                 }
             }
         }

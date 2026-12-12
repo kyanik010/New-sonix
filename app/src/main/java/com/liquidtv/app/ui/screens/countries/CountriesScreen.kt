@@ -62,11 +62,8 @@ fun CountriesScreen(
                     Column {
                         Text(
                             text = "تصفح حسب الدولة",
-                            style = LiquidTypography.HeadlineMedium.copy(
-                                brush = Brush.linearGradient(
-                                    listOf(colors.text, colors.accentText)
-                                )
-                            ),
+                            style = LiquidTypography.HeadlineMedium,
+                            color = colors.text,
                         )
                         Text(
                             text = if (uiState.isLoading) {
@@ -155,15 +152,7 @@ private fun CountryGridTile(
             .height(116.dp)
             .clip(RoundedCornerShape(18.dp))
             .background(
-                if (isFocused) colors.selected else colors.card.copy(alpha = if (colors.isLight) 0.94f else 0.78f)
-            )
-            .background(
-                Brush.linearGradient(
-                    listOf(
-                        accentSeed.copy(alpha = if (isFocused) 0.24f else 0.12f),
-                        colors.surface.copy(alpha = if (colors.isLight) 0.45f else 0.30f),
-                    )
-                )
+                if (isFocused) colors.selected else colors.card.copy(alpha = if (colors.isLight) 0.94f else 0.86f)
             )
             .border(
                 width = if (isFocused) 2.dp else 1.dp,
@@ -173,32 +162,6 @@ private fun CountryGridTile(
             .clickable(interactionSource, null, onClick = onClick)
             .focusable(interactionSource = interactionSource),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(50.dp)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            (if (colors.isLight) Color.White else colors.text).copy(alpha = if (isFocused) 0.20f else 0.08f),
-                            Color.Transparent,
-                        )
-                    )
-                ),
-        )
-
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.CenterEnd,
-        ) {
-            Text(
-                text = "🌐",
-                style = LiquidTypography.DisplayMedium,
-                color = colors.muted.copy(alpha = 0.08f),
-                modifier = Modifier.padding(end = 10.dp),
-            )
-        }
-
         Row(
             modifier = Modifier
                 .fillMaxSize()
@@ -208,14 +171,16 @@ private fun CountryGridTile(
         ) {
             Box(
                 modifier = Modifier
-                    .size(if (isFocused) 56.dp else 50.dp)
+                    .size(50.dp)
                     .background(
-                        Brush.radialGradient(
-                            listOf(accentSeed.copy(alpha = 0.28f), colors.surface.copy(alpha = 0.90f))
-                        ),
+                        colors.surface,
                         CircleShape,
                     )
-                    .border(1.dp, accentSeed.copy(alpha = 0.55f), CircleShape),
+                    .border(
+                        1.dp,
+                        if (isFocused) colors.focus else accentSeed.copy(alpha = 0.55f),
+                        CircleShape,
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(

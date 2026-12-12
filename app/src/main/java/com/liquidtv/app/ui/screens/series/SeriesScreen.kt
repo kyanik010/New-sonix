@@ -404,6 +404,7 @@ private fun SeriesSidebarRow(
         borderAlpha = if (isFocused) 0.95f else if (isSelected) 0.75f else 0.28f,
         borderColor = if (isFocused) colors.focus else if (isSelected) colors.accent else colors.border,
         isFocused = isFocused,
+        lightweight = true,
     ) {
         Row(
             modifier = Modifier
@@ -506,6 +507,7 @@ private fun SeriesFilterPill(
         borderAlpha = if (isFocused) 0.95f else if (selected) 0.75f else 0.35f,
         borderColor = if (isFocused) colors.focus else if (selected) colors.accent else colors.border,
         isFocused = isFocused,
+        lightweight = true,
     ) {
         Box(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -542,6 +544,7 @@ private fun SeriesCinemaPosterCard(
         borderAlpha = if (isFocused) 0.95f else 0.40f,
         borderColor = if (isFocused) colors.focus else colors.border,
         isFocused = isFocused,
+        lightweight = true,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             // Strict 2:3 Cinema Poster Ratio — never squashed

@@ -43,12 +43,14 @@ class MoviesViewModel @Inject constructor(
         channelRepository.getMovies(),
         channelRepository.getAllCategories(MediaType.MOVIE),
         channelRepository.getLockedCategoryNames(),
-        userPreferencesRepository.userPreferences,
+        userPreferencesRepository.userPreferences
+            .map { it.parentalControlEnabled && it.hasParentalPin }
+            .distinctUntilChanged(),
         combine(channelRepository.getPlaylistInfo(), filterPairFlow) { info, filters -> info to filters },
-    ) { movies, categories, lockedCats, prefs, (playlistInfo, filterPair) ->
+    ) { movies, categories, lockedCats, parentalActive, (playlistInfo, filterPair) ->
         val (selectedCat, favOnly) = filterPair
         val buildState: () -> MoviesUiState = {
-            val enforceLock = prefs.parentalControlEnabled && prefs.hasParentalPin && lockedCats.isNotEmpty()
+            val enforceLock = parentalActive && lockedCats.isNotEmpty()
             val unlockedMovies = movies.filter { movie ->
                 !enforceLock || (movie.groupTitle?.trim()?.lowercase() !in lockedCats)
             }

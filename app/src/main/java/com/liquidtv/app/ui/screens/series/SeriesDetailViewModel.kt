@@ -40,36 +40,54 @@ class SeriesDetailViewModel @Inject constructor(
     private val _isLoading = MutableStateFlow(true)
     private val _error = MutableStateFlow<String?>(null)
 
+    private data class EpisodeCatalogSnapshot(
+        val seasons: List<SeasonGroup>,
+        val continueWatchingEpisode: EpisodeItem?,
+        val totalCount: Int,
+        val isEmpty: Boolean,
+    )
+
+    private val groupedEpisodesFlow: Flow<EpisodeCatalogSnapshot> = channelRepository
+        .getEpisodesForSeries(seriesId)
+        .map { episodes ->
+            val grouped = sortSeasons(
+                episodes
+                    .groupBy { it.seasonNumber }
+                    .map { (season, eps) ->
+                        SeasonGroup(
+                            seasonNumber = season,
+                            episodes = eps.sortedBy { it.episodeNumber },
+                        )
+                    }
+            )
+            EpisodeCatalogSnapshot(
+                seasons = grouped,
+                continueWatchingEpisode = findContinueWatchingEpisode(episodes),
+                totalCount = episodes.size,
+                isEmpty = episodes.isEmpty(),
+            )
+        }
+        .distinctUntilChanged()
+
     val uiState: StateFlow<SeriesDetailUiState> = combine(
         channelRepository.getSeriesById(seriesId),
-        channelRepository.getEpisodesForSeries(seriesId),
+        groupedEpisodesFlow,
         _selectedSeason,
         _isLoading,
         _error,
-    ) { series, episodes, chosenSeason, loading, err ->
-        val grouped = sortSeasons(
-            episodes
-                .groupBy { it.seasonNumber }
-                .map { (season, eps) ->
-                    SeasonGroup(
-                        seasonNumber = season,
-                        episodes = eps.sortedBy { it.episodeNumber },
-                    )
-                }
-        )
-        val continueEp = findContinueWatchingEpisode(episodes)
+    ) { series, catalog, chosenSeason, loading, err ->
         val activeSeason = chosenSeason
-            ?.takeIf { s -> grouped.any { it.seasonNumber == s } }
-            ?: grouped.firstOrNull()?.seasonNumber
+            ?.takeIf { s -> catalog.seasons.any { it.seasonNumber == s } }
+            ?: catalog.seasons.firstOrNull()?.seasonNumber
             ?: 1
 
         SeriesDetailUiState(
             series = series,
-            seasons = grouped,
+            seasons = catalog.seasons,
             selectedSeason = activeSeason,
-            totalEpisodesCount = episodes.size,
-            continueWatchingEpisode = continueEp,
-            isLoading = loading && episodes.isEmpty(),
+            totalEpisodesCount = catalog.totalCount,
+            continueWatchingEpisode = catalog.continueWatchingEpisode,
+            isLoading = loading && catalog.isEmpty,
             error = err,
         )
     }.stateIn(

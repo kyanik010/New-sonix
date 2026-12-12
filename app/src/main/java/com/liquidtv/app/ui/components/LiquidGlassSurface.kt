@@ -36,6 +36,7 @@ fun LiquidGlassSurface(
     accentGlowColor: Color = Color.Unspecified,
     isFocused: Boolean = false,
     isPressed: Boolean = false,
+    lightweight: Boolean = false,
     onClick: (() -> Unit)? = null,
     interactionSource: MutableInteractionSource = remember { MutableInteractionSource() },
     content: @Composable BoxScope.() -> Unit,
@@ -49,14 +50,54 @@ fun LiquidGlassSurface(
     val resolvedFocusBorder = colors.focus
     val resolvedGlowColor = if (accentGlowColor != Color.Unspecified) accentGlowColor else colors.focusGlow
 
-    // Apply the requested alpha literally so theme tints never turn glass cards opaque.
     val scaledBaseGlassAlpha = glassAlpha.coerceIn(0.06f, 0.96f)
     val scaledBaseBorderAlpha = borderAlpha.coerceIn(0.08f, 0.92f)
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
 
-    // Snappy animations read strictly in graphicsLayer/draw phases to avoid relayout and recomposition per frame
+    if (lightweight) {
+        val activeGlassAlpha = if (isFocused) (scaledBaseGlassAlpha + 0.08f).coerceIn(0f, 0.96f) else scaledBaseGlassAlpha
+        val activeBorderColor = if (isFocused) {
+            resolvedFocusBorder.copy(alpha = tokens.focusBorderAlpha.coerceIn(0f, 1f))
+        } else {
+            resolvedBaseBorder.copy(alpha = scaledBaseBorderAlpha)
+        }
+
+        Box(
+            modifier = modifier
+                .clip(shape)
+                .drawWithCache {
+                    val w = size.width
+                    val h = size.height
+                    val cr = cornerRadius.toPx().coerceAtMost(minOf(w, h) / 2f)
+                    val cRadius = CornerRadius(cr)
+                    val strokeWidth = if (isFocused) 2.dp.toPx() else 1.dp.toPx()
+                    val fillColor = resolvedGlassColor.copy(alpha = activeGlassAlpha)
+
+                    onDrawBehind {
+                        drawRoundRect(color = fillColor, cornerRadius = cRadius)
+                        drawRoundRect(
+                            color = activeBorderColor,
+                            cornerRadius = cRadius,
+                            style = Stroke(width = strokeWidth),
+                        )
+                    }
+                }
+                .then(
+                    if (onClick != null) Modifier.clickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        onClick = onClick,
+                    ) else Modifier
+                ),
+            content = content,
+        )
+        return
+    }
+
+    // Fast tween animations read strictly in graphicsLayer/draw phases to avoid relayout and sluggish bounce
     val focusProgressState = animateFloatAsState(
         targetValue = if (isFocused) 1f else 0f,
-        animationSpec = tween(durationMillis = 150),
+        animationSpec = tween(durationMillis = 90),
         label = "glass_focus",
     )
 
@@ -66,13 +107,12 @@ fun LiquidGlassSurface(
             isFocused -> tokens.focusScale
             else -> 1.0f
         },
-        animationSpec = spring(dampingRatio = 0.7f, stiffness = 600f),
+        animationSpec = tween(durationMillis = 90),
         label = "glass_scale",
     )
 
-    val depthColor = if (isLight) colors.muted.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.22f)
-    val sheenAlphaScale = if (isLight) 0.72f else 0.38f
-    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    val depthColor = if (isLight) colors.muted.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.14f)
+    val sheenAlphaScale = if (isLight) 0.45f else 0.20f
 
     Box(
         modifier = modifier
@@ -89,54 +129,43 @@ fun LiquidGlassSurface(
                 val cRadius = CornerRadius(cr)
                 val sheenBrush = Brush.verticalGradient(
                     0.0f to Color.White,
-                    0.35f to Color.White.copy(alpha = 0.25f),
-                    0.6f to Color.Transparent,
+                    0.45f to Color.Transparent,
                     startY = 0f,
                     endY = h,
                 )
                 val depthBrush = Brush.verticalGradient(
-                    0.68f to Color.Transparent,
+                    0.72f to Color.Transparent,
                     1.0f to depthColor,
                     startY = 0f,
                     endY = h,
                 )
-                val maxGlowSpread = 12.dp.toPx()
-                val focusedStrokeWidth = 2.5.dp.toPx()
-                val defaultStrokeWidth = 1.2.dp.toPx()
+                val glowSpread = 4.dp.toPx()
+                val focusedStrokeWidth = 2.dp.toPx()
+                val defaultStrokeWidth = 1.dp.toPx()
 
                 onDrawBehind {
                     val focusProgress = focusProgressState.value
                     val activeBorderAlpha = scaledBaseBorderAlpha + focusProgress * (tokens.focusBorderAlpha - scaledBaseBorderAlpha)
                     val activeGlassAlpha = (scaledBaseGlassAlpha + focusProgress * 0.08f).coerceIn(0f, 0.96f)
-                    val activeHighlightAlpha = highlightAlpha + focusProgress * 0.18f
+                    val activeHighlightAlpha = highlightAlpha + focusProgress * 0.10f
 
-                    // 0. Outer glow — painted first (behind everything) when focused
                     if (focusProgress > 0.01f) {
-                        val glowSpread = maxGlowSpread * focusProgress
-                        val glowCr = CornerRadius(cr + glowSpread * 0.5f)
-                        drawRoundRect(
-                            color = resolvedGlowColor.copy(alpha = 0.24f * focusProgress),
-                            topLeft = Offset(-glowSpread, -glowSpread),
-                            size = Size(w + glowSpread * 2f, h + glowSpread * 2f),
-                            cornerRadius = glowCr,
-                        )
+                        val spread = glowSpread * focusProgress
                         drawRoundRect(
                             color = resolvedGlowColor.copy(alpha = 0.14f * focusProgress),
-                            topLeft = Offset(-glowSpread * 0.5f, -glowSpread * 0.5f),
-                            size = Size(w + glowSpread, h + glowSpread),
-                            cornerRadius = CornerRadius(cr + glowSpread * 0.25f),
+                            topLeft = Offset(-spread, -spread),
+                            size = Size(w + spread * 2f, h + spread * 2f),
+                            cornerRadius = CornerRadius(cr + spread * 0.5f),
                         )
                     }
 
-                    // 1. Translucent theme-tinted glass fill
                     drawRoundRect(
                         color = resolvedGlassColor.copy(alpha = activeGlassAlpha.coerceIn(0f, 1f)),
                         cornerRadius = cRadius,
                     )
 
-                    // 2. Specular top highlight (simulates glass refraction)
-                    val topSheen = (activeHighlightAlpha * sheenAlphaScale).coerceIn(0f, 0.65f)
-                    if (topSheen > 0f) {
+                    val topSheen = (activeHighlightAlpha * sheenAlphaScale).coerceIn(0f, 0.35f)
+                    if (topSheen > 0.01f) {
                         drawRoundRect(
                             brush = sheenBrush,
                             cornerRadius = cRadius,
@@ -144,13 +173,11 @@ fun LiquidGlassSurface(
                         )
                     }
 
-                    // 3. Bottom edge subtle depth gradient
                     drawRoundRect(
                         brush = depthBrush,
                         cornerRadius = cRadius,
                     )
 
-                    // 4. Glass border — 2.5dp when focused for crisp pop
                     val borderColorToDraw = if (isFocused) resolvedFocusBorder else resolvedBaseBorder
                     drawRoundRect(
                         color = borderColorToDraw.copy(alpha = activeBorderAlpha.coerceIn(0f, 1f)),

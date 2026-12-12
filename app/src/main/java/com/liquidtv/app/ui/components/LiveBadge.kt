@@ -29,35 +29,18 @@ import com.liquidtv.app.ui.theme.LiquidTypography
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * Pulsing LIVE indicator pill badge using theme danger/onDanger tokens.
+ * Crisp static LIVE indicator pill badge using theme danger/onDanger tokens.
  */
 @Composable
 fun LiveBadge(modifier: Modifier = Modifier) {
     val colors = AppTheme.colors
-    val infiniteTransition = rememberInfiniteTransition(label = "livePulse")
-    val dotAlphaState = infiniteTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = 0.35f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 650, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "liveDotAlpha",
-    )
-    val badgeBrush = remember(colors.danger) {
-        Brush.horizontalGradient(
-            listOf(
-                colors.danger.copy(alpha = 0.94f),
-                colors.danger.copy(alpha = 0.84f),
-            )
-        )
-    }
+    val shape = RoundedCornerShape(50)
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(50))
-            .background(badgeBrush)
-            .border(0.8.dp, colors.onDanger.copy(alpha = 0.35f), RoundedCornerShape(50))
+            .clip(shape)
+            .background(colors.danger.copy(alpha = 0.90f))
+            .border(0.8.dp, colors.onDanger.copy(alpha = 0.35f), shape)
             .padding(horizontal = 7.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -68,7 +51,6 @@ fun LiveBadge(modifier: Modifier = Modifier) {
             Box(
                 modifier = Modifier
                     .size(6.dp)
-                    .graphicsLayer { alpha = dotAlphaState.value }
                     .clip(CircleShape)
                     .background(colors.onDanger),
             )
@@ -100,12 +82,12 @@ fun TVFocusIndicator(
 
     val animatedAlpha by animateFloatAsState(
         targetValue = if (isFocused) 1f else 0f,
-        animationSpec = tween(durationMillis = 180),
+        animationSpec = tween(durationMillis = 90),
         label = "focusRingAlpha",
     )
     val animatedScaleState = animateFloatAsState(
-        targetValue = if (isFocused) 1.04f else 1f,
-        animationSpec = spring(dampingRatio = 0.7f, stiffness = 380f),
+        targetValue = if (isFocused) 1.02f else 1f,
+        animationSpec = tween(durationMillis = 90),
         label = "focusRingScale",
     )
 

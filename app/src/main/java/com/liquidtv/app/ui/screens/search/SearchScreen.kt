@@ -173,6 +173,7 @@ fun SearchScreen(
                                             borderAlpha = if (isFocused) 0.90f else 0.45f,
                                             borderColor = if (isFocused) colors.focus else colors.border,
                                             isFocused = isFocused,
+                                            lightweight = true,
                                         ) {
                                             Row(
                                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
@@ -302,6 +303,7 @@ private fun SearchResultGridCard(
         borderAlpha = if (isFocused) 0.92f else 0.45f,
         borderColor = if (isFocused) colors.focus else colors.border,
         isFocused = isFocused,
+        lightweight = true,
     ) {
         Column(
             modifier = Modifier
@@ -380,6 +382,7 @@ private fun SeriesSearchGridCard(
         borderAlpha = if (isFocused) 0.92f else 0.45f,
         borderColor = if (isFocused) colors.focus else colors.border,
         isFocused = isFocused,
+        lightweight = true,
     ) {
         Column(
             modifier = Modifier

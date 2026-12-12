@@ -63,11 +63,7 @@ fun FavoritesScreen(
             ) {
                 Text(
                     text = "المفضلة وسجل المشاهدة",
-                    style = LiquidTypography.HeadlineMedium.copy(
-                        brush = Brush.linearGradient(
-                            listOf(colors.text, colors.accentText)
-                        )
-                    ),
+                    style = LiquidTypography.HeadlineMedium,
                     color = colors.text,
                     modifier = Modifier.padding(horizontal = hPad, vertical = 12.dp),
                 )
@@ -214,6 +210,7 @@ private fun FavoriteChannelCard(
         borderAlpha = if (isFocused) 0.92f else 0.45f,
         borderColor = if (isFocused) colors.focus else colors.border,
         isFocused = isFocused,
+        lightweight = true,
     ) {
         Column(
             modifier = Modifier

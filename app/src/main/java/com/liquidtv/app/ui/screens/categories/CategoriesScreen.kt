@@ -76,11 +76,8 @@ fun CategoriesScreen(
                     Column {
                         Text(
                             text = "تصفح التصنيفات",
-                            style = LiquidTypography.HeadlineMedium.copy(
-                                brush = Brush.linearGradient(
-                                    listOf(colors.text, colors.accentText)
-                                )
-                            ),
+                            style = LiquidTypography.HeadlineMedium,
+                            color = colors.text,
                         )
                         Text(
                             text = if (uiState.isLoading) {
@@ -214,6 +211,7 @@ private fun HeaderQuickPill(
         glassAlpha = if (isFocused) 0.34f else 0.18f,
         borderAlpha = if (isFocused) 0.90f else 0.30f,
         isFocused = isFocused,
+        lightweight = true,
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -244,14 +242,8 @@ private fun CategoryGridTile(
             .fillMaxWidth()
             .height(132.dp)
             .clip(RoundedCornerShape(18.dp))
-            .background(colors.card.copy(alpha = if (colors.isLight) 0.94f else 0.78f))
             .background(
-                Brush.linearGradient(
-                    listOf(
-                        catColors.first.copy(alpha = if (isFocused) 0.32f else 0.16f),
-                        catColors.second.copy(alpha = if (isFocused) 0.26f else 0.10f),
-                    )
-                )
+                if (isFocused) colors.selected else colors.card.copy(alpha = if (colors.isLight) 0.94f else 0.86f)
             )
             .border(
                 width = if (isFocused) 2.dp else 1.dp,
@@ -261,18 +253,6 @@ private fun CategoryGridTile(
             .clickable(interactionSource, null, onClick = onClick)
             .focusable(interactionSource = interactionSource),
     ) {
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.BottomEnd,
-        ) {
-            Icon(
-                imageVector = if (isLocked) Icons.Filled.Lock else icon,
-                contentDescription = null,
-                tint = colors.text.copy(alpha = 0.06f),
-                modifier = Modifier.size(68.dp).padding(end = 8.dp, bottom = 8.dp),
-            )
-        }
-
         if (isLocked) {
             Box(
                 modifier = Modifier
@@ -301,12 +281,7 @@ private fun CategoryGridTile(
                 modifier = Modifier
                     .size(52.dp)
                     .background(
-                        Brush.radialGradient(
-                            listOf(
-                                catColors.first.copy(alpha = if (isFocused) 0.90f else 0.72f),
-                                catColors.second.copy(alpha = if (isFocused) 0.78f else 0.56f),
-                            )
-                        ),
+                        catColors.first.copy(alpha = if (isFocused) 0.88f else 0.72f),
                         CircleShape,
                     )
                     .border(1.dp, colors.border.copy(alpha = 0.55f), CircleShape),

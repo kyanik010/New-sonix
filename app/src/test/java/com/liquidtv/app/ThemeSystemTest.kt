@@ -123,9 +123,9 @@ class ThemeSystemTest {
         // Exact ARGB token verification for all ten premium palettes
         val expectedHexTokens = mapOf(
             "royal-navy" to listOf(
-                0xFF050B18, 0xFF10264A, 0xFF183D65, 0xFF10223B, 0xFFF4F8FF, 0xFFC7D5E8,
-                0xFF8EA5C1, 0xFF09182B, 0xFF102B45, 0xFF5B9DFF, 0xFF385A82, 0xFFA8D1FF,
-                0xFF173A60, 0xFFF07887, 0xFF59D6A0, 0xFF2867A6, 0xFF4B83C8,
+                0xFF060D1A, 0xFF0A1426, 0xFF060D1A, 0xFF112039, 0xFFF3F6FB, 0xFFB4C2D6,
+                0xFF8395B0, 0xFF0D192E, 0xFF0F1D35, 0xFFE2B857, 0xFF1D304D, 0xFFF4D483,
+                0xFF162947, 0xFFF07887, 0xFF59D6A0, 0xFF1B3459, 0xFFC99E3D,
             ),
             "emerald-palace" to listOf(
                 0xFF04120F, 0xFF10372C, 0xFF1A5945, 0xFF0E2A20, 0xFFF4FBF7, 0xFFC7E7D9,

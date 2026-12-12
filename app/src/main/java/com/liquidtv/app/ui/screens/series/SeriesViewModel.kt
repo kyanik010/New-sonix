@@ -42,12 +42,14 @@ class SeriesViewModel @Inject constructor(
         channelRepository.getSeries(),
         channelRepository.getAllCategories(MediaType.SERIES_EPISODE),
         channelRepository.getLockedCategoryNames(),
-        userPreferencesRepository.userPreferences,
+        userPreferencesRepository.userPreferences
+            .map { it.parentalControlEnabled && it.hasParentalPin }
+            .distinctUntilChanged(),
         combine(channelRepository.getPlaylistInfo(), filterPairFlow) { info, filters -> info to filters },
-    ) { seriesList, categories, lockedCats, prefs, (playlistInfo, filterPair) ->
+    ) { seriesList, categories, lockedCats, parentalActive, (playlistInfo, filterPair) ->
         val (selectedCat, favOnly) = filterPair
         val buildState: () -> SeriesUiState = {
-            val enforceLock = prefs.parentalControlEnabled && prefs.hasParentalPin && lockedCats.isNotEmpty()
+            val enforceLock = parentalActive && lockedCats.isNotEmpty()
             val unlockedSeries = seriesList.filter { item ->
                 !enforceLock || (item.categoryName?.trim()?.lowercase() !in lockedCats)
             }

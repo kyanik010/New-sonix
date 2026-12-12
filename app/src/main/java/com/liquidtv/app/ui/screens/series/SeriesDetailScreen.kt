@@ -489,6 +489,7 @@ private fun SeasonGlassCard(
         borderAlpha = if (isFocused) 0.95f else if (isSelected) 0.78f else 0.35f,
         borderColor = if (isFocused) colors.focus else if (isSelected) colors.accent else colors.border,
         isFocused = isFocused,
+        lightweight = true,
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -538,6 +539,7 @@ private fun EpisodeCinemaRowCard(
         borderAlpha = if (isFocused) 0.95f else 0.35f,
         borderColor = if (isFocused) colors.focus else colors.border,
         isFocused = isFocused,
+        lightweight = true,
     ) {
         Column(
             modifier = Modifier

@@ -25,7 +25,7 @@ data class LiquidGlassTokens(
     val borderAlpha: Float = 0.22f,
     val highlightAlpha: Float = 0.34f,
     val focusBorderAlpha: Float = 0.82f,
-    val focusScale: Float = 1.06f,
+    val focusScale: Float = 1.02f,
     val cardCornerRadius: Float = 16f,
     val pillCornerRadius: Float = 50f,
     val navBubbleCornerRadius: Float = 28f,
