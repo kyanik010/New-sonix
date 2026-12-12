@@ -140,15 +140,30 @@ object PinHasher {
 }
 
 /**
- * Redacts credentials from URLs and messages before logging or surfacing errors.
+ * Redacts credentials from URLs, HTTP headers, and diagnostic messages before logging or surfacing errors.
  */
 object LogSanitizer {
     private val CREDENTIAL_QUERY_REGEX =
-        Regex("([?&](?:password|pass|pwd|token|auth|username|user)=)([^&\\s]+)", RegexOption.IGNORE_CASE)
+        Regex(
+            "([?&](?:password|pass|pwd|token|auth|username|user|sid|jwt|key|secret|api_key|apikey|access_token|session|sig|signature|hash)=)([^&#\\s]+)",
+            RegexOption.IGNORE_CASE,
+        )
     private val BASIC_AUTH_URL_REGEX =
         Regex("(https?://)([^:/@\\s]+):([^@\\s]+)@", RegexOption.IGNORE_CASE)
     private val XTREAM_PATH_CREDENTIAL_REGEX =
         Regex("(/(?:live|movie|series)/)([^/\\s]+)/([^/\\s]+)/", RegexOption.IGNORE_CASE)
+    private val HEADER_SECRET_REGEX =
+        Regex("(?im)((?:authorization|cookie|set-cookie|x-auth-token|x-api-key)\\s*[:=]\\s*)([^\\r\\n]+)")
+
+    private val SENSITIVE_HEADER_KEYS = setOf(
+        "authorization",
+        "cookie",
+        "set-cookie",
+        "proxy-authorization",
+        "x-auth-token",
+        "x-api-key",
+        "x-access-token",
+    )
 
     fun sanitizeUrl(url: String?): String {
         if (url.isNullOrBlank()) return ""
@@ -156,5 +171,24 @@ object LogSanitizer {
             .replace(CREDENTIAL_QUERY_REGEX, "$1***")
             .replace(BASIC_AUTH_URL_REGEX, "$1***:***@")
             .replace(XTREAM_PATH_CREDENTIAL_REGEX, "$1***/***/")
+    }
+
+    fun sanitizeHeaderMap(headers: Map<String, String>): Map<String, String> {
+        if (headers.isEmpty()) return emptyMap()
+        val sanitized = LinkedHashMap<String, String>(headers.size)
+        for ((key, value) in headers) {
+            val lower = key.trim().lowercase()
+            sanitized[key] = if (lower in SENSITIVE_HEADER_KEYS) {
+                "***"
+            } else {
+                sanitizeUrl(value).take(120)
+            }
+        }
+        return sanitized
+    }
+
+    fun sanitizeMessage(raw: String?): String {
+        if (raw.isNullOrBlank()) return ""
+        return sanitizeUrl(raw).replace(HEADER_SECRET_REGEX, "$1***")
     }
 }

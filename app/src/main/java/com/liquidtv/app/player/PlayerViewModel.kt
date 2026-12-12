@@ -58,6 +58,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.net.URI
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 
 data class PlayerUiState(
@@ -80,6 +82,7 @@ data class PlayerUiState(
     val hasSelectedVideoTrack: Boolean = false,
     val hasVideoTracksInStream: Boolean = false,
     val hasRenderedFirstFrame: Boolean = false,
+    val videoPlaybackState: VideoPlaybackState = VideoPlaybackState.IDLE,
     val videoWidth: Int = 0,
     val videoHeight: Int = 0,
     val allChannels: List<Channel> = emptyList(),
@@ -179,7 +182,25 @@ class PlayerViewModel @Inject constructor(
     private var activeSeriesId: String? = null
     private var activeItemKey: String? = null
     private var lastSubmittedUrl: String? = null
-    private var pendingStartRequest: (() -> Unit)? = null
+    private val _currentPlaybackMetrics = MutableStateFlow<PlaybackSessionMetrics?>(null)
+    val currentPlaybackMetrics: StateFlow<PlaybackSessionMetrics?> = _currentPlaybackMetrics.asStateFlow()
+
+    private val _diagnosticsHistory = MutableStateFlow<List<PlaybackSessionMetrics>>(emptyList())
+    val diagnosticsHistory: StateFlow<List<PlaybackSessionMetrics>> = _diagnosticsHistory.asStateFlow()
+
+    private var telemetryUnregister: (() -> Unit)? = null
+
+    private val sessionIdGenerator = AtomicLong(0L)
+    private val attemptTokenGenerator = AtomicLong(0L)
+    @Volatile
+    private var activeSessionId: Long = 0L
+    @Volatile
+    private var activeAttemptToken: Long = 0L
+    @Volatile
+    private var lastFailedAttemptToken: Long = 0L
+    @Volatile
+    private var transitionInFlight: Boolean = false
+    private var pendingStartRequest: PendingStartRequest? = null
     private var surfaceWaitJob: Job? = null
     private var surfaceAttachedDeferred: CompletableDeferred<Unit>? = null
     @Volatile
@@ -191,24 +212,61 @@ class PlayerViewModel @Inject constructor(
     private var candidatesResolvedFromRepo: Boolean = false
     private var uaFallbackInjected: Boolean = false
     private var lastAudioCapableCandidateIndex: Int? = null
-    private var videoFallbackTriggeredForCandidateIndex: Int = -1
+    private var videoFallbackTriggeredForKey: String? = null
+    private val failedCandidateIndices: MutableSet<Int> = mutableSetOf()
+    private val candidateRetryEligibility: MutableMap<Int, Boolean> = mutableMapOf()
+    private var sessionStartedElapsedMs: Long = 0L
+    private var attemptStartedElapsedMs: Long = 0L
+
+    private data class PendingStartRequest(
+        val sessionId: Long,
+        val attemptToken: Long,
+        val action: () -> Unit,
+    )
 
     private data class PlaybackCandidate(
         val url: String,
         val explicitExtension: String?,
         val forceAutoSniff: Boolean = false,
         val headers: Map<String, String> = emptyMap(),
+        val kind: CandidateKind = CandidateKind.PRIMARY_STORED,
+        val addedReason: String = "stored_primary",
     )
 
     private val playerListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
             val player = activePlayer ?: return
+            if (!isListenerEventForActiveSession(player)) return
+
             val hasError = playbackState == Player.STATE_IDLE && player.playerError != null
             if (playbackState == Player.STATE_READY) {
                 retryJob?.cancel()
+                transitionInFlight = false
                 val videoSummary = PlayerMediaHelper.inspectVideoTracks(player.currentTracks)
                 if (videoSummary.hasSelectedVideoTrack) {
                     lastAudioCapableCandidateIndex = null
+                }
+                val nowMs = elapsedNowMs()
+                val readyElapsed = (nowMs - attemptStartedElapsedMs).coerceAtLeast(0L)
+                val videoState = PlayerMediaHelper.resolveVideoPlaybackState(
+                    playbackState = playbackState,
+                    videoSummary = videoSummary,
+                    hasRenderedFirstFrame = _state.value.hasRenderedFirstFrame,
+                )
+                updateCurrentMetrics { m ->
+                    m.copy(
+                        stateReadyMs = m.stateReadyMs ?: nowMs,
+                        timeToStateReadyMs = m.timeToStateReadyMs ?: readyElapsed,
+                        attemptDurationMs = readyElapsed,
+                        videoState = videoState,
+                        finalOutcomeReason = if (_state.value.hasRenderedFirstFrame) {
+                            "first_frame_rendered"
+                        } else if (!videoSummary.hasVideoTrackGroups) {
+                            "audio_only_ready"
+                        } else {
+                            "state_ready_awaiting_frame"
+                        },
+                    )
                 }
                 _state.update {
                     it.copy(
@@ -221,16 +279,26 @@ class PlayerViewModel @Inject constructor(
                         currentPositionMs = player.currentPosition.coerceAtLeast(0L),
                         hasVideoTracksInStream = videoSummary.hasVideoTrackGroups,
                         hasSelectedVideoTrack = videoSummary.hasSelectedVideoTrack,
+                        videoPlaybackState = videoState,
                     )
                 }
                 refreshActiveSubtitleCue()
                 maybeFallbackForMissingVideoTrack(player, videoSummary)
             } else {
+                val videoSummary = PlayerMediaHelper.inspectVideoTracks(player.currentTracks)
+                val videoState = PlayerMediaHelper.resolveVideoPlaybackState(
+                    playbackState = playbackState,
+                    videoSummary = videoSummary,
+                    hasRenderedFirstFrame = _state.value.hasRenderedFirstFrame,
+                    hasError = hasError,
+                    failureCategory = _currentPlaybackMetrics.value?.failureCategory,
+                )
                 _state.update {
                     it.copy(
                         isBuffering = playbackState == Player.STATE_BUFFERING,
                         isPlaying = player.isPlaying,
                         isError = hasError,
+                        videoPlaybackState = videoState,
                     )
                 }
             }
@@ -241,6 +309,8 @@ class PlayerViewModel @Inject constructor(
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            val player = activePlayer ?: return
+            if (!isListenerEventForActiveSession(player)) return
             _state.update { it.copy(isPlaying = isPlaying) }
             if (!isPlaying) {
                 persistResumePosition()
@@ -249,6 +319,8 @@ class PlayerViewModel @Inject constructor(
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            val player = activePlayer ?: return
+            if (!isListenerEventForActiveSession(player)) return
             if (_state.value.externalAudio.isAttached) {
                 if (playWhenReady) {
                     externalAudioController.resume()
@@ -263,6 +335,8 @@ class PlayerViewModel @Inject constructor(
             newPosition: Player.PositionInfo,
             reason: Int,
         ) {
+            val player = activePlayer ?: return
+            if (!isListenerEventForActiveSession(player)) return
             refreshActiveSubtitleCue(newPosition.positionMs)
             if (_state.value.externalAudio.isAttached &&
                 _state.value.mediaType != MediaType.LIVE &&
@@ -277,25 +351,35 @@ class PlayerViewModel @Inject constructor(
         }
 
         override fun onTracksChanged(tracks: Tracks) {
+            val player = activePlayer ?: return
+            if (!isListenerEventForActiveSession(player)) return
             val videoSummary = PlayerMediaHelper.inspectVideoTracks(tracks)
             if (videoSummary.hasSelectedVideoTrack) {
                 lastAudioCapableCandidateIndex = null
             }
+            val videoState = PlayerMediaHelper.resolveVideoPlaybackState(
+                playbackState = player.playbackState,
+                videoSummary = videoSummary,
+                hasRenderedFirstFrame = _state.value.hasRenderedFirstFrame,
+            )
+            updateCurrentMetrics { it.copy(videoState = videoState) }
             _state.update {
                 it.copy(
                     audioTracks = PlayerMediaHelper.extractTracks(tracks, C.TRACK_TYPE_AUDIO),
                     subtitleTracks = PlayerMediaHelper.extractTracks(tracks, C.TRACK_TYPE_TEXT),
                     hasVideoTracksInStream = videoSummary.hasVideoTrackGroups,
                     hasSelectedVideoTrack = videoSummary.hasSelectedVideoTrack,
+                    videoPlaybackState = videoState,
                 )
             }
-            val player = activePlayer ?: return
             if (player.playbackState == Player.STATE_READY) {
                 maybeFallbackForMissingVideoTrack(player, videoSummary)
             }
         }
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
+            val player = activePlayer ?: return
+            if (!isListenerEventForActiveSession(player)) return
             _state.update {
                 it.copy(
                     videoWidth = videoSize.width,
@@ -305,15 +389,56 @@ class PlayerViewModel @Inject constructor(
         }
 
         override fun onRenderedFirstFrame() {
-            _state.update { it.copy(hasRenderedFirstFrame = true) }
+            val player = activePlayer ?: return
+            if (!isListenerEventForActiveSession(player)) return
+            val nowMs = elapsedNowMs()
+            val frameElapsed = (nowMs - attemptStartedElapsedMs).coerceAtLeast(0L)
+            updateCurrentMetrics { m ->
+                m.copy(
+                    firstFrameMs = m.firstFrameMs ?: nowMs,
+                    timeToFirstFrameMs = m.timeToFirstFrameMs ?: frameElapsed,
+                    attemptDurationMs = frameElapsed,
+                    videoState = VideoPlaybackState.RENDERING_FIRST_FRAME,
+                    finalOutcomeReason = "first_frame_rendered",
+                )
+            }
+            _currentPlaybackMetrics.value?.let { metrics ->
+                recordDiagnosticSnapshot(metrics)
+                runCatching { Log.i(TAG, "Playback ready: ${metrics.toSanitizedSummary()}") }
+            }
+            _state.update {
+                it.copy(
+                    hasRenderedFirstFrame = true,
+                    isBuffering = false,
+                    isError = false,
+                    errorMessage = null,
+                    videoPlaybackState = VideoPlaybackState.RENDERING_FIRST_FRAME,
+                )
+            }
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            val player = activePlayer ?: return
+            if (!isListenerEventForActiveSession(player)) return
             handlePlaybackError(error)
         }
     }
 
     init {
+        telemetryUnregister = PlaybackTelemetryBus.registerListener { transport ->
+            if (activeSessionId == 0L) return@registerListener
+            updateCurrentMetrics { current ->
+                current.copy(
+                    requestStartMs = current.requestStartMs ?: transport.requestStartMs,
+                    connectStartMs = current.connectStartMs ?: transport.connectStartMs,
+                    connectDurationMs = current.connectDurationMs ?: transport.connectDurationMs,
+                    responseHeadersMs = current.responseHeadersMs ?: transport.responseHeadersMs,
+                    manifestLoadedMs = current.manifestLoadedMs ?: transport.manifestLoadedMs,
+                    firstSegmentMs = current.firstSegmentMs ?: transport.firstSegmentMs,
+                    httpStatusCode = transport.httpStatusCode ?: current.httpStatusCode,
+                )
+            }
+        }
         connectMediaController()
         observeChannelsAndPreferences()
         externalAudioController.setAddonStreamRefresher { ch ->
@@ -353,8 +478,10 @@ class PlayerViewModel @Inject constructor(
                     }
                 }
                 pendingStartRequest?.let { req ->
-                    pendingStartRequest = null
-                    req.invoke()
+                    if (req.sessionId == activeSessionId && req.attemptToken == activeAttemptToken) {
+                        pendingStartRequest = null
+                        req.action.invoke()
+                    }
                 }
             } catch (e: Exception) {
                 _state.update {
@@ -387,7 +514,9 @@ class PlayerViewModel @Inject constructor(
         pendingStartRequest = null
         surfaceWaitJob?.cancel()
         surfaceWaitJob = null
-        req.invoke()
+        if (req.sessionId == activeSessionId && req.attemptToken == activeAttemptToken) {
+            req.action.invoke()
+        }
     }
 
     @VisibleForTesting
@@ -620,8 +749,18 @@ class PlayerViewModel @Inject constructor(
         if (activeItemKey == key && !_state.value.isError && lastSubmittedUrl != null) {
             return
         }
+        val sessionId = sessionIdGenerator.incrementAndGet()
+        activeSessionId = sessionId
+        activeAttemptToken = 0L
+        lastFailedAttemptToken = 0L
+        transitionInFlight = false
+        pendingStartRequest = null
+        sessionStartedElapsedMs = elapsedNowMs()
+
         loadItemJob?.cancel()
         retryJob?.cancel()
+        surfaceWaitJob?.cancel()
+        surfaceWaitJob = null
         epgJob?.cancel()
         activeItemKey = key
         activeSeriesId = null
@@ -630,9 +769,11 @@ class PlayerViewModel @Inject constructor(
         externalAudioController.startSession()
 
         loadItemJob = viewModelScope.launch {
+            if (sessionId != activeSessionId) return@launch
             when (mediaType) {
                 MediaType.SERIES_EPISODE -> {
                     val episode = channelRepository.getEpisodeById(itemId)
+                    if (sessionId != activeSessionId) return@launch
                     if (episode == null) {
                         _state.update {
                             it.copy(
@@ -691,7 +832,7 @@ class PlayerViewModel @Inject constructor(
                             previousEpisodeId = prevEp,
                         )
                     }
-                    startPlayback(syntheticChannel, resumeMs = episode.resumePositionMs)
+                    startPlayback(syntheticChannel, resumeMs = episode.resumePositionMs, sessionId = sessionId)
                     channelRepository.recordEpisodeWatch(episode.id, episode.resumePositionMs, (episode.durationSec ?: 0) * 1000L)
                 }
                 MediaType.LIVE, MediaType.MOVIE -> {
@@ -701,12 +842,17 @@ class PlayerViewModel @Inject constructor(
                             epgSummary = ChannelEpgSummary(),
                             audioTracks = emptyList(),
                             subtitleTracks = emptyList(),
+                            hasRenderedFirstFrame = false,
+                            hasSelectedVideoTrack = false,
+                            hasVideoTracksInStream = false,
+                            videoPlaybackState = VideoPlaybackState.BUFFERING,
                             isBuffering = true,
                             isError = false,
                             errorMessage = null,
                         )
                     }
                     val channel = channelRepository.getChannelById(itemId)
+                    if (sessionId != activeSessionId) return@launch
                     if (channel == null) {
                         _state.update {
                             it.copy(
@@ -749,7 +895,7 @@ class PlayerViewModel @Inject constructor(
                         )
                     }
                     val startPos = if (channel.mediaType == MediaType.MOVIE) channel.resumePositionMs else 0L
-                    startPlayback(channel, resumeMs = startPos)
+                    startPlayback(channel, resumeMs = startPos, sessionId = sessionId)
                     channelRepository.recordWatch(channel.id, startPos, (channel.durationSec ?: 0) * 1000L)
                     if (channel.mediaType == MediaType.LIVE) {
                         observeEpgForChannel(channel)
@@ -808,7 +954,9 @@ class PlayerViewModel @Inject constructor(
         channel: Channel,
         resumeMs: Long = 0L,
         resetCandidatePlan: Boolean = true,
+        sessionId: Long = activeSessionId,
     ) {
+        if (sessionId != activeSessionId) return
         if (resetCandidatePlan || activeCandidateChannelId != channel.id || activeCandidates.isEmpty()) {
             activeCandidateChannelId = channel.id
             activeInitialResumeMs = if (channel.mediaType != MediaType.LIVE) resumeMs.coerceAtLeast(0L) else 0L
@@ -817,24 +965,74 @@ class PlayerViewModel @Inject constructor(
             candidatesResolvedFromRepo = false
             uaFallbackInjected = false
             lastAudioCapableCandidateIndex = null
-            videoFallbackTriggeredForCandidateIndex = -1
+            videoFallbackTriggeredForKey = null
+            failedCandidateIndices.clear()
+            candidateRetryEligibility.clear()
         }
-        startCandidateAt(channel, activeCandidateIndex, resumeMs)
+        startCandidateAt(
+            channel = channel,
+            candidateIndex = activeCandidateIndex,
+            resumeMs = resumeMs,
+            sessionId = sessionId,
+            transitionReason = if (resetCandidatePlan) "initial_start" else "resume_plan",
+        )
     }
 
     private fun startCandidateAt(
         channel: Channel,
         candidateIndex: Int,
         resumeMs: Long,
+        sessionId: Long = activeSessionId,
+        transitionReason: String = "candidate_switch",
     ) {
+        if (sessionId != activeSessionId) return
         val candidate = activeCandidates.getOrNull(candidateIndex)
             ?: PlaybackCandidate(
                 url = channel.streamUrl,
                 explicitExtension = channel.containerExtension,
                 forceAutoSniff = false,
                 headers = channel.httpHeaders,
+                kind = CandidateKind.PRIMARY_STORED,
+                addedReason = "stored_primary",
             )
+
+        val attemptToken = attemptTokenGenerator.incrementAndGet()
+        activeAttemptToken = attemptToken
+        lastFailedAttemptToken = 0L
+        transitionInFlight = false
         lastSubmittedUrl = candidate.url
+
+        val resolvedMime = if (candidate.forceAutoSniff) {
+            null
+        } else {
+            PlayerMediaHelper.detectMimeType(candidate.url, candidate.explicitExtension)
+        }
+        val contentType = PlayerMediaHelper.resolveContentType(
+            uri = runCatching { Uri.parse(candidate.url) }.getOrNull(),
+            explicitMimeType = resolvedMime,
+        )
+        val sourceTypeLabel = PlayerMediaHelper.mediaSourceTypeLabel(contentType)
+        val nowMs = elapsedNowMs()
+        attemptStartedElapsedMs = nowMs
+
+        _currentPlaybackMetrics.value = PlaybackSessionMetrics(
+            sessionId = sessionId,
+            channelId = channel.id,
+            mediaType = channel.mediaType.name,
+            sessionStartedElapsedMs = sessionStartedElapsedMs,
+            attemptStartedElapsedMs = nowMs,
+            candidateIndex = candidateIndex,
+            candidateTotal = activeCandidates.size.coerceAtLeast(1),
+            candidateKind = candidate.kind,
+            candidateAddedReason = candidate.addedReason,
+            selectedMimeType = resolvedMime,
+            mediaSourceType = sourceTypeLabel,
+            transitionReason = transitionReason,
+            retryCount = _state.value.retryAttempt,
+            videoState = VideoPlaybackState.BUFFERING,
+            sanitizedTargetHost = PlayerMediaHelper.redactTargetHost(candidate.url),
+        )
+
         _state.update {
             it.copy(
                 audioTracks = emptyList(),
@@ -842,13 +1040,15 @@ class PlayerViewModel @Inject constructor(
                 hasRenderedFirstFrame = false,
                 hasSelectedVideoTrack = false,
                 hasVideoTracksInStream = false,
+                videoPlaybackState = VideoPlaybackState.BUFFERING,
                 videoWidth = 0,
                 videoHeight = 0,
             )
         }
+
         val action = {
             val controller = activePlayer
-            if (controller != null) {
+            if (controller != null && sessionId == activeSessionId && attemptToken == activeAttemptToken) {
                 applyDefaultTrackSelectionForChannel(controller)
                 val mediaItem = PlayerMediaHelper.buildMediaItem(
                     mediaId = channel.id,
@@ -870,12 +1070,13 @@ class PlayerViewModel @Inject constructor(
                 controller.playWhenReady = true
             }
         }
+
         val current = activePlayer
         if (current != null && attachedSurfacePlayer === current) {
             pendingStartRequest = null
             action()
         } else {
-            pendingStartRequest = action
+            pendingStartRequest = PendingStartRequest(sessionId, attemptToken, action)
             if (current != null) {
                 surfaceWaitJob?.cancel()
                 surfaceWaitJob = viewModelScope.launch {
@@ -885,9 +1086,10 @@ class PlayerViewModel @Inject constructor(
                     withTimeoutOrNull(SURFACE_ATTACH_WAIT_MS) {
                         signal.await()
                     }
-                    pendingStartRequest?.let { req ->
-                        pendingStartRequest = null
-                        req.invoke()
+                    val req = pendingStartRequest ?: return@launch
+                    pendingStartRequest = null
+                    if (isActive && req.sessionId == activeSessionId && req.attemptToken == activeAttemptToken) {
+                        req.action.invoke()
                     }
                 }
             }
@@ -899,10 +1101,13 @@ class PlayerViewModel @Inject constructor(
         videoSummary: VideoTrackSummary,
     ) {
         if (!videoSummary.hasVideoTrackGroups || videoSummary.hasSelectedVideoTrack) return
-        if (videoFallbackTriggeredForCandidateIndex == activeCandidateIndex) return
+        val sessionId = activeSessionId
+        val fallbackKey = "$sessionId:$activeCandidateIndex"
+        if (videoFallbackTriggeredForKey == fallbackKey) return
+        if (transitionInFlight) return
         val activeChannel = _state.value.channel ?: return
 
-        videoFallbackTriggeredForCandidateIndex = activeCandidateIndex
+        videoFallbackTriggeredForKey = fallbackKey
         if (lastAudioCapableCandidateIndex == null) {
             lastAudioCapableCandidateIndex = activeCandidateIndex
         }
@@ -912,58 +1117,78 @@ class PlayerViewModel @Inject constructor(
             if (playerPos > 5_000L) playerPos else activeInitialResumeMs
         } else 0L
 
+        transitionInFlight = true
         retryJob?.cancel()
         retryJob = viewModelScope.launch {
-            resolveAndAppendFallbackCandidates(activeChannel, httpStatusCode = null)
-            if (isActive &&
-                _state.value.channel?.id == activeChannel.id &&
-                activeCandidateIndex + 1 < activeCandidates.size
-            ) {
-                activeCandidateIndex++
-                _state.update {
-                    it.copy(
-                        isRetrying = true,
-                        isBuffering = true,
-                        isError = false,
-                        errorMessage = "جارٍ تجربة مسار فيديو بديل...",
+            try {
+                resolveAndAppendFallbackCandidates(
+                    channel = activeChannel,
+                    classification = PlaybackFailureClassification(
+                        category = PlaybackFailureCategory.VIDEO_TRACK_MISSING_OR_UNSELECTED,
+                        isPermanent = false,
+                        canRetrySameUrl = false,
+                        shouldTryAlternateCandidate = true,
+                    ),
+                )
+                if (isActive &&
+                    sessionId == activeSessionId &&
+                    _state.value.channel?.id == activeChannel.id &&
+                    activeCandidateIndex + 1 < activeCandidates.size
+                ) {
+                    activeCandidateIndex++
+                    _state.update {
+                        it.copy(
+                            isRetrying = true,
+                            isBuffering = true,
+                            isError = false,
+                            errorMessage = "جارٍ تجربة مسار فيديو بديل...",
+                        )
+                    }
+                    startCandidateAt(
+                        channel = activeChannel,
+                        candidateIndex = activeCandidateIndex,
+                        resumeMs = resumeAt,
+                        sessionId = sessionId,
+                        transitionReason = "missing_or_unselected_video_track",
                     )
+                } else {
+                    transitionInFlight = false
                 }
-                startCandidateAt(activeChannel, activeCandidateIndex, resumeAt)
+            } catch (t: Throwable) {
+                transitionInFlight = false
+                throw t
             }
         }
     }
 
     private fun buildInitialCandidates(channel: Channel): MutableList<PlaybackCandidate> {
-        val list = mutableListOf<PlaybackCandidate>()
-        val seen = HashSet<String>()
-
-        fun addCandidate(url: String, ext: String?, autoSniff: Boolean, headers: Map<String, String>) {
-            val clean = url.trim()
-            if (clean.isEmpty()) return
-            val ua = headers.entries.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value.orEmpty()
-            val key = "$clean|${if (autoSniff) "AUTO" else ext.orEmpty()}|$ua"
-            if (seen.add(key) && list.size < MAX_PLAYBACK_CANDIDATES) {
-                list += PlaybackCandidate(clean, ext, autoSniff, headers)
-            }
-        }
-
-        // Primary candidate always runs first with exact stored URL & declared extension
-        addCandidate(channel.streamUrl, channel.containerExtension, autoSniff = false, headers = channel.httpHeaders)
-
-        // Secondary quick candidate: let Media3 sniff container without explicit extension hint
-        if (PlayerMediaHelper.detectMimeType(channel.streamUrl, channel.containerExtension) != null) {
-            addCandidate(channel.streamUrl, null, autoSniff = true, headers = channel.httpHeaders)
-        }
-
-        return list
+        val clean = channel.streamUrl.trim()
+        if (clean.isEmpty()) return mutableListOf()
+        return mutableListOf(
+            PlaybackCandidate(
+                url = clean,
+                explicitExtension = channel.containerExtension,
+                forceAutoSniff = false,
+                headers = channel.httpHeaders,
+                kind = CandidateKind.PRIMARY_STORED,
+                addedReason = "stored_primary",
+            ),
+        )
     }
 
     private suspend fun resolveAndAppendFallbackCandidates(
         channel: Channel,
-        httpStatusCode: Int?,
+        classification: PlaybackFailureClassification?,
     ) {
+        val currentFailedUrl = activeCandidates.getOrNull(activeCandidateIndex)?.url ?: channel.streamUrl
+        val failedHost = extractHostLower(currentFailedUrl)
+        val allowSameHost = classification?.sameHostAlternatesViable != false
+
         fun addUnique(candidate: PlaybackCandidate) {
             if (activeCandidates.size >= MAX_PLAYBACK_CANDIDATES) return
+            if (!allowSameHost && failedHost != null && extractHostLower(candidate.url) == failedHost) {
+                return
+            }
             val ua = candidate.headers.entries.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value.orEmpty()
             val exists = activeCandidates.any { existing ->
                 existing.url == candidate.url &&
@@ -976,7 +1201,32 @@ class PlayerViewModel @Inject constructor(
             }
         }
 
-        if (!candidatesResolvedFromRepo) {
+        // First quick container-sniff fallback on current failed candidate ONLY when failure is container/MIME/video-track related
+        val failedCand = activeCandidates.getOrNull(activeCandidateIndex)
+        val isFormatOrTrackIssue = classification == null ||
+            classification.category in setOf(
+                PlaybackFailureCategory.HTTP_4XX_FORMAT_OR_HEADERS,
+                PlaybackFailureCategory.INVALID_MANIFEST_OR_CONTAINER,
+                PlaybackFailureCategory.VIDEO_TRACK_MISSING_OR_UNSELECTED,
+                PlaybackFailureCategory.HTTP_5XX_SERVER,
+            )
+        if (isFormatOrTrackIssue &&
+            allowSameHost &&
+            failedCand != null &&
+            !failedCand.forceAutoSniff &&
+            PlayerMediaHelper.detectMimeType(failedCand.url, failedCand.explicitExtension) != null
+        ) {
+            addUnique(
+                failedCand.copy(
+                    explicitExtension = null,
+                    forceAutoSniff = true,
+                    kind = CandidateKind.AUTO_SNIFF_SAME_URL,
+                    addedReason = "auto_sniff_after_${classification?.category?.name ?: "video_fallback"}",
+                ),
+            )
+        }
+
+        if (!candidatesResolvedFromRepo && classification?.shouldTryAlternateCandidate != false) {
             candidatesResolvedFromRepo = true
             val extId = channel.externalId?.trim()?.takeIf { it.isNotEmpty() }
             if (channel.subscriptionId.isNotBlank() && extId != null) {
@@ -1013,69 +1263,120 @@ class PlayerViewModel @Inject constructor(
                                 storedPrimaryUrl = channel.streamUrl,
                             )
                         }
-                        xtreamCandidates.forEach { xc ->
-                            addUnique(
-                                PlaybackCandidate(
-                                    url = xc.url,
-                                    explicitExtension = xc.explicitExtension,
-                                    forceAutoSniff = xc.forceAutoSniff,
-                                    headers = channel.httpHeaders,
-                                ),
-                            )
-                        }
+                        // Add distinct non-redundant alternate URLs first, avoiding duplicate auto-sniff bloat
+                        xtreamCandidates
+                            .filter { !it.forceAutoSniff || it.explicitExtension == null }
+                            .forEach { xc ->
+                                val kind = when {
+                                    xc.url == channel.streamUrl && xc.forceAutoSniff -> CandidateKind.AUTO_SNIFF_SAME_URL
+                                    xc.explicitExtension == null && xc.forceAutoSniff -> CandidateKind.XTREAM_EXTENSIONLESS
+                                    else -> CandidateKind.XTREAM_ALTERNATE_EXTENSION
+                                }
+                                val reason = when (kind) {
+                                    CandidateKind.AUTO_SNIFF_SAME_URL -> "xtream_primary_auto_sniff"
+                                    CandidateKind.XTREAM_EXTENSIONLESS -> "xtream_extensionless_fallback"
+                                    else -> "xtream_ext_${xc.explicitExtension ?: "auto"}"
+                                }
+                                addUnique(
+                                    PlaybackCandidate(
+                                        url = xc.url,
+                                        explicitExtension = xc.explicitExtension,
+                                        forceAutoSniff = xc.forceAutoSniff,
+                                        headers = channel.httpHeaders,
+                                        kind = kind,
+                                        addedReason = reason,
+                                    ),
+                                )
+                            }
                     }
                 }
             } else if (channel.mediaType == MediaType.LIVE) {
-                // Lightweight URL suffix swap even when subscription credentials are absent
                 val cleanUrl = channel.streamUrl.trim()
-                val lower = cleanUrl.lowercase()
+                val cleanPathNoQuery = cleanUrl.substringBefore('?').substringBefore('#')
+                val suffixTail = cleanUrl.substring(cleanPathNoQuery.length)
+                val lowerPath = cleanPathNoQuery.lowercase()
                 when {
-                    lower.endsWith(".ts") -> {
-                        val base = cleanUrl.dropLast(3)
-                        addUnique(PlaybackCandidate("$base.m3u8", "m3u8", false, channel.httpHeaders))
-                        addUnique(PlaybackCandidate(base, null, true, channel.httpHeaders))
+                    lowerPath.endsWith(".ts") -> {
+                        val base = cleanPathNoQuery.dropLast(3)
+                        addUnique(
+                            PlaybackCandidate(
+                                url = "$base.m3u8$suffixTail",
+                                explicitExtension = "m3u8",
+                                forceAutoSniff = false,
+                                headers = channel.httpHeaders,
+                                kind = CandidateKind.SUFFIX_SWAP,
+                                addedReason = "live_ts_to_m3u8",
+                            ),
+                        )
+                        addUnique(
+                            PlaybackCandidate(
+                                url = "$base$suffixTail",
+                                explicitExtension = null,
+                                forceAutoSniff = true,
+                                headers = channel.httpHeaders,
+                                kind = CandidateKind.XTREAM_EXTENSIONLESS,
+                                addedReason = "live_ts_to_extensionless",
+                            ),
+                        )
                     }
-                    lower.endsWith(".m3u8") -> {
-                        val base = cleanUrl.dropLast(5)
-                        addUnique(PlaybackCandidate("$base.ts", "ts", false, channel.httpHeaders))
-                        addUnique(PlaybackCandidate(base, null, true, channel.httpHeaders))
+                    lowerPath.endsWith(".m3u8") -> {
+                        val base = cleanPathNoQuery.dropLast(5)
+                        addUnique(
+                            PlaybackCandidate(
+                                url = "$base.ts$suffixTail",
+                                explicitExtension = "ts",
+                                forceAutoSniff = false,
+                                headers = channel.httpHeaders,
+                                kind = CandidateKind.SUFFIX_SWAP,
+                                addedReason = "live_m3u8_to_ts",
+                            ),
+                        )
+                        addUnique(
+                            PlaybackCandidate(
+                                url = "$base$suffixTail",
+                                explicitExtension = null,
+                                forceAutoSniff = true,
+                                headers = channel.httpHeaders,
+                                kind = CandidateKind.XTREAM_EXTENSIONLESS,
+                                addedReason = "live_m3u8_to_extensionless",
+                            ),
+                        )
                     }
                 }
             }
         }
 
         val hasCustomUa = channel.httpHeaders.keys.any { it.equals("User-Agent", ignoreCase = true) }
-        val shouldTryUa = httpStatusCode != null && httpStatusCode in setOf(400, 403, 405, 406, 503)
-        if (shouldTryUa && !hasCustomUa && !uaFallbackInjected) {
+        if (classification?.allowUserAgentFallback == true && !hasCustomUa && !uaFallbackInjected) {
             uaFallbackInjected = true
             val fallbackHeaders = channel.httpHeaders + ("User-Agent" to FALLBACK_IPTV_USER_AGENT)
             addUnique(
                 PlaybackCandidate(
                     url = channel.streamUrl,
-                    explicitExtension = null,
-                    forceAutoSniff = true,
+                    explicitExtension = channel.containerExtension,
+                    forceAutoSniff = false,
                     headers = fallbackHeaders,
+                    kind = CandidateKind.USER_AGENT_FALLBACK,
+                    addedReason = "ua_fallback_http_${classification.httpStatusCode ?: 403}",
                 ),
             )
-            val canonicalAlternate = activeCandidates.firstOrNull {
-                it.url != channel.streamUrl &&
-                    !it.headers.keys.any { k -> k.equals("User-Agent", ignoreCase = true) }
-            }
-            if (canonicalAlternate != null) {
-                addUnique(
-                    canonicalAlternate.copy(
-                        headers = canonicalAlternate.headers + ("User-Agent" to FALLBACK_IPTV_USER_AGENT),
-                    ),
-                )
-            }
         }
     }
 
     private fun handlePlaybackError(error: PlaybackException) {
         val currentState = _state.value
         val activeChannel = currentState.channel ?: return
+        val sessionId = activeSessionId
+        val attemptToken = activeAttemptToken
 
         if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+            updateCurrentMetrics {
+                it.copy(
+                    failureCategory = PlaybackFailureCategory.BEHIND_LIVE_WINDOW,
+                    media3ErrorCode = error.errorCodeName,
+                    transitionReason = "resync_live_window",
+                )
+            }
             activePlayer?.let {
                 it.seekToDefaultPosition()
                 it.prepare()
@@ -1083,11 +1384,45 @@ class PlayerViewModel @Inject constructor(
             return
         }
 
-        val httpStatusCode = PlayerMediaHelper.extractHttpStatusCode(error)
+        if (attemptToken == 0L || transitionInFlight || lastFailedAttemptToken == attemptToken) {
+            return
+        }
+        lastFailedAttemptToken = attemptToken
+        transitionInFlight = true
+
+        val classification = PlayerMediaHelper.classifyPlaybackFailure(error)
+        val nowMs = elapsedNowMs()
+        val attemptElapsed = (nowMs - attemptStartedElapsedMs).coerceAtLeast(0L)
+        val failedVideoState = PlayerMediaHelper.resolveVideoPlaybackState(
+            playbackState = Player.STATE_IDLE,
+            videoSummary = VideoTrackSummary(),
+            hasRenderedFirstFrame = false,
+            hasError = true,
+            failureCategory = classification.category,
+        )
+
+        failedCandidateIndices += activeCandidateIndex
+        candidateRetryEligibility[activeCandidateIndex] = classification.canRetrySameUrl
+
+        updateCurrentMetrics { current ->
+            val updated = current.copy(
+                httpStatusCode = classification.httpStatusCode ?: current.httpStatusCode,
+                retryAfterMs = classification.retryAfterMs,
+                media3ErrorCode = classification.media3ErrorName,
+                failureCategory = classification.category,
+                attemptDurationMs = attemptElapsed,
+                videoState = failedVideoState,
+                finalOutcomeReason = "error_${classification.category.name}",
+            )
+            recordDiagnosticSnapshot(updated)
+            updated
+        }
+
         Log.w(
             TAG,
-            "Playback failed: item=${activeChannel.id} type=${activeChannel.mediaType} " +
+            "Playback failed: item=${activeChannel.id} session=$sessionId " +
                 "candidate=${activeCandidateIndex + 1}/${activeCandidates.size.coerceAtLeast(1)} " +
+                "category=${classification.category.name} http=${classification.httpStatusCode} " +
                 "url=${LogSanitizer.sanitizeUrl(lastSubmittedUrl)} cause=${PlayerMediaHelper.describeRootCause(error)}",
         )
 
@@ -1097,79 +1432,188 @@ class PlayerViewModel @Inject constructor(
         } else 0L
 
         val maxRetries = currentPrefs.maxRetries.coerceIn(0, 5)
-        val permanent = PlayerMediaHelper.isPermanentError(error)
-        val tryAlternate = PlayerMediaHelper.shouldTryAlternateCandidate(error)
+        val hasCustomUa = activeChannel.httpHeaders.keys.any { it.equals("User-Agent", ignoreCase = true) }
+        val canTryUaFallback = classification.allowUserAgentFallback && !hasCustomUa && !uaFallbackInjected
+        val tryAlternate = classification.shouldTryAlternateCandidate || canTryUaFallback
 
         retryJob?.cancel()
         retryJob = viewModelScope.launch {
-            if (tryAlternate) {
-                resolveAndAppendFallbackCandidates(activeChannel, httpStatusCode)
-                if (isActive && _state.value.channel?.id == activeChannel.id &&
-                    activeCandidateIndex + 1 < activeCandidates.size
+            try {
+                if (tryAlternate) {
+                    resolveAndAppendFallbackCandidates(activeChannel, classification)
+                    val nextUntriedIdx = findNextUntriedCandidateIndex(
+                        afterIndex = activeCandidateIndex,
+                        failedHost = extractHostLower(activeCandidates.getOrNull(activeCandidateIndex)?.url),
+                        allowSameHost = classification.sameHostAlternatesViable,
+                    )
+                    if (isActive &&
+                        sessionId == activeSessionId &&
+                        _state.value.channel?.id == activeChannel.id &&
+                        nextUntriedIdx != null
+                    ) {
+                        activeCandidateIndex = nextUntriedIdx
+                        _state.update {
+                            it.copy(
+                                isRetrying = true,
+                                isBuffering = true,
+                                isError = false,
+                                errorMessage = "جارٍ تجربة صيغة بث بديلة...",
+                                videoPlaybackState = VideoPlaybackState.BUFFERING,
+                            )
+                        }
+                        startCandidateAt(
+                            channel = activeChannel,
+                            candidateIndex = activeCandidateIndex,
+                            resumeMs = resumeAt,
+                            sessionId = sessionId,
+                            transitionReason = "alternate_after_${classification.category.name}",
+                        )
+                        return@launch
+                    }
+                }
+
+                val fallbackAudioIdx = lastAudioCapableCandidateIndex
+                val allowAudioFallbackRestore = classification.category !in setOf(
+                    PlaybackFailureCategory.DECODER_UNSUPPORTED,
+                    PlaybackFailureCategory.DECODER_INIT_OR_RENDER_FAILED,
+                    PlaybackFailureCategory.DRM_ERROR,
+                    PlaybackFailureCategory.HTTP_401_UNAUTHORIZED,
+                    PlaybackFailureCategory.HTTP_403_FORBIDDEN,
+                    PlaybackFailureCategory.HTTP_410_GONE,
+                    PlaybackFailureCategory.HTTP_451_UNAVAILABLE_LEGAL,
+                )
+                if (allowAudioFallbackRestore &&
+                    fallbackAudioIdx != null &&
+                    fallbackAudioIdx != activeCandidateIndex &&
+                    fallbackAudioIdx in activeCandidates.indices &&
+                    isActive &&
+                    sessionId == activeSessionId &&
+                    _state.value.channel?.id == activeChannel.id
                 ) {
-                    activeCandidateIndex++
+                    lastAudioCapableCandidateIndex = null
+                    activeCandidateIndex = fallbackAudioIdx
+                    videoFallbackTriggeredForKey = "$sessionId:$fallbackAudioIdx"
+                    _state.update {
+                        it.copy(
+                            isRetrying = false,
+                            isBuffering = true,
+                            isError = false,
+                            errorMessage = null,
+                        )
+                    }
+                    startCandidateAt(
+                        channel = activeChannel,
+                        candidateIndex = activeCandidateIndex,
+                        resumeMs = resumeAt,
+                        sessionId = sessionId,
+                        transitionReason = "restore_audio_capable_primary",
+                    )
+                    return@launch
+                }
+
+                val nextAttempt = currentState.retryAttempt + 1
+                val retryTargetIdx = selectRetryableCandidateIndex(activeCandidateIndex)
+                if (classification.canRetrySameUrl && retryTargetIdx != null && nextAttempt <= maxRetries) {
+                    val waitMs = PlayerMediaHelper.effectiveRetryDelayMs(nextAttempt, classification)
                     _state.update {
                         it.copy(
                             isRetrying = true,
                             isBuffering = true,
                             isError = false,
-                            errorMessage = "جارٍ تجربة صيغة بث بديلة...",
+                            retryAttempt = nextAttempt,
+                            maxRetries = maxRetries,
+                            errorMessage = "إعادة الاتصال ($nextAttempt/$maxRetries)...",
+                            videoPlaybackState = VideoPlaybackState.BUFFERING,
                         )
                     }
-                    startCandidateAt(activeChannel, activeCandidateIndex, resumeAt)
-                    return@launch
+                    delay(waitMs)
+                    if (isActive && sessionId == activeSessionId && _state.value.channel?.id == activeChannel.id) {
+                        activeCandidateIndex = retryTargetIdx
+                        startCandidateAt(
+                            channel = activeChannel,
+                            candidateIndex = activeCandidateIndex,
+                            resumeMs = resumeAt,
+                            sessionId = sessionId,
+                            transitionReason = "retry_attempt_$nextAttempt",
+                        )
+                    } else {
+                        transitionInFlight = false
+                    }
+                } else {
+                    transitionInFlight = false
+                    if (sessionId == activeSessionId) {
+                        updateCurrentMetrics {
+                            it.copy(
+                                videoState = failedVideoState,
+                                finalOutcomeReason = "terminal_${classification.category.name}",
+                            )
+                        }
+                        _state.update {
+                            it.copy(
+                                isRetrying = false,
+                                isBuffering = false,
+                                isError = true,
+                                errorMessage = PlayerMediaHelper.formatPlaybackError(error),
+                                videoPlaybackState = failedVideoState,
+                            )
+                        }
+                    }
                 }
+            } catch (t: Throwable) {
+                transitionInFlight = false
+                throw t
             }
+        }
+    }
 
-            val fallbackAudioIdx = lastAudioCapableCandidateIndex
-            if (fallbackAudioIdx != null &&
-                fallbackAudioIdx != activeCandidateIndex &&
-                fallbackAudioIdx in activeCandidates.indices &&
-                isActive &&
-                _state.value.channel?.id == activeChannel.id
-            ) {
-                lastAudioCapableCandidateIndex = null
-                activeCandidateIndex = fallbackAudioIdx
-                videoFallbackTriggeredForCandidateIndex = fallbackAudioIdx
-                _state.update {
-                    it.copy(
-                        isRetrying = false,
-                        isBuffering = true,
-                        isError = false,
-                        errorMessage = null,
-                    )
-                }
-                startCandidateAt(activeChannel, activeCandidateIndex, resumeAt)
-                return@launch
+    private fun findNextUntriedCandidateIndex(
+        afterIndex: Int,
+        failedHost: String?,
+        allowSameHost: Boolean,
+    ): Int? {
+        for (i in (afterIndex + 1) until activeCandidates.size) {
+            if (i in failedCandidateIndices) continue
+            if (!allowSameHost && failedHost != null && extractHostLower(activeCandidates[i].url) == failedHost) {
+                continue
             }
+            return i
+        }
+        return null
+    }
 
-            val nextAttempt = currentState.retryAttempt + 1
-            if (!permanent && nextAttempt <= maxRetries) {
-                _state.update {
-                    it.copy(
-                        isRetrying = true,
-                        isBuffering = true,
-                        isError = false,
-                        retryAttempt = nextAttempt,
-                        maxRetries = maxRetries,
-                        errorMessage = "إعادة الاتصال ($nextAttempt/$maxRetries)...",
-                    )
-                }
-                delay(PlayerMediaHelper.backoffDelayMs(nextAttempt))
-                if (isActive && _state.value.channel?.id == activeChannel.id) {
-                    activeCandidateIndex = 0
-                    startCandidateAt(activeChannel, activeCandidateIndex, resumeAt)
-                }
-            } else {
-                _state.update {
-                    it.copy(
-                        isRetrying = false,
-                        isBuffering = false,
-                        isError = true,
-                        errorMessage = PlayerMediaHelper.formatPlaybackError(error),
-                    )
-                }
-            }
+    private fun selectRetryableCandidateIndex(currentIndex: Int): Int? {
+        if (candidateRetryEligibility[currentIndex] == true) return currentIndex
+        return activeCandidates.indices.firstOrNull { idx -> candidateRetryEligibility[idx] == true }
+    }
+
+    private fun isListenerEventForActiveSession(player: Player): Boolean {
+        if (activeSessionId == 0L || activeAttemptToken == 0L) return false
+        val expectedId = _state.value.channel?.id
+        val itemMediaId = runCatching { player.currentMediaItem?.mediaId }.getOrNull()
+        if (expectedId != null && !itemMediaId.isNullOrBlank() && itemMediaId != expectedId) {
+            return false
+        }
+        return true
+    }
+
+    private fun extractHostLower(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        return runCatching { URI(url.trim()).host?.lowercase() }.getOrNull()
+    }
+
+    private fun elapsedNowMs(): Long =
+        runCatching { SystemClock.elapsedRealtime() }.getOrElse { System.currentTimeMillis() }
+
+    private inline fun updateCurrentMetrics(
+        transform: (PlaybackSessionMetrics) -> PlaybackSessionMetrics,
+    ) {
+        val current = _currentPlaybackMetrics.value ?: return
+        _currentPlaybackMetrics.value = transform(current)
+    }
+
+    private fun recordDiagnosticSnapshot(snapshot: PlaybackSessionMetrics) {
+        _diagnosticsHistory.update { existing ->
+            (existing + snapshot).takeLast(MAX_DIAGNOSTIC_HISTORY)
         }
     }
 
@@ -1258,6 +1702,13 @@ class PlayerViewModel @Inject constructor(
 
     fun retry() {
         val channel = _state.value.channel ?: return
+        val sessionId = sessionIdGenerator.incrementAndGet()
+        activeSessionId = sessionId
+        activeAttemptToken = 0L
+        lastFailedAttemptToken = 0L
+        transitionInFlight = false
+        pendingStartRequest = null
+        sessionStartedElapsedMs = elapsedNowMs()
         retryJob?.cancel()
         _state.update {
             it.copy(
@@ -1265,6 +1716,7 @@ class PlayerViewModel @Inject constructor(
                 isRetrying = false,
                 retryAttempt = 0,
                 isBuffering = true,
+                videoPlaybackState = VideoPlaybackState.BUFFERING,
                 errorMessage = null,
             )
         }
@@ -1272,7 +1724,7 @@ class PlayerViewModel @Inject constructor(
         val resumeAt = if (channel.mediaType != MediaType.LIVE) {
             if (playerPos > 5_000L) playerPos else activeInitialResumeMs
         } else 0L
-        startPlayback(channel, resumeMs = resumeAt, resetCandidatePlan = true)
+        startPlayback(channel, resumeMs = resumeAt, resetCandidatePlan = true, sessionId = sessionId)
     }
 
     fun selectAudioTrack(track: TrackInfo) {
@@ -2096,13 +2548,19 @@ class PlayerViewModel @Inject constructor(
         }
 
     fun stopAndExit() {
+        activeSessionId = sessionIdGenerator.incrementAndGet()
+        activeAttemptToken = 0L
+        lastFailedAttemptToken = 0L
+        transitionInFlight = false
         loadItemJob?.cancel()
         retryJob?.cancel()
         surfaceWaitJob?.cancel()
         surfaceWaitJob = null
         pendingStartRequest = null
         lastAudioCapableCandidateIndex = null
-        videoFallbackTriggeredForCandidateIndex = -1
+        videoFallbackTriggeredForKey = null
+        failedCandidateIndices.clear()
+        candidateRetryEligibility.clear()
         activeItemKey = null
         lastSubmittedUrl = null
         progressJob?.cancel()
@@ -2124,6 +2582,7 @@ class PlayerViewModel @Inject constructor(
                 hasRenderedFirstFrame = false,
                 hasSelectedVideoTrack = false,
                 hasVideoTracksInStream = false,
+                videoPlaybackState = VideoPlaybackState.IDLE,
                 videoWidth = 0,
                 videoHeight = 0,
             )
@@ -2193,6 +2652,11 @@ class PlayerViewModel @Inject constructor(
     }
 
     override fun onCleared() {
+        telemetryUnregister?.invoke()
+        telemetryUnregister = null
+        activeSessionId = sessionIdGenerator.incrementAndGet()
+        activeAttemptToken = 0L
+        transitionInFlight = false
         loadItemJob?.cancel()
         retryJob?.cancel()
         surfaceWaitJob?.cancel()
@@ -2216,6 +2680,7 @@ class PlayerViewModel @Inject constructor(
     companion object {
         private const val TAG = "PlayerViewModel"
         private const val MAX_PLAYBACK_CANDIDATES = 6
+        private const val MAX_DIAGNOSTIC_HISTORY = 32
         private const val SURFACE_ATTACH_WAIT_MS = 250L
         private const val FALLBACK_IPTV_USER_AGENT = "VLC/3.0.20 LibVLC/3.0.20"
         const val GUIDE_GROUP_FAVORITES = "__favorites__"

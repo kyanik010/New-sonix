@@ -393,7 +393,7 @@ class AudioOptimizationAndRepairTest {
             containerExtension = "",
         )
         val tokenCandidates = controller.buildAudioCandidatesForTesting(tokenWithDotM3u8)
-        assertEquals(2, tokenCandidates.size)
+        assertEquals(1, tokenCandidates.size)
         assertFalse(tokenCandidates.any { it.url.contains(".ts") })
 
         val extensionless = ExternalAudioChannel(

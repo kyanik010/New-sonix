@@ -93,6 +93,9 @@ fun PlayerScreen(
                     showTrackSheet = s.showTrackSheet,
                     showChannelGuide = s.showChannelGuide,
                     hasLiveChannels = s.allChannels.isNotEmpty(),
+                    hasVideoTracksInStream = s.hasVideoTracksInStream,
+                    hasSelectedVideoTrack = s.hasSelectedVideoTrack,
+                    hasRenderedFirstFrame = s.hasRenderedFirstFrame,
                     externalAudio = s.externalAudio,
                 )
             }
@@ -379,8 +382,12 @@ fun PlayerScreen(
             }
         }
 
-        // Buffering / Auto-Reconnecting Indicator
-        if ((uiState.isBuffering || uiState.isRetrying) && !uiState.isError) {
+        // Buffering / Auto-Reconnecting / Awaiting First Video Frame Indicator
+        val isAwaitingFirstVideoFrame = uiState.hasVideoTracksInStream &&
+            uiState.hasSelectedVideoTrack &&
+            !uiState.hasRenderedFirstFrame &&
+            uiState.channel != null
+        if ((uiState.isBuffering || uiState.isRetrying || isAwaitingFirstVideoFrame) && !uiState.isError) {
             Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center,
@@ -822,6 +829,9 @@ private data class PlayerChromeSnapshot(
     val showTrackSheet: Boolean,
     val showChannelGuide: Boolean,
     val hasLiveChannels: Boolean,
+    val hasVideoTracksInStream: Boolean,
+    val hasSelectedVideoTrack: Boolean,
+    val hasRenderedFirstFrame: Boolean,
     val externalAudio: ExternalAudioUiState,
 ) {
     companion object {
@@ -839,6 +849,9 @@ private data class PlayerChromeSnapshot(
             showTrackSheet = s.showTrackSheet,
             showChannelGuide = s.showChannelGuide,
             hasLiveChannels = s.allChannels.isNotEmpty(),
+            hasVideoTracksInStream = s.hasVideoTracksInStream,
+            hasSelectedVideoTrack = s.hasSelectedVideoTrack,
+            hasRenderedFirstFrame = s.hasRenderedFirstFrame,
             externalAudio = s.externalAudio,
         )
     }
