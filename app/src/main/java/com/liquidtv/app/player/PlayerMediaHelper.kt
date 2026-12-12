@@ -7,16 +7,19 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.source.UnrecognizedInputFormatException
 import com.liquidtv.app.domain.model.TrackInfo
+import com.liquidtv.app.domain.model.UserPreferences
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.UnknownHostException
+import java.util.Locale
 import javax.net.ssl.SSLException
 
 enum class AudioFailureCategory {
@@ -177,6 +180,51 @@ object PlayerMediaHelper {
         )
     }
 
+    fun formatReadableLanguage(languageCode: String?): String? {
+        val normalized = languageCode?.trim()?.lowercase(Locale.ROOT)
+            ?.takeIf { it.isNotEmpty() && it != "und" }
+            ?: return null
+        val base = normalized.substringBefore('-').substringBefore('_')
+        return when (base) {
+            "ar", "ara", "arb" -> "العربية"
+            "en", "eng" -> "English"
+            "fr", "fre", "fra" -> "Français"
+            "es", "spa" -> "Español"
+            "de", "ger", "deu" -> "Deutsch"
+            "it", "ita" -> "Italiano"
+            "tr", "tur" -> "Türkçe"
+            "pt", "por" -> "Português"
+            "ru", "rus" -> "Русский"
+            "ku", "kur" -> "الكردية"
+            "fa", "per", "fas" -> "الفارسية"
+            else -> runCatching {
+                Locale.forLanguageTag(normalized)
+                    .getDisplayLanguage(Locale.forLanguageTag("ar"))
+                    .takeIf { it.isNotBlank() && !it.equals(normalized, ignoreCase = true) }
+            }.getOrNull() ?: normalized.uppercase(Locale.ROOT)
+        }
+    }
+
+    fun buildChannelResetTrackParameters(
+        current: TrackSelectionParameters,
+        prefs: UserPreferences,
+    ): TrackSelectionParameters {
+        val builder = current.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+            // Let Media3 honor the stream's DEFAULT audio flag / policy rather than forcing an arbitrary track.
+            .setPreferredAudioLanguages()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !prefs.subtitlesEnabled)
+
+        if (prefs.subtitlesEnabled && prefs.preferredSubtitleLanguage.isNotBlank()) {
+            builder.setPreferredTextLanguage(prefs.preferredSubtitleLanguage.trim())
+        } else {
+            builder.setPreferredTextLanguages()
+        }
+        return builder.build()
+    }
+
     fun extractTracks(tracks: Tracks, trackType: Int): List<TrackInfo> {
         val result = mutableListOf<TrackInfo>()
         tracks.groups.forEachIndexed { groupIndex, group ->
@@ -185,12 +233,22 @@ object PlayerMediaHelper {
                 if (!group.isTrackSupported(i)) continue
                 val format = group.getTrackFormat(i)
                 val lang = format.language?.takeIf { it.isNotBlank() && it != "und" }
-                val baseLabel = format.label?.takeIf { it.isNotBlank() }
-                    ?: lang?.uppercase()
-                    ?: if (trackType == C.TRACK_TYPE_AUDIO) "صوت ${result.size + 1}" else "ترجمة ${result.size + 1}"
+                val readableLang = formatReadableLanguage(lang)
+                val rawLabel = format.label?.trim()?.takeIf { it.isNotBlank() }
+                val baseLabel = when {
+                    rawLabel != null && readableLang != null &&
+                        !rawLabel.contains(readableLang, ignoreCase = true) &&
+                        !rawLabel.equals(lang, ignoreCase = true) ->
+                        "$rawLabel ($readableLang)"
+                    rawLabel != null -> rawLabel
+                    readableLang != null -> readableLang
+                    else -> if (trackType == C.TRACK_TYPE_AUDIO) "صوت ${result.size + 1}" else "ترجمة ${result.size + 1}"
+                }
                 val channelInfo = if (trackType == C.TRACK_TYPE_AUDIO && format.channelCount > 0) {
                     " (${format.channelCount} قناة)"
                 } else ""
+                val isDefault = (format.selectionFlags and C.SELECTION_FLAG_DEFAULT) != 0
+                val isForced = (format.selectionFlags and C.SELECTION_FLAG_FORCED) != 0
                 result.add(
                     TrackInfo(
                         groupIndex = groupIndex,
@@ -200,6 +258,8 @@ object PlayerMediaHelper {
                         isSelected = group.isTrackSelected(i),
                         bitrate = format.bitrate,
                         height = format.height,
+                        isDefault = isDefault,
+                        isForced = isForced,
                     )
                 )
             }

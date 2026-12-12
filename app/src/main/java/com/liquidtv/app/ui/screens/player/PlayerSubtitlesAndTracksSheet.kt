@@ -298,6 +298,7 @@ private fun TracksTabContent(
             items(uiState.audioTracks, key = { "a_${it.groupIndex}_${it.trackIndex}" }) { track ->
                 SheetOptionRow(
                     label = track.label,
+                    badge = if (track.isDefault) "افتراضي" else null,
                     selected = track.isSelected,
                     onClick = { onSelectAudio(track) },
                 )
@@ -322,8 +323,15 @@ private fun TracksTabContent(
             }
         } else {
             items(uiState.subtitleTracks, key = { "s_${it.groupIndex}_${it.trackIndex}" }) { track ->
+                val badge = when {
+                    track.isForced && track.isDefault -> "افتراضي • إجباري"
+                    track.isForced -> "إجباري"
+                    track.isDefault -> "افتراضي"
+                    else -> null
+                }
                 SheetOptionRow(
                     label = track.label,
+                    badge = badge,
                     selected = !uiState.externalSubtitlesEnabled && track.isSelected,
                     onClick = { onSelectSubtitle(track) },
                 )
@@ -839,6 +847,7 @@ private fun SheetOptionRow(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    badge: String? = null,
 ) {
     val colors = AppTheme.colors
     PlayerCompactOptionCard(
@@ -858,6 +867,22 @@ private fun SheetOptionRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
+        if (!badge.isNullOrBlank()) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(colors.accent.copy(alpha = 0.18f))
+                    .border(1.dp, colors.accent.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            ) {
+                Text(
+                    text = badge,
+                    style = LiquidTypography.LabelSmall.copy(fontSize = 10.sp),
+                    color = colors.accentText,
+                    maxLines = 1,
+                )
+            }
+        }
         if (selected) {
             Icon(
                 Icons.Filled.Check,

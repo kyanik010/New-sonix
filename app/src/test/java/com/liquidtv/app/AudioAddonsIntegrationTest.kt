@@ -291,19 +291,22 @@ class AudioAddonsIntegrationTest {
         assertFalse(outcome3.fromCache)
         assertEquals(2, catalogRequests.get())
 
-        // Direct verified audio sources (Clean / Play3) rank ahead of NoFreeze even when notWebReady=true
+        // Only Clean and NoFreeze are permitted; Play3/V2/Proxy are strictly blocked, and Clean ranks ahead of NoFreeze even when notWebReady=true
         val resolved = audioAddonRepo.resolveStreamForChannel(outcome1.channels.first()).getOrThrow()
         assertFalse(resolved.streamUrl.contains("/live/manifest.m3u8"))
-        assertTrue(resolved.activeSourceLabel in setOf("Clean", "Play3"))
+        assertEquals("Clean", resolved.activeSourceLabel)
         assertEquals("VAVOO/2.6", resolved.httpHeaders["User-Agent"])
+        assertEquals(1, resolved.fallbackCandidates.size)
         assertTrue(resolved.fallbackCandidates.any { it.url.contains("/live/manifest.m3u8") })
+        assertFalse(resolved.fallbackCandidates.any { it.url.contains("/live2/play3/") })
 
-        // Media3 candidate builder preserves ALL ADDON candidates without duplicate autoSniff entries and avoids fake .ts swaps
+        // Media3 candidate builder preserves ONLY allowed ADDON candidates (Clean + NoFreeze) without duplicate autoSniff entries
         val media3Controller = Media3ExternalAudioController(context, OkHttpClient())
         val media3Candidates = media3Controller.buildAudioCandidatesForTesting(resolved)
-        assertEquals(3, media3Candidates.size)
+        assertEquals(2, media3Candidates.size)
+        assertEquals(listOf("Clean", "NoFreeze"), media3Candidates.map { it.sourceLabel })
         assertEquals(media3Candidates.map { it.url }.distinct().size, media3Candidates.size)
-        assertTrue(media3Candidates.any { it.url.contains("/live2/play3/") })
+        assertFalse(media3Candidates.any { it.url.contains("/live2/play3/") })
         assertFalse(media3Candidates.any { it.url.contains("/live/manifest.ts") })
     }
 
@@ -535,7 +538,7 @@ class AudioAddonsIntegrationTest {
     }
 
     @Test
-    fun `OkHttpAddonStreamProbe rejects HTTP 200 HTML and video-only streams, selects Play3 when others fail, and skips broken proxy`() = runTest {
+    fun `OkHttpAddonStreamProbe rejects HTTP 200 HTML and video-only streams, selects NoFreeze when Clean fails, and filters out Play3 V2 Proxy`() = runTest {
         val baseUrl = server.url("/").toString().trimEnd('/')
         val validTs = buildTestMpegTsPacketPair(includeAudio = true)
         val videoOnlyTs = buildTestMpegTsPacketPair(includeAudio = false)
@@ -545,14 +548,11 @@ class AudioAddonsIntegrationTest {
                 val path = request.path.orEmpty()
                 return when {
                     path == "/proxy/dead.m3u8" -> MockResponse().setResponseCode(502).setBody("Bad Gateway")
-                    path == "/nofreeze/html.m3u8" -> MockResponse().setResponseCode(200)
-                        .setHeader("Content-Type", "text/html")
-                        .setBody("<html><body>Blocked</body></html>")
                     path == "/clean/video_only.m3u8" -> MockResponse().setResponseCode(200)
                         .setBody("#EXTM3U\n#EXTINF:4.0,\n$baseUrl/seg/video_only.ts\n")
                     path == "/seg/video_only.ts" -> MockResponse().setResponseCode(200)
                         .setBody(okio.Buffer().write(videoOnlyTs))
-                    path == "/live2/play3/working.m3u8" -> {
+                    path == "/live/manifest.m3u8" -> {
                         if (request.getHeader("User-Agent") == "VAVOO/2.6" &&
                             request.getHeader("Referer") == "https://vavoo.to/"
                         ) {
@@ -564,6 +564,8 @@ class AudioAddonsIntegrationTest {
                     }
                     path == "/seg/valid_audio.ts" -> MockResponse().setResponseCode(200)
                         .setBody(okio.Buffer().write(validTs))
+                    path == "/live2/play3/working.m3u8" -> MockResponse().setResponseCode(200)
+                        .setBody("#EXTM3U\n#EXTINF:4.0,\n$baseUrl/seg/valid_audio.ts\n")
                     else -> MockResponse().setResponseCode(404)
                 }
             }
@@ -576,30 +578,28 @@ class AudioAddonsIntegrationTest {
         )
         val items = listOf(
             StremioStreamItem(name = "Proxy", title = "[P] (Proxy)", url = "$baseUrl/proxy/dead.m3u8"),
-            StremioStreamItem(name = "NoFreeze", title = "[⚡] (No-Freeze)", url = "$baseUrl/nofreeze/html.m3u8"),
+            StremioStreamItem(name = "Vavoo", title = "[🏠] (Clean)", url = "$baseUrl/clean/video_only.m3u8", notWebReady = true),
             StremioStreamItem(
-                name = "Vavoo",
-                title = "[🏠] (Clean)",
-                url = "$baseUrl/clean/video_only.m3u8",
+                name = "NoFreeze",
+                title = "[⚡] (No-Freeze)",
+                url = "$baseUrl/live/manifest.m3u8",
                 notWebReady = true,
-                headers = mapOf("User-Agent" to "VAVOO/2.6"),
+                headers = mapOf("User-Agent" to "VAVOO/2.6", "Referer" to "https://vavoo.to/"),
             ),
             StremioStreamItem(
                 name = "Vavoo",
                 title = "[🏠] (Play3)",
                 url = "$baseUrl/live2/play3/working.m3u8",
                 notWebReady = true,
-                headers = mapOf("User-Agent" to "VAVOO/2.6", "Referer" to "https://vavoo.to/"),
             ),
         )
 
         val outcome = probe.evaluateAndOrder(items)
         val winner = outcome.orderedResults.first()
-        assertEquals("Play3", winner.kind.label)
+        assertEquals("NoFreeze", winner.kind.label)
         assertEquals(AddonStreamProbeVerdict.VERIFIED_AUDIO, winner.verdict)
         assertTrue(outcome.orderedResults.any { it.kind.label == "Clean" && it.verdict == AddonStreamProbeVerdict.NO_AUDIO_TRACK })
-        assertTrue(outcome.orderedResults.any { it.kind.label == "NoFreeze" && it.verdict == AddonStreamProbeVerdict.INVALID_MANIFEST })
-        assertTrue(outcome.orderedResults.any { it.kind.label == "Proxy" && it.verdict == AddonStreamProbeVerdict.HTTP_ERROR && it.httpCode == 502 })
+        assertTrue(outcome.orderedResults.none { it.kind.label in setOf("Play3", "V2", "Proxy", "Direct") })
         assertEquals(null, outcome.failureMessageAr)
     }
 
@@ -622,12 +622,12 @@ class AudioAddonsIntegrationTest {
                             )
                         } else {
                             MockResponse().setResponseCode(200).setBody(
-                                """{"streams":[{"name":"Vavoo","title":"(Play3)","url":"$baseUrl/ok/play3.m3u8","behaviorHints":{"notWebReady":true,"proxyHeaders":{"request":{"User-Agent":"VAVOO/2.6"}}}}]}""",
+                                """{"streams":[{"name":"NoFreeze","title":"(No-Freeze)","url":"$baseUrl/ok/nofreeze.m3u8","behaviorHints":{"notWebReady":true,"proxyHeaders":{"request":{"User-Agent":"VAVOO/2.6"}}}}]}""",
                             )
                         }
                     }
                     path == "/dead/403.m3u8" -> MockResponse().setResponseCode(403)
-                    path == "/ok/play3.m3u8" -> MockResponse().setResponseCode(200).setBody("#EXTM3U\n#EXTINF:4.0,\n$baseUrl/seg/ok.ts\n")
+                    path == "/ok/nofreeze.m3u8" -> MockResponse().setResponseCode(200).setBody("#EXTM3U\n#EXTINF:4.0,\n$baseUrl/seg/ok.ts\n")
                     path == "/seg/ok.ts" -> MockResponse().setResponseCode(200).setBody(okio.Buffer().write(validTs))
                     else -> MockResponse().setResponseCode(404)
                 }
@@ -693,7 +693,7 @@ class AudioAddonsIntegrationTest {
         serveWorkingAfterRefresh = true
         val okRes1 = repo.resolveStreamForChannel(ch, forceRefresh = true)
         assertTrue(okRes1.isSuccess)
-        assertEquals("Play3", okRes1.getOrThrow().activeSourceLabel)
+        assertEquals("NoFreeze", okRes1.getOrThrow().activeSourceLabel)
         assertEquals(2, streamHits.get())
 
         // Subsequent non-forced call within 25s reuses cached stream
@@ -708,7 +708,7 @@ class AudioAddonsIntegrationTest {
     }
 
     @Test
-    fun `Media3ExternalAudioController keeps all 5 ADDON candidates without duplicate autoSniff entries including Play3`() {
+    fun `Media3ExternalAudioController filters ADDON candidates strictly to Clean and NoFreeze without duplicate autoSniff entries`() {
         val controller = Media3ExternalAudioController(context, OkHttpClient())
         val addonCh = ExternalAudioChannel(
             id = "addon:1",
@@ -722,22 +722,22 @@ class AudioAddonsIntegrationTest {
             httpHeaders = mapOf("User-Agent" to "VAVOO/2.6"),
             activeSourceLabel = "Clean",
             fallbackCandidates = listOf(
-                ExternalAudioStreamCandidate("https://edge2.example/v2.m3u8", mapOf("User-Agent" to "VAVOO/2.6"), "m3u8", "V2"),
+                ExternalAudioStreamCandidate("https://edge2.example/v2/stream.m3u8", mapOf("User-Agent" to "VAVOO/2.6"), "m3u8", "V2"),
                 ExternalAudioStreamCandidate("https://edge3.example/live2/play3/999", mapOf("User-Agent" to "VAVOO/2.6", "Referer" to "https://vavoo.to/"), "m3u8", "Play3"),
-                ExternalAudioStreamCandidate("https://addon.example/live/manifest.m3u8?url=1", emptyMap(), "m3u8", "NoFreeze"),
+                ExternalAudioStreamCandidate("https://addon.example/live/manifest.m3u8?url=1", mapOf("Referer" to "https://vavoo.to/"), "m3u8", "NoFreeze"),
                 ExternalAudioStreamCandidate("https://addon.example/proxy/1.m3u8", emptyMap(), "m3u8", "Proxy"),
             ),
         )
 
         val candidates = controller.buildAudioCandidatesForTesting(addonCh)
-        assertEquals(5, candidates.size)
-        assertEquals(listOf("Clean", "V2", "Play3", "NoFreeze", "Proxy"), candidates.map { it.sourceLabel })
+        assertEquals(2, candidates.size)
+        assertEquals(listOf("Clean", "NoFreeze"), candidates.map { it.sourceLabel })
         assertTrue(candidates.none { it.forceAutoSniff })
-        assertEquals("https://vavoo.to/", candidates[2].customHeaders["Referer"])
+        assertEquals("https://vavoo.to/", candidates[1].customHeaders["Referer"])
     }
 
     @Test
-    fun `Media3ExternalAudioController renews expired ADDON stream once, stops on identical dead URLs, and cancels cleanly on channel switch`() = runBlocking {
+    fun `Media3ExternalAudioController renews expired ADDON stream once to allowed source, stops on identical dead URLs, and cancels cleanly on channel switch`() = runBlocking {
         val controller = Media3ExternalAudioController(context, OkHttpClient())
         val refreshCalls = AtomicInteger(0)
         var returnIdentical = false
@@ -748,8 +748,8 @@ class AudioAddonsIntegrationTest {
             } else {
                 Result.success(
                     ch.copy(
-                        streamUrl = "https://renewed$callNum.example/hls/index.m3u8",
-                        activeSourceLabel = "Play3",
+                        streamUrl = "https://renewed$callNum.example/live/manifest.m3u8",
+                        activeSourceLabel = "NoFreeze",
                     ),
                 )
             }
@@ -778,7 +778,7 @@ class AudioAddonsIntegrationTest {
         )
         Shadows.shadowOf(Looper.getMainLooper()).idle()
 
-        // 1) Simulate permanent HTTP 403 on expired URL -> triggers addon stream renewal to Play3
+        // 1) Simulate permanent HTTP 403 on expired URL -> triggers addon stream renewal to NoFreeze
         controller.simulateErrorForTesting(
             message = "HTTP 403",
             isPermanent = true,
@@ -786,14 +786,14 @@ class AudioAddonsIntegrationTest {
             failureCategory = AudioFailureCategory.HTTP_401_403,
         )
         val renewDeadline = System.currentTimeMillis() + 5_000L
-        while ((refreshCalls.get() == 0 || controller.engineState.value.activeSourceLabel != "Play3") &&
+        while ((refreshCalls.get() == 0 || controller.engineState.value.activeSourceLabel != "NoFreeze") &&
             System.currentTimeMillis() < renewDeadline
         ) {
             kotlinx.coroutines.delay(20L)
             Shadows.shadowOf(Looper.getMainLooper()).idle()
         }
         assertEquals(1, refreshCalls.get())
-        assertEquals("Play3", controller.engineState.value.activeSourceLabel)
+        assertEquals("NoFreeze", controller.engineState.value.activeSourceLabel)
 
         // 2) If renewed URL also fails permanently and refresher returns identical dead URL -> stops cleanly at ERROR without loop
         returnIdentical = true

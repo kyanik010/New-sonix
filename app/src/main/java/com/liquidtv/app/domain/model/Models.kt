@@ -192,6 +192,8 @@ data class TrackInfo(
     val isSelected: Boolean,
     val bitrate: Int = -1,
     val height: Int = -1,
+    val isDefault: Boolean = false,
+    val isForced: Boolean = false,
 )
 
 data class ChannelFilter(

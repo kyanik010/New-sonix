@@ -36,6 +36,7 @@ import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.mp3.Mp3Extractor
 import androidx.media3.extractor.ts.AdtsExtractor
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
+import com.liquidtv.app.data.audio.AddonAudioSourcePolicy
 import com.liquidtv.app.data.audio.AudioHttpHeaderPolicy
 import com.liquidtv.app.data.audio.AudioNetworkSecurityValidator
 import com.liquidtv.app.di.NetworkModule
@@ -233,7 +234,12 @@ class Media3ExternalAudioController internal constructor(
             val current = activeChannel ?: return@runOnMain
             if (current.id != refinedChannel.id || pcmVerified) return@runOnMain
             if (audioCandidates.isEmpty()) return@runOnMain
-            val rebuilt = buildAudioCandidates(refinedChannel)
+            val safeRefined = if (refinedChannel.sourceType == ExternalAudioSourceType.ADDON) {
+                AddonAudioSourcePolicy.filterAllowedChannel(refinedChannel) ?: return@runOnMain
+            } else {
+                refinedChannel
+            }
+            val rebuilt = buildAudioCandidates(safeRefined)
             if (rebuilt.isEmpty()) return@runOnMain
             val preservedPrefix = audioCandidates.take((candidateIndex + 1).coerceAtMost(audioCandidates.size))
             val excludedKeys = HashSet<String>(permanentlyFailedCandidateKeys)
@@ -254,9 +260,9 @@ class Media3ExternalAudioController internal constructor(
                 ) !in excludedKeys
             }
             audioCandidates = (preservedPrefix + refinedTail).take(MAX_AUDIO_CANDIDATES).toMutableList()
-            activeChannel = refinedChannel
+            activeChannel = safeRefined
             logDiagnostic(
-                "pending_candidates_refined channelId=${refinedChannel.id}, activeIdx=$candidateIndex, " +
+                "pending_candidates_refined channelId=${safeRefined.id}, activeIdx=$candidateIndex, " +
                     "total=${audioCandidates.size}",
             )
         }
@@ -284,7 +290,20 @@ class Media3ExternalAudioController internal constructor(
             cancelAllRunnables()
             stopCurrentSourceInternal()
 
-            this.activeChannel = channel
+            val effectiveChannel = if (channel.sourceType == ExternalAudioSourceType.ADDON) {
+                AddonAudioSourcePolicy.filterAllowedChannel(channel)
+            } else {
+                channel
+            }
+            if (effectiveChannel == null) {
+                this.activeChannel = channel
+                this.audioCandidates = mutableListOf()
+                this.candidateIndex = 0
+                failPermanently(activeGen, AddonAudioSourcePolicy.NO_ALLOWED_SOURCES_ERROR_AR)
+                return@runOnMain
+            }
+
+            this.activeChannel = effectiveChannel
             this.isVideoLive = isVideoLive
             this.lastKnownVideoPosMs = initialVideoPositionMs.coerceAtLeast(0L)
             this.desiredOffsetMs = ExternalAudioSyncPolicy.clampOffsetMs(initialOffsetMs)
@@ -300,7 +319,7 @@ class Media3ExternalAudioController internal constructor(
             this.pcmActiveStartedRealtimeMs = 0L
             this.liveEndedRefreshCount = 0
             this.liveEndedWindowStartMs = 0L
-            this.audioCandidates = buildAudioCandidates(channel)
+            this.audioCandidates = buildAudioCandidates(effectiveChannel)
             this.candidateIndex = 0
             this.uaFallbackAdded = false
             this.addonRenewalCount = 0
@@ -309,11 +328,16 @@ class Media3ExternalAudioController internal constructor(
             this.activeCandidateOriginUrl = ""
             this.scopedCookieJar.clear()
 
+            if (effectiveChannel.sourceType == ExternalAudioSourceType.ADDON && this.audioCandidates.isEmpty()) {
+                failPermanently(activeGen, AddonAudioSourcePolicy.NO_ALLOWED_SOURCES_ERROR_AR)
+                return@runOnMain
+            }
+
             _engineState.value = ExternalAudioEngineState(
-                channelId = channel.id,
+                channelId = effectiveChannel.id,
                 status = ExternalAudioStatus.CONNECTING,
                 isPcmVerified = false,
-                statusMessage = "جارٍ الاتصال بـ ${channel.name}...",
+                statusMessage = "جارٍ الاتصال بـ ${effectiveChannel.name}...",
                 errorMessage = null,
                 retryAttempt = 0,
                 maxRetries = ExternalAudioSyncPolicy.MAX_RETRY_ATTEMPTS,
@@ -978,13 +1002,22 @@ class Media3ExternalAudioController internal constructor(
         try {
             val audioPlayer = ensurePlayer()
             installPlayerListeners(audioPlayer, activeGen, channel)
-            val candidate = currentCandidate()
-                ?: AudioStreamCandidate(
-                    url = channel.streamUrl,
-                    explicitExtension = channel.containerExtension,
-                    customHeaders = channel.httpHeaders,
-                    sourceLabel = channel.activeSourceLabel,
-                )
+            val candidate = if (channel.sourceType == ExternalAudioSourceType.ADDON) {
+                currentCandidate()?.takeIf {
+                    AddonAudioSourcePolicy.isAllowedCandidateUrlAndLabel(it.url, it.sourceLabel)
+                } ?: run {
+                    failPermanently(activeGen, AddonAudioSourcePolicy.NO_ALLOWED_SOURCES_ERROR_AR)
+                    return
+                }
+            } else {
+                currentCandidate()
+                    ?: AudioStreamCandidate(
+                        url = channel.streamUrl,
+                        explicitExtension = channel.containerExtension,
+                        customHeaders = channel.httpHeaders,
+                        sourceLabel = channel.activeSourceLabel,
+                    )
+            }
             scopedCookieJar.clear()
             activeCandidateOriginUrl = candidate.url
             activeAudioHeaders = AudioHttpHeaderPolicy.normalizeHeaders(
@@ -1070,14 +1103,17 @@ class Media3ExternalAudioController internal constructor(
         val extHint = channel.containerExtension.takeIf { it.isNotBlank() }
 
         if (channel.sourceType == ExternalAudioSourceType.ADDON) {
-            addCandidate(
-                url = cleanUrl,
-                ext = extHint,
-                autoSniff = false,
-                headers = channel.httpHeaders,
-                sourceLabel = channel.activeSourceLabel,
-            )
+            if (AddonAudioSourcePolicy.isAllowedCandidateUrlAndLabel(cleanUrl, channel.activeSourceLabel)) {
+                addCandidate(
+                    url = cleanUrl,
+                    ext = extHint,
+                    autoSniff = false,
+                    headers = channel.httpHeaders,
+                    sourceLabel = channel.activeSourceLabel,
+                )
+            }
             for (fallback in channel.fallbackCandidates) {
+                if (!AddonAudioSourcePolicy.isAllowedCandidate(fallback)) continue
                 val fExt = fallback.containerExtension.takeIf { it.isNotBlank() }
                 addCandidate(
                     url = fallback.url,
@@ -1367,7 +1403,8 @@ class Media3ExternalAudioController internal constructor(
                 val renewResult = runCatching { refresher.invoke(channel) }.getOrElse { Result.failure(it) }
                 runOnMain {
                     if (!isCurrentGeneration(activeGen)) return@runOnMain
-                    val renewed = renewResult.getOrNull()
+                    val rawRenewed = renewResult.getOrNull()
+                    val renewed = rawRenewed?.let { AddonAudioSourcePolicy.filterAllowedChannel(it) }
                     if (renewed != null) {
                         val rebuilt = buildAudioCandidates(renewed)
                         val freshIdx = rebuilt.indexOfFirst { cand ->
@@ -1398,7 +1435,8 @@ class Media3ExternalAudioController internal constructor(
                             return@runOnMain
                         }
                     }
-                    val finalErr = renewResult.exceptionOrNull()?.message ?: message
+                    val finalErr = renewResult.exceptionOrNull()?.message
+                        ?: if (rawRenewed != null && renewed == null) AddonAudioSourcePolicy.NO_ALLOWED_SOURCES_ERROR_AR else message
                     failPermanently(activeGen, finalErr, failureCategory)
                 }
             }

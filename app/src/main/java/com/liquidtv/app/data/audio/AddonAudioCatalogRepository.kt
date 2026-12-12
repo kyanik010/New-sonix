@@ -96,6 +96,7 @@ class DefaultAddonAudioCatalogRepository(
     private data class StreamCacheEntry(
         val fetchedAtMs: Long,
         val candidates: List<ExternalAudioStreamCandidate>,
+        val policyVersion: Int = AddonAudioSourcePolicy.POLICY_VERSION,
     )
 
     private val loadMutex = Mutex()
@@ -269,17 +270,27 @@ class DefaultAddonAudioCatalogRepository(
         val cacheKey = "${addon.id}:$itemId"
         if (!forceRefresh) {
             val cached = streamCache[cacheKey]
-            if (cached != null && (clockMs() - cached.fetchedAtMs) <= STREAM_CACHE_TTL_MS && cached.candidates.isNotEmpty()) {
-                val primary = cached.candidates.first()
+            val validCachedCandidates = if (cached != null &&
+                cached.policyVersion == AddonAudioSourcePolicy.POLICY_VERSION &&
+                (clockMs() - cached.fetchedAtMs) <= STREAM_CACHE_TTL_MS
+            ) {
+                AddonAudioSourcePolicy.filterAllowedCandidates(cached.candidates)
+            } else {
+                emptyList()
+            }
+            if (validCachedCandidates.isNotEmpty()) {
+                val primary = validCachedCandidates.first()
                 return Result.success(
                     channel.copy(
                         streamUrl = primary.url,
                         containerExtension = primary.containerExtension,
                         httpHeaders = primary.httpHeaders,
-                        fallbackCandidates = cached.candidates.drop(1),
+                        fallbackCandidates = validCachedCandidates.drop(1),
                         activeSourceLabel = primary.sourceLabel,
                     ),
                 )
+            } else if (cached != null && cached.policyVersion != AddonAudioSourcePolicy.POLICY_VERSION) {
+                streamCache.remove(cacheKey)
             }
         } else {
             streamCache.remove(cacheKey)
@@ -297,16 +308,22 @@ class DefaultAddonAudioCatalogRepository(
                 return Result.failure(IllegalStateException("لا توجد مسارات بث متاحة لقناة ${channel.name} في الإضافة."))
             }
 
-            // Immediately build statically ranked candidates (0ms probe delay) and NEVER drop any candidate.
-            val initialEval = NoOpAddonStreamProbe.evaluateAndOrder(rawStreams)
+            val allowedStreams = AddonAudioSourcePolicy.filterAllowedStreamItems(rawStreams)
+            if (allowedStreams.isEmpty()) {
+                return Result.failure(IllegalStateException(AddonAudioSourcePolicy.NO_ALLOWED_SOURCES_ERROR_AR))
+            }
+
+            // Immediately build statically ranked candidates (0ms probe delay) from CLEAN/NO_FREEZE only.
+            val initialEval = NoOpAddonStreamProbe.evaluateAndOrder(allowedStreams)
             val initialCandidates = buildCandidatesFromProbeResults(initialEval.orderedResults)
             if (initialCandidates.isEmpty()) {
-                return Result.failure(IllegalStateException("لم تُعد الإضافة روابط بث صالحة لقناة ${channel.name}."))
+                return Result.failure(IllegalStateException(AddonAudioSourcePolicy.NO_ALLOWED_SOURCES_ERROR_AR))
             }
 
             streamCache[cacheKey] = StreamCacheEntry(
                 fetchedAtMs = startedMs,
                 candidates = initialCandidates,
+                policyVersion = AddonAudioSourcePolicy.POLICY_VERSION,
             )
 
             // Run probe asynchronously in background solely to refine candidate ordering and codec hints
@@ -315,7 +332,7 @@ class DefaultAddonAudioCatalogRepository(
                 cacheKey = cacheKey,
                 fetchedAtMs = startedMs,
                 channel = channel,
-                rawStreams = rawStreams,
+                rawStreams = allowedStreams,
             )
 
             val primary = initialCandidates.first()
@@ -348,14 +365,15 @@ class DefaultAddonAudioCatalogRepository(
         rawStreams: List<StremioStreamItem>,
     ) {
         if (addonStreamProbe === NoOpAddonStreamProbe) return
+        val allowedStreams = AddonAudioSourcePolicy.filterAllowedStreamItems(rawStreams)
+        if (allowedStreams.isEmpty()) return
         backgroundProbeJobs.remove(cacheKey)?.cancel()
         val job = probeScope.launch {
             val probeStartMs = clockMs()
-            val evaluation = runCatching { addonStreamProbe.evaluateAndOrder(rawStreams) }
+            val evaluation = runCatching { addonStreamProbe.evaluateAndOrder(allowedStreams) }
                 .getOrNull()
                 ?: return@launch
-            // Keep ALL ordered results (VERIFIED_AUDIO -> MANIFEST_OK_UNCONFIRMED/UNPROBED/TIMEOUT -> errors),
-            // never deleting or rejecting candidates based on probe verdicts.
+            // Keep ALL ordered CLEAN/NO_FREEZE results without introducing blocked sources.
             val refinedCandidates = buildCandidatesFromProbeResults(evaluation.orderedResults)
             if (refinedCandidates.isEmpty()) return@launch
 
@@ -369,7 +387,10 @@ class DefaultAddonAudioCatalogRepository(
 
             val current = streamCache[cacheKey]
             if (current != null && current.fetchedAtMs == fetchedAtMs) {
-                streamCache[cacheKey] = current.copy(candidates = refinedCandidates)
+                streamCache[cacheKey] = current.copy(
+                    candidates = refinedCandidates,
+                    policyVersion = AddonAudioSourcePolicy.POLICY_VERSION,
+                )
                 val primary = refinedCandidates.first()
                 _refinedStreamEvents.tryEmit(
                     channel.copy(
@@ -394,6 +415,7 @@ class DefaultAddonAudioCatalogRepository(
         val candidates = mutableListOf<ExternalAudioStreamCandidate>()
         val seenKeys = HashSet<String>()
         for (result in results) {
+            if (!AddonAudioSourcePolicy.isAllowedProbeResult(result)) continue
             val item = result.item
             val cleanUrl = item.url.trim()
             if (cleanUrl.isEmpty()) continue
@@ -401,12 +423,15 @@ class DefaultAddonAudioCatalogRepository(
             val dedupKey = "$cleanUrl|${cleanHeaders.entries.sortedBy { it.key.lowercase() }.joinToString("&") { "${it.key.lowercase()}=${it.value}" }}"
             if (!seenKeys.add(dedupKey)) continue
             val ext = inferStreamExtension(cleanUrl, result.detectedExtension)
-            candidates += ExternalAudioStreamCandidate(
+            val candidate = ExternalAudioStreamCandidate(
                 url = cleanUrl,
                 httpHeaders = cleanHeaders,
                 containerExtension = ext,
                 sourceLabel = result.kind.label,
             )
+            if (AddonAudioSourcePolicy.isAllowedCandidate(candidate)) {
+                candidates += candidate
+            }
         }
         return candidates
     }

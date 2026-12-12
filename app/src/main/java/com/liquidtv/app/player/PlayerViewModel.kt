@@ -84,6 +84,13 @@ data class PlayerUiState(
     val videoHeight: Int = 0,
     val allChannels: List<Channel> = emptyList(),
     val currentChannelIndex: Int = -1,
+    val channelDisplayNumber: Int? = null,
+    val showChannelGuide: Boolean = false,
+    val guideSelectedGroup: String? = null,
+    val guideFocusedChannelId: String? = null,
+    val guideScrollIndex: Int = 0,
+    val guideScrollOffset: Int = 0,
+    val guideFocusedEpg: ChannelEpgSummary = ChannelEpgSummary(),
     val nextEpisodeId: String? = null,
     val previousEpisodeId: String? = null,
     val externalSubtitleError: String? = null,
@@ -160,6 +167,7 @@ class PlayerViewModel @Inject constructor(
     private var subtitleSyncJob: Job? = null
     private var loadItemJob: Job? = null
     private var epgJob: Job? = null
+    private var guideEpgJob: Job? = null
     private var externalAudioCatalogJob: Job? = null
     private var addonAudioCatalogJob: Job? = null
     private var addonAudioSelectJob: Job? = null
@@ -463,12 +471,19 @@ class PlayerViewModel @Inject constructor(
     private fun observeChannelsAndPreferences() {
         viewModelScope.launch {
             channelRepository.getAllChannels().distinctUntilChanged().collect { channels ->
-                val currentId = _state.value.channel?.id
+                val currentChannel = _state.value.channel
+                val currentId = currentChannel?.id
                 val index = channels.indexOfFirst { it.id == currentId }
+                val resolvedIndex = if (index >= 0) index else _state.value.currentChannelIndex
                 _state.update {
                     it.copy(
                         allChannels = channels,
-                        currentChannelIndex = if (index >= 0) index else it.currentChannelIndex,
+                        currentChannelIndex = resolvedIndex,
+                        channelDisplayNumber = if (currentChannel?.mediaType == MediaType.LIVE) {
+                            resolveChannelDisplayNumber(currentChannel, resolvedIndex)
+                        } else {
+                            null
+                        },
                     )
                 }
             }
@@ -663,6 +678,9 @@ class PlayerViewModel @Inject constructor(
                             mediaType = MediaType.SERIES_EPISODE,
                             subtitleMetadata = subtitleMeta,
                             epgSummary = ChannelEpgSummary(),
+                            channelDisplayNumber = null,
+                            audioTracks = emptyList(),
+                            subtitleTracks = emptyList(),
                             isError = false,
                             isRetrying = false,
                             retryAttempt = 0,
@@ -677,6 +695,17 @@ class PlayerViewModel @Inject constructor(
                     channelRepository.recordEpisodeWatch(episode.id, episode.resumePositionMs, (episode.durationSec ?: 0) * 1000L)
                 }
                 MediaType.LIVE, MediaType.MOVIE -> {
+                    // Clear stale EPG and track lists immediately before async lookup so old channel metadata never leaks.
+                    _state.update {
+                        it.copy(
+                            epgSummary = ChannelEpgSummary(),
+                            audioTracks = emptyList(),
+                            subtitleTracks = emptyList(),
+                            isBuffering = true,
+                            isError = false,
+                            errorMessage = null,
+                        )
+                    }
                     val channel = channelRepository.getChannelById(itemId)
                     if (channel == null) {
                         _state.update {
@@ -690,6 +719,11 @@ class PlayerViewModel @Inject constructor(
                     }
                     val allChannels = _state.value.allChannels
                     val index = allChannels.indexOfFirst { it.id == itemId }
+                    val displayNumber = if (channel.mediaType == MediaType.LIVE) {
+                        resolveChannelDisplayNumber(channel, index)
+                    } else {
+                        null
+                    }
                     val subtitleMeta = SubtitleMediaMetadata(
                         title = channel.name,
                         mediaType = channel.mediaType,
@@ -699,7 +733,11 @@ class PlayerViewModel @Inject constructor(
                             channel = channel,
                             mediaType = channel.mediaType,
                             subtitleMetadata = subtitleMeta,
+                            epgSummary = ChannelEpgSummary(),
                             currentChannelIndex = index,
+                            channelDisplayNumber = displayNumber,
+                            audioTracks = emptyList(),
+                            subtitleTracks = emptyList(),
                             isError = false,
                             isRetrying = false,
                             retryAttempt = 0,
@@ -744,14 +782,22 @@ class PlayerViewModel @Inject constructor(
     private fun observeEpgForChannel(channel: Channel) {
         epgJob?.cancel()
         epgJob = viewModelScope.launch {
+            var quickFinished = false
+            var quickWasEmpty = true
             launch {
-                val quickSummary = channelRepository.fetchShortEpgIfNeeded(channel)
-                if (quickSummary.current != null || quickSummary.next != null) {
+                val quickSummary = runCatching { channelRepository.fetchShortEpgIfNeeded(channel) }
+                    .getOrDefault(ChannelEpgSummary())
+                quickFinished = true
+                if (_state.value.channel?.id == channel.id &&
+                    (quickSummary.current != null || quickSummary.next != null)
+                ) {
+                    quickWasEmpty = false
                     _state.update { it.copy(epgSummary = quickSummary) }
                 }
             }
             channelRepository.observeChannelEpg(channel).collect { summary ->
-                if (summary.current != null || summary.next != null) {
+                if (_state.value.channel?.id != channel.id) return@collect
+                if (summary.current != null || summary.next != null || (quickFinished && quickWasEmpty)) {
                     _state.update { it.copy(epgSummary = summary) }
                 }
             }
@@ -791,6 +837,8 @@ class PlayerViewModel @Inject constructor(
         lastSubmittedUrl = candidate.url
         _state.update {
             it.copy(
+                audioTracks = emptyList(),
+                subtitleTracks = emptyList(),
                 hasRenderedFirstFrame = false,
                 hasSelectedVideoTrack = false,
                 hasVideoTracksInStream = false,
@@ -801,6 +849,7 @@ class PlayerViewModel @Inject constructor(
         val action = {
             val controller = activePlayer
             if (controller != null) {
+                applyDefaultTrackSelectionForChannel(controller)
                 val mediaItem = PlayerMediaHelper.buildMediaItem(
                     mediaId = channel.id,
                     title = channel.name,
@@ -1920,6 +1969,7 @@ class PlayerViewModel @Inject constructor(
     fun openTrackSheet() = _state.update {
         it.copy(
             showTrackSheet = true,
+            showChannelGuide = false,
             externalSubtitleError = null,
             externalAudio = it.externalAudio.copy(isSheetVisible = false),
         )
@@ -1928,6 +1978,122 @@ class PlayerViewModel @Inject constructor(
 
     fun showControls() = _state.update { it.copy(showControls = true) }
     fun hideControls() = _state.update { it.copy(showControls = false) }
+
+    fun openChannelGuide() {
+        val current = _state.value
+        if (current.mediaType != MediaType.LIVE || current.allChannels.isEmpty()) return
+        val initialFocusId = current.guideFocusedChannelId
+            ?.takeIf { id -> current.allChannels.any { it.id == id } }
+            ?: current.channel?.id
+            ?: current.allChannels.firstOrNull()?.id
+        val focusIndex = if (initialFocusId != null && current.guideSelectedGroup == null && current.guideScrollIndex == 0) {
+            current.allChannels.indexOfFirst { it.id == initialFocusId }.coerceAtLeast(0)
+        } else {
+            current.guideScrollIndex
+        }
+        _state.update {
+            it.copy(
+                showChannelGuide = true,
+                showControls = false,
+                showTrackSheet = false,
+                externalAudio = it.externalAudio.copy(isSheetVisible = false),
+                guideFocusedChannelId = initialFocusId,
+                guideScrollIndex = focusIndex,
+            )
+        }
+        initialFocusId?.let { id ->
+            current.allChannels.firstOrNull { it.id == id }?.let(::loadGuideFocusedEpg)
+        }
+    }
+
+    fun closeChannelGuide(scrollIndex: Int? = null, scrollOffset: Int? = null) {
+        guideEpgJob?.cancel()
+        _state.update {
+            it.copy(
+                showChannelGuide = false,
+                guideScrollIndex = scrollIndex ?: it.guideScrollIndex,
+                guideScrollOffset = scrollOffset ?: it.guideScrollOffset,
+            )
+        }
+    }
+
+    fun selectGuideGroup(group: String?) {
+        val channels = _state.value.allChannels
+        val matching = filterGuideChannels(channels, group)
+        val currentFocused = _state.value.guideFocusedChannelId
+        val nextFocus = currentFocused?.takeIf { id -> matching.any { it.id == id } }
+            ?: matching.firstOrNull()?.id
+        _state.update {
+            it.copy(
+                guideSelectedGroup = group,
+                guideScrollIndex = 0,
+                guideScrollOffset = 0,
+                guideFocusedChannelId = nextFocus,
+            )
+        }
+        nextFocus?.let { id -> matching.firstOrNull { it.id == id }?.let(::loadGuideFocusedEpg) }
+    }
+
+    fun setGuideFocusedChannel(channel: Channel) {
+        if (_state.value.guideFocusedChannelId == channel.id) return
+        _state.update { it.copy(guideFocusedChannelId = channel.id) }
+        loadGuideFocusedEpg(channel)
+    }
+
+    fun selectChannelFromGuide(
+        channel: Channel,
+        scrollIndex: Int? = null,
+        scrollOffset: Int? = null,
+    ) {
+        guideEpgJob?.cancel()
+        _state.update {
+            it.copy(
+                showChannelGuide = false,
+                showControls = true,
+                guideFocusedChannelId = channel.id,
+                guideScrollIndex = scrollIndex ?: it.guideScrollIndex,
+                guideScrollOffset = scrollOffset ?: it.guideScrollOffset,
+            )
+        }
+        loadItem(channel.id, MediaType.LIVE)
+    }
+
+    private fun loadGuideFocusedEpg(channel: Channel) {
+        guideEpgJob?.cancel()
+        guideEpgJob = viewModelScope.launch {
+            _state.update { it.copy(guideFocusedEpg = ChannelEpgSummary()) }
+            delay(100L)
+            val quick = runCatching { channelRepository.fetchShortEpgIfNeeded(channel) }
+                .getOrDefault(ChannelEpgSummary())
+            if (_state.value.guideFocusedChannelId == channel.id && (quick.current != null || quick.next != null)) {
+                _state.update { it.copy(guideFocusedEpg = quick) }
+            }
+            channelRepository.observeChannelEpg(channel).collect { summary ->
+                if (_state.value.guideFocusedChannelId == channel.id && (summary.current != null || summary.next != null)) {
+                    _state.update { it.copy(guideFocusedEpg = summary) }
+                }
+            }
+        }
+    }
+
+    private fun applyDefaultTrackSelectionForChannel(controller: Player) {
+        val currentParams = controller.trackSelectionParameters as androidx.media3.common.TrackSelectionParameters?
+            ?: return
+        val resetParams = PlayerMediaHelper.buildChannelResetTrackParameters(currentParams, currentPrefs)
+        if (currentParams != resetParams) {
+            controller.trackSelectionParameters = resetParams
+        }
+    }
+
+    private fun resolveChannelDisplayNumber(channel: Channel?, index: Int): Int? =
+        channel?.channelNumber?.takeIf { it > 0 } ?: if (index >= 0) (index + 1) else null
+
+    private fun filterGuideChannels(channels: List<Channel>, group: String?): List<Channel> =
+        when (group) {
+            null -> channels
+            GUIDE_GROUP_FAVORITES -> channels.filter { it.isFavorite }
+            else -> channels.filter { it.groupTitle == group }
+        }
 
     fun stopAndExit() {
         loadItemJob?.cancel()
@@ -2036,6 +2202,7 @@ class PlayerViewModel @Inject constructor(
         progressJob?.cancel()
         subtitleSyncJob?.cancel()
         epgJob?.cancel()
+        guideEpgJob?.cancel()
         externalAudioController.release()
         activePlayer?.volume = 1f
         activePlayer?.removeListener(playerListener)
@@ -2051,5 +2218,6 @@ class PlayerViewModel @Inject constructor(
         private const val MAX_PLAYBACK_CANDIDATES = 6
         private const val SURFACE_ATTACH_WAIT_MS = 250L
         private const val FALLBACK_IPTV_USER_AGENT = "VLC/3.0.20 LibVLC/3.0.20"
+        const val GUIDE_GROUP_FAVORITES = "__favorites__"
     }
 }

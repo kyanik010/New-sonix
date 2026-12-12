@@ -79,20 +79,50 @@ interface AddonStreamProbe {
 
     companion object {
         fun classifySourceKind(item: StremioStreamItem): AddonStreamSourceKind {
-            val n = item.name.lowercase(Locale.ROOT)
-            val t = item.title.lowercase(Locale.ROOT)
-            val u = item.url.lowercase(Locale.ROOT)
+            val n = item.name.trim().lowercase(Locale.ROOT)
+            val t = item.title.trim().lowercase(Locale.ROOT)
+            val u = item.url.trim().lowercase(Locale.ROOT)
             return when {
-                n == "proxy" || t.contains("(proxy)") || t.contains("[proxy]") || u.contains("/proxy/") ->
+                n == "proxy" ||
+                    n.contains("(proxy)") ||
+                    n.contains("[proxy]") ||
+                    t.contains("(proxy)") ||
+                    t.contains("[proxy]") ||
+                    u.contains("/proxy/") ->
                     AddonStreamSourceKind.PROXY
-                n == "nofreeze" || t.contains("no-freeze") || u.contains("/live/manifest.m3u8") ->
-                    AddonStreamSourceKind.NO_FREEZE
-                t.contains("(clean)") || (n == "vavoo" && u.contains("/hls/")) ->
-                    AddonStreamSourceKind.CLEAN
-                t.contains("(v2)") ->
+                n == "v2" ||
+                    n.contains("(v2)") ||
+                    n.contains("[v2]") ||
+                    t.contains("(v2)") ||
+                    t.contains("[v2]") ||
+                    t.contains("al yawm (v2)") ||
+                    u.contains("/v2/") ->
                     AddonStreamSourceKind.V2
-                t.contains("(play3)") || u.contains("/live2/play3/") ->
+                n == "play3" ||
+                    n.contains("(play3)") ||
+                    n.contains("[play3]") ||
+                    t.contains("(play3)") ||
+                    t.contains("[play3]") ||
+                    t.contains("al yawm (play3)") ||
+                    u.contains("/live2/play3/") ||
+                    u.contains("/play3/") ->
                     AddonStreamSourceKind.PLAY3
+                n == "nofreeze" ||
+                    n == "no-freeze" ||
+                    n == "no freeze" ||
+                    n.contains("(nofreeze)") ||
+                    n.contains("no-freeze") ||
+                    t.contains("no-freeze") ||
+                    t.contains("(nofreeze)") ||
+                    t.contains("[nofreeze]") ||
+                    t.contains("nofreeze") ||
+                    u.contains("/live/manifest.m3u8") ->
+                    AddonStreamSourceKind.NO_FREEZE
+                n == "clean" ||
+                    t.contains("(clean)") ||
+                    t.contains("[clean]") ||
+                    (n == "vavoo" && u.contains("/hls/")) ->
+                    AddonStreamSourceKind.CLEAN
                 else -> AddonStreamSourceKind.OTHER
             }
         }
@@ -114,7 +144,15 @@ interface AddonStreamProbe {
  */
 object NoOpAddonStreamProbe : AddonStreamProbe {
     override suspend fun evaluateAndOrder(items: List<StremioStreamItem>): AddonStreamEvaluationOutcome {
-        val results = items.map { item ->
+        val allowedItems = AddonAudioSourcePolicy.filterAllowedStreamItems(items)
+        if (allowedItems.isEmpty()) {
+            return AddonStreamEvaluationOutcome(
+                orderedResults = emptyList(),
+                failureMessageAr = AddonAudioSourcePolicy.NO_ALLOWED_SOURCES_ERROR_AR,
+                diagnosticSummary = "probe=noop;allowed=0",
+            )
+        }
+        val results = allowedItems.map { item ->
             val kind = AddonStreamProbe.classifySourceKind(item)
             AddonStreamProbeResult(
                 item = item,
@@ -174,11 +212,17 @@ class OkHttpAddonStreamProbe internal constructor(
             .build()
 
     override suspend fun evaluateAndOrder(items: List<StremioStreamItem>): AddonStreamEvaluationOutcome {
-        if (items.isEmpty()) {
-            return AddonStreamEvaluationOutcome(emptyList(), "لا توجد مسارات بث متاحة")
+        val allowedItems = AddonAudioSourcePolicy.filterAllowedStreamItems(items)
+        if (allowedItems.isEmpty()) {
+            val msg = if (items.isEmpty()) {
+                "لا توجد مسارات بث متاحة"
+            } else {
+                AddonAudioSourcePolicy.NO_ALLOWED_SOURCES_ERROR_AR
+            }
+            return AddonStreamEvaluationOutcome(emptyList(), msg, diagnosticSummary = "allowed=0")
         }
 
-        val initial = items.map { item ->
+        val initial = allowedItems.map { item ->
             AddonStreamProbeResult(
                 item = item,
                 kind = AddonStreamProbe.classifySourceKind(item),
@@ -189,7 +233,7 @@ class OkHttpAddonStreamProbe internal constructor(
         }.toMutableList()
 
         coroutineScope {
-            val jobs = items.mapIndexed { idx, item ->
+            val jobs = allowedItems.mapIndexed { idx, item ->
                 async {
                     idx to runCatching { probeSingle(item) }.getOrElse { err ->
                         if (err is CancellationException) throw err
@@ -213,7 +257,7 @@ class OkHttpAddonStreamProbe internal constructor(
             withTimeoutOrNull(probeBudgetMs) {
                 var remaining = jobs.toMutableList()
                 var directAudioReadyAtMs: Long? = null
-                val directTotal = items.count { !AddonStreamProbe.classifySourceKind(it).isProxy }
+                val directTotal = allowedItems.count { !AddonStreamProbe.classifySourceKind(it).isProxy }
                 var directCompleted = 0
 
                 while (remaining.isNotEmpty()) {

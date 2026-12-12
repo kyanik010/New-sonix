@@ -119,9 +119,9 @@ class AudioAddonsAuthAndHlsIntegrationTest {
                               }
                             },
                             {
-                              "name": "Vavoo",
-                              "title": "[▶️] BEIN SPORTS 1 HD (Play3)",
-                              "url": "$baseA/play3/direct",
+                              "name": "NoFreeze",
+                              "title": "[⚡] BEIN SPORTS 1 HD (No-Freeze)",
+                              "url": "$baseA/live/manifest.m3u8",
                               "behaviorHints": {
                                 "isLive": true,
                                 "notWebReady": true,
@@ -157,7 +157,7 @@ class AudioAddonsAuthAndHlsIntegrationTest {
                             MockResponse().setResponseCode(401)
                         }
                     }
-                    path == "/play3/direct" -> MockResponse().setResponseCode(200)
+                    path == "/live/manifest.m3u8" -> MockResponse().setResponseCode(200)
                         .setHeadersDelay(250L, TimeUnit.MILLISECONDS)
                         .setHeader("Content-Type", "video/mp2t")
                         .setBody(okio.Buffer().write(validTs))
@@ -206,13 +206,13 @@ class AudioAddonsAuthAndHlsIntegrationTest {
         assertEquals("VAVOO/2.6", resolved.httpHeaders["User-Agent"])
         assertEquals("cdn_sess=cook_clean_1", resolved.httpHeaders["Cookie"])
         assertEquals("Bearer clean_token_123", resolved.httpHeaders["Authorization"])
-        assertEquals("Play3", resolved.fallbackCandidates.first().sourceLabel)
+        assertEquals("NoFreeze", resolved.fallbackCandidates.first().sourceLabel)
         assertEquals("okhttp/4.11.0", resolved.fallbackCandidates.first().httpHeaders["User-Agent"])
 
-        // Background probe refines extensionless raw MPEG-TS stream to inferred "ts" without blocking initial startup
+        // Background probe refines stream metadata without blocking initial startup
         repo.awaitPendingProbesForTesting()
         val refined = repo.resolveStreamForChannel(channel).getOrThrow()
-        assertEquals("ts", refined.fallbackCandidates.first().containerExtension)
+        assertEquals("m3u8", refined.fallbackCandidates.first().containerExtension)
     }
 
     // Case 5, 6, 7: Real Media3ExternalAudioController (ExoPlayer + ResolvingDataSource + OkHttpDataSource) sends exact headers to Master Playlist, Media Playlist, KEY, and TS Segments
@@ -365,7 +365,7 @@ class AudioAddonsAuthAndHlsIntegrationTest {
         assertTrue(failed401Outcome.failureMessageAr.orEmpty().contains("401"))
 
         val failed403Outcome = probe.evaluateAndOrder(
-            listOf(StremioStreamItem(name = "Vavoo", title = "(Play3)", url = "$baseA/cand2/403.m3u8")),
+            listOf(StremioStreamItem(name = "NoFreeze", title = "(No-Freeze)", url = "$baseA/cand2/403.m3u8")),
         )
         assertTrue(failed403Outcome.failureMessageAr.orEmpty().contains("403"))
 
@@ -381,7 +381,7 @@ class AudioAddonsAuthAndHlsIntegrationTest {
         // Clear probe requests before testing Media3ExternalAudioController rotation
         reqPaths.clear()
 
-        // But ExternalAudioController for ADDON rotates past 401 (cand1) & 403 (cand2) to working cand3!
+        // ExternalAudioController for ADDON rotates past 401 (cand1 Clean) & 403 (cand2 Clean) to working cand3 (NoFreeze), ignoring blocked V2!
         val controller = Media3ExternalAudioController(context, OkHttpClient(), allowLoopbackForTesting = true)
         val addonCh = ExternalAudioChannel(
             id = "addon:rot:1",
@@ -395,8 +395,9 @@ class AudioAddonsAuthAndHlsIntegrationTest {
             httpHeaders = mapOf("User-Agent" to "BadAgent/1.0"),
             activeSourceLabel = "Clean",
             fallbackCandidates = listOf(
-                ExternalAudioStreamCandidate("$baseA/cand2/403.m3u8", mapOf("User-Agent" to "BadAgent/2.0"), "m3u8", "V2"),
-                ExternalAudioStreamCandidate("$baseA/cand3/ok.m3u8", mapOf("User-Agent" to "VAVOO/2.6"), "m3u8", "Play3"),
+                ExternalAudioStreamCandidate("$baseA/cand2/403.m3u8", mapOf("User-Agent" to "BadAgent/2.0"), "m3u8", "Clean"),
+                ExternalAudioStreamCandidate("$baseA/v2_blocked.m3u8", mapOf("User-Agent" to "BadAgent/3.0"), "m3u8", "V2"),
+                ExternalAudioStreamCandidate("$baseA/cand3/ok.m3u8", mapOf("User-Agent" to "VAVOO/2.6"), "m3u8", "NoFreeze"),
             ),
         )
 
@@ -416,7 +417,8 @@ class AudioAddonsAuthAndHlsIntegrationTest {
 
         assertTrue("Expected rotation past 401 candidate", "/cand1/401.m3u8" in reqPaths)
         assertTrue("Expected rotation past 403 candidate", "/cand2/403.m3u8" in reqPaths)
-        assertTrue("Expected Play3 fallback segment load after 401/403", "/cand3/seg.ts" in reqPaths)
+        assertFalse("Blocked V2 candidate must never be touched", "/v2_blocked.m3u8" in reqPaths)
+        assertTrue("Expected NoFreeze fallback segment load after 401/403", "/cand3/seg.ts" in reqPaths)
 
         controller.release()
         Shadows.shadowOf(Looper.getMainLooper()).idle()
@@ -476,7 +478,7 @@ class AudioAddonsAuthAndHlsIntegrationTest {
         val outcome = probe.evaluateAndOrder(
             listOf(
                 StremioStreamItem(name = "Vavoo", title = "(Clean)", url = "$baseA/redirect-same-origin/start.m3u8", headers = headers),
-                StremioStreamItem(name = "Vavoo", title = "(Play3)", url = "$baseA/redirect-external/start.m3u8", headers = headers),
+                StremioStreamItem(name = "Vavoo", title = "(Clean)", url = "$baseA/redirect-external/start.m3u8", headers = headers),
             ),
         )
         assertTrue(outcome.orderedResults.all { it.verdict == AddonStreamProbeVerdict.VERIFIED_AUDIO })
@@ -555,7 +557,7 @@ class AudioAddonsAuthAndHlsIntegrationTest {
                         "Cookie" to "cand2_cookie=2",
                     ),
                     containerExtension = "m3u8",
-                    sourceLabel = "Play3",
+                    sourceLabel = "NoFreeze",
                 ),
             ),
         )
@@ -706,7 +708,7 @@ class AudioAddonsAuthAndHlsIntegrationTest {
         assertTrue(slowOutcome.orderedResults.first().verdict.isPlayable)
 
         val rangeFallbackOutcome = probe.evaluateAndOrder(
-            listOf(StremioStreamItem(name = "Vavoo", title = "(Play3)", url = "$baseA/no-range/index.m3u8")),
+            listOf(StremioStreamItem(name = "NoFreeze", title = "(No-Freeze)", url = "$baseA/no-range/index.m3u8")),
         )
         assertEquals(AddonStreamProbeVerdict.VERIFIED_AUDIO, rangeFallbackOutcome.orderedResults.first().verdict)
     }
@@ -991,8 +993,8 @@ class AudioAddonsAuthAndHlsIntegrationTest {
                     ),
                 ),
                 StremioStreamItem(
-                    name = "Vavoo",
-                    title = "(Play3)",
+                    name = "NoFreeze",
+                    title = "(No-Freeze)",
                     url = "$baseA/iso2/master.m3u8",
                     headers = mapOf(
                         "User-Agent" to "Cand2UA/2.0",
@@ -1003,7 +1005,7 @@ class AudioAddonsAuthAndHlsIntegrationTest {
         )
 
         assertNull(outcome.failureMessageAr)
-        assertEquals(AddonStreamSourceKind.PLAY3, outcome.orderedResults.first().kind)
+        assertEquals(AddonStreamSourceKind.NO_FREEZE, outcome.orderedResults.first().kind)
         assertEquals(AddonStreamProbeVerdict.VERIFIED_AUDIO, outcome.orderedResults.first().verdict)
         assertTrue(cand2Seen.size >= 2)
         for (req in cand2Seen) {
@@ -1014,9 +1016,9 @@ class AudioAddonsAuthAndHlsIntegrationTest {
         }
     }
 
-    // Case 19: Mixed failures (401 + 502 + video-only) still select working direct source over proxy
+    // Case 19: Mixed failures (401 + video-only) & blocked sources (V2/Proxy/Play3) keep ONLY working Clean/NoFreeze
     @Test
-    fun `case 19 probe filters out 401 502 and video-only candidates and ranks working direct audio before proxy`() = runTest {
+    fun `case 19 probe filters out blocked V2 Proxy Play3 and keeps only Clean and NoFreeze candidates`() = runTest {
         val baseA = serverA.url("/").toString().trimEnd('/')
         val audioTs = buildTestMpegTsPacketPair(includeAudio = true)
         val videoOnlyTs = buildTestMpegTsPacketPair(includeAudio = false)
@@ -1025,14 +1027,16 @@ class AudioAddonsAuthAndHlsIntegrationTest {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 return when (request.path) {
                     "/fail401/m.m3u8" -> MockResponse().setResponseCode(401)
-                    "/fail502/m.m3u8" -> MockResponse().setResponseCode(502)
                     "/videoonly/m.m3u8" -> MockResponse().setResponseCode(200)
                         .setBody("#EXTM3U\n#EXTINF:4.0,\n$baseA/videoonly/s.ts\n")
                     "/videoonly/s.ts" -> MockResponse().setResponseCode(200).setBody(okio.Buffer().write(videoOnlyTs))
-                    "/proxy/m.m3u8" -> MockResponse().setResponseCode(200)
+                    "/nofreeze-ok/m.m3u8" -> MockResponse().setResponseCode(200)
                         .setHeadersDelay(40L, TimeUnit.MILLISECONDS)
-                        .setBody("#EXTM3U\n#EXTINF:4.0,\n$baseA/proxy/s.ts\n")
-                    "/proxy/s.ts" -> MockResponse().setResponseCode(200).setBody(okio.Buffer().write(audioTs))
+                        .setBody("#EXTM3U\n#EXTINF:4.0,\n$baseA/nofreeze-ok/s.ts\n")
+                    "/nofreeze-ok/s.ts" -> MockResponse().setResponseCode(200).setBody(okio.Buffer().write(audioTs))
+                    "/clean-ok/m.m3u8" -> MockResponse().setResponseCode(200)
+                        .setBody("#EXTM3U\n#EXTINF:4.0,\n$baseA/clean-ok/s.ts\n")
+                    "/clean-ok/s.ts" -> MockResponse().setResponseCode(200).setBody(okio.Buffer().write(audioTs))
                     "/play3/m.m3u8" -> MockResponse().setResponseCode(200)
                         .setBody("#EXTM3U\n#EXTINF:4.0,\n$baseA/play3/s.ts\n")
                     "/play3/s.ts" -> MockResponse().setResponseCode(200).setBody(okio.Buffer().write(audioTs))
@@ -1046,17 +1050,19 @@ class AudioAddonsAuthAndHlsIntegrationTest {
             listOf(
                 StremioStreamItem(name = "Vavoo", title = "(Clean)", url = "$baseA/fail401/m.m3u8"),
                 StremioStreamItem(name = "Vavoo", title = "(V2)", url = "$baseA/videoonly/m.m3u8"),
-                StremioStreamItem(name = "NoFreeze", title = "[No-Freeze]", url = "$baseA/fail502/m.m3u8"),
                 StremioStreamItem(name = "Proxy", title = "(Proxy)", url = "$baseA/proxy/m.m3u8"),
                 StremioStreamItem(name = "Vavoo", title = "(Play3)", url = "$baseA/play3/m.m3u8"),
+                StremioStreamItem(name = "NoFreeze", title = "[No-Freeze]", url = "$baseA/nofreeze-ok/m.m3u8"),
+                StremioStreamItem(name = "Vavoo", title = "(Clean)", url = "$baseA/clean-ok/m.m3u8"),
             ),
         )
 
         assertNull(outcome.failureMessageAr)
+        assertTrue(outcome.orderedResults.all { it.kind in setOf(AddonStreamSourceKind.CLEAN, AddonStreamSourceKind.NO_FREEZE) })
         val usable = outcome.orderedResults.filter { it.verdict.isPlayable }
         assertEquals(2, usable.size)
-        assertEquals(AddonStreamSourceKind.PLAY3, usable[0].kind)
-        assertEquals(AddonStreamSourceKind.PROXY, usable[1].kind)
+        assertEquals(AddonStreamSourceKind.CLEAN, usable[0].kind)
+        assertEquals(AddonStreamSourceKind.NO_FREEZE, usable[1].kind)
     }
 
     private fun aes128CbcEncrypt(input: ByteArray, key: ByteArray, iv: ByteArray): ByteArray {

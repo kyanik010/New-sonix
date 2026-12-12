@@ -197,7 +197,7 @@ class AudioAddonsResilienceIntegrationTest {
         val outcome = probe.evaluateAndOrder(
             listOf(
                 StremioStreamItem(name = "Vavoo", title = "(Clean)", url = "$baseA/ts-nopmt/m.m3u8"),
-                StremioStreamItem(name = "Vavoo", title = "(Play3)", url = "$baseA/fmp4-nosoun/m.m3u8"),
+                StremioStreamItem(name = "NoFreeze", title = "(No-Freeze)", url = "$baseA/fmp4-nosoun/m.m3u8"),
             ),
         )
         assertNull(outcome.failureMessageAr)
@@ -342,8 +342,8 @@ class AudioAddonsResilienceIntegrationTest {
             activeSourceLabel = "Clean",
             fallbackCandidates = listOf(
                 ExternalAudioStreamCandidate("$baseA/s2_429.m3u8", emptyMap(), "m3u8", "V2"),
-                ExternalAudioStreamCandidate("$baseA/s3_502.m3u8", emptyMap(), "m3u8", "NoFreeze"),
-                ExternalAudioStreamCandidate("$baseA/s4_ok.m3u8", emptyMap(), "m3u8", "Play3"),
+                ExternalAudioStreamCandidate("$baseA/s3_502.m3u8", emptyMap(), "m3u8", "Clean"),
+                ExternalAudioStreamCandidate("$baseA/s4_ok.m3u8", emptyMap(), "m3u8", "NoFreeze"),
             ),
         )
         controller.attach(
@@ -360,10 +360,10 @@ class AudioAddonsResilienceIntegrationTest {
             hitPaths.contains("/s4_ok.ts")
         }
         assertTrue(hitPaths.contains("/s1_403.m3u8"))
-        assertTrue(hitPaths.contains("/s2_429.m3u8"))
+        assertFalse("V2 source must never be requested", hitPaths.contains("/s2_429.m3u8"))
         assertTrue(hitPaths.contains("/s3_502.m3u8"))
         assertTrue(hitPaths.contains("/s4_ok.ts"))
-        assertEquals("Play3", controller.engineState.value.activeSourceLabel)
+        assertEquals("NoFreeze", controller.engineState.value.activeSourceLabel)
         controller.release()
         Shadows.shadowOf(Looper.getMainLooper()).idle()
     }
@@ -408,7 +408,7 @@ class AudioAddonsResilienceIntegrationTest {
             sourceType = ExternalAudioSourceType.ADDON,
             activeSourceLabel = "Clean",
             fallbackCandidates = listOf(
-                ExternalAudioStreamCandidate("$baseA/backup/m.m3u8", emptyMap(), "m3u8", "Play3"),
+                ExternalAudioStreamCandidate("$baseA/backup/m.m3u8", emptyMap(), "m3u8", "NoFreeze"),
             ),
         )
         controller.attach(
@@ -426,7 +426,7 @@ class AudioAddonsResilienceIntegrationTest {
         }
         assertTrue(hitPaths.contains("/timeout/m.m3u8"))
         assertTrue(hitPaths.contains("/backup/seg.ts"))
-        assertEquals("Play3", controller.engineState.value.activeSourceLabel)
+        assertEquals("NoFreeze", controller.engineState.value.activeSourceLabel)
         controller.release()
         Shadows.shadowOf(Looper.getMainLooper()).idle()
     }
@@ -565,7 +565,7 @@ class AudioAddonsResilienceIntegrationTest {
                           "streams": [
                             {"name":"Vavoo","title":"(Clean)","url":"$baseA/c1_video_only.m3u8","behaviorHints":{"notWebReady":true}},
                             {"name":"NoFreeze","title":"(NoFreeze)","url":"$baseA/c2_502.m3u8","behaviorHints":{"notWebReady":true}},
-                            {"name":"Vavoo","title":"(Play3)","url":"$baseA/c3_slow_probe.m3u8","behaviorHints":{"notWebReady":true}}
+                            {"name":"Vavoo","title":"[Clean] #2","url":"$baseA/c3_slow_probe.m3u8","behaviorHints":{"notWebReady":true}}
                           ]
                         }
                         """.trimIndent(),
@@ -640,10 +640,10 @@ class AudioAddonsResilienceIntegrationTest {
             startPaused = true,
         )
         pumpRobolectricPlayback(timeoutMs = 12_000L) {
-            controller.engineState.value.activeSourceLabel == "Play3" && slowSegHits.get() >= 1
+            controller.engineState.value.activeSourceLabel == "Clean" && slowSegHits.get() >= 1
         }
         assertTrue("Media3 should rotate past c1/c2 and load c3 audio segment", slowSegHits.get() >= 1)
-        assertEquals("Play3", controller.engineState.value.activeSourceLabel)
+        assertEquals("Clean", controller.engineState.value.activeSourceLabel)
 
         repo.awaitPendingProbesForTesting()
         controller.release()
@@ -684,7 +684,7 @@ class AudioAddonsResilienceIntegrationTest {
             addonItemId = "vavoo_9",
             activeSourceLabel = "Clean",
             fallbackCandidates = listOf(
-                ExternalAudioStreamCandidate("$baseA/dead2.m3u8", emptyMap(), "m3u8", "Play3"),
+                ExternalAudioStreamCandidate("$baseA/dead2.m3u8", emptyMap(), "m3u8", "NoFreeze"),
             ),
         )
         controller.attach(

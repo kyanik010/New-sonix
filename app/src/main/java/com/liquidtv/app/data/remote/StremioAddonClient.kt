@@ -360,7 +360,7 @@ class StremioAddonClient @Inject constructor(
         val payload = fetchText(url, callTimeoutMs = ADDON_STREAM_TIMEOUT_MS)
         val root = JSONObject(payload)
         val rows = root.optJSONArray("streams") ?: return@withContext emptyList()
-        buildList {
+        val parsedItems = buildList {
             for (i in 0 until rows.length()) {
                 val obj = rows.optJSONObject(i) ?: continue
                 val streamUrl = obj.optString("url").trim()
@@ -392,6 +392,11 @@ class StremioAddonClient @Inject constructor(
                     ),
                 )
             }
+        }
+        if (com.liquidtv.app.data.audio.AddonAudioSourcePolicy.isAudioAddon(addon)) {
+            com.liquidtv.app.data.audio.AddonAudioSourcePolicy.filterAllowedStreamItems(parsedItems)
+        } else {
+            parsedItems
         }
     }
 

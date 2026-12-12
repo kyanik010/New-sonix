@@ -48,8 +48,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
-import com.liquidtv.app.domain.model.ExternalAudioStatus
 import com.liquidtv.app.domain.model.Channel
+import com.liquidtv.app.domain.model.ChannelEpgSummary
+import com.liquidtv.app.domain.model.ExternalAudioStatus
 import com.liquidtv.app.domain.model.ExternalAudioUiState
 import com.liquidtv.app.domain.model.MediaType
 import com.liquidtv.app.player.PlayerUiState
@@ -81,6 +82,8 @@ fun PlayerScreen(
                 PlayerChromeSnapshot(
                     mediaType = s.mediaType,
                     channel = s.channel,
+                    channelDisplayNumber = s.channelDisplayNumber,
+                    epgSummary = s.epgSummary,
                     isPlaying = s.isPlaying,
                     isBuffering = s.isBuffering,
                     isRetrying = s.isRetrying,
@@ -88,6 +91,8 @@ fun PlayerScreen(
                     errorMessage = s.errorMessage,
                     showControls = s.showControls,
                     showTrackSheet = s.showTrackSheet,
+                    showChannelGuide = s.showChannelGuide,
+                    hasLiveChannels = s.allChannels.isNotEmpty(),
                     externalAudio = s.externalAudio,
                 )
             }
@@ -118,6 +123,7 @@ fun PlayerScreen(
         when {
             uiState.externalAudio.isSheetVisible -> viewModel.closeExternalAudioSheet()
             uiState.showTrackSheet -> viewModel.closeTrackSheet()
+            uiState.showChannelGuide -> viewModel.closeChannelGuide()
             uiState.showControls -> viewModel.hideControls()
             else -> handleExit()
         }
@@ -134,18 +140,23 @@ fun PlayerScreen(
     }
 
     val anySheetOpen = uiState.showTrackSheet || uiState.externalAudio.isSheetVisible
-    LaunchedEffect(uiState.showControls, anySheetOpen, interactionCounter) {
-        if (uiState.showControls && !anySheetOpen) {
+    val anyOverlayOpen = anySheetOpen || uiState.showChannelGuide
+    LaunchedEffect(uiState.showControls, anyOverlayOpen, interactionCounter) {
+        if (uiState.showControls && !anyOverlayOpen) {
             delay(6000)
             viewModel.hideControls()
         }
     }
 
-    LaunchedEffect(uiState.showControls, anySheetOpen) {
-        if (uiState.showControls && !anySheetOpen) {
+    LaunchedEffect(uiState.showControls, anyOverlayOpen) {
+        if (uiState.showControls && !anyOverlayOpen) {
             delay(150)
             try {
                 playPauseFocusRequester.requestFocus()
+            } catch (_: Exception) {}
+        } else if (!uiState.showChannelGuide && !anySheetOpen) {
+            try {
+                screenFocusRequester.requestFocus()
             } catch (_: Exception) {}
         }
     }
@@ -159,7 +170,29 @@ fun PlayerScreen(
             .onKeyEvent { keyEvent ->
                 if (keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_DOWN) {
                     interactionCounter++
-                    when (keyEvent.nativeKeyEvent.keyCode) {
+                    val keyCode = keyEvent.nativeKeyEvent.keyCode
+                    if (uiState.showChannelGuide) {
+                        return@onKeyEvent when (keyCode) {
+                            KeyEvent.KEYCODE_GUIDE,
+                            KeyEvent.KEYCODE_TV_DATA_SERVICE,
+                            KeyEvent.KEYCODE_MENU -> {
+                                viewModel.closeChannelGuide()
+                                true
+                            }
+                            else -> false
+                        }
+                    }
+                    when (keyCode) {
+                        KeyEvent.KEYCODE_GUIDE,
+                        KeyEvent.KEYCODE_TV_DATA_SERVICE,
+                        KeyEvent.KEYCODE_MENU -> {
+                            if (!anySheetOpen && uiState.mediaType == MediaType.LIVE && uiState.hasLiveChannels) {
+                                viewModel.openChannelGuide()
+                                true
+                            } else {
+                                false
+                            }
+                        }
                         KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
                         KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
                             if (!uiState.showControls && !anySheetOpen) {
@@ -170,17 +203,27 @@ fun PlayerScreen(
                             }
                         }
                         KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                            if (!uiState.showControls && uiState.mediaType != MediaType.LIVE) {
-                                viewModel.seekBy(5_000L)
-                                viewModel.showControls()
-                                true
+                            if (!uiState.showControls && !anySheetOpen) {
+                                if (uiState.mediaType == MediaType.LIVE && uiState.hasLiveChannels) {
+                                    viewModel.openChannelGuide()
+                                    true
+                                } else if (uiState.mediaType != MediaType.LIVE) {
+                                    viewModel.seekBy(5_000L)
+                                    viewModel.showControls()
+                                    true
+                                } else false
                             } else false
                         }
                         KeyEvent.KEYCODE_DPAD_LEFT -> {
-                            if (!uiState.showControls && uiState.mediaType != MediaType.LIVE) {
-                                viewModel.seekBy(-5_000L)
-                                viewModel.showControls()
-                                true
+                            if (!uiState.showControls && !anySheetOpen) {
+                                if (uiState.mediaType == MediaType.LIVE && uiState.hasLiveChannels) {
+                                    viewModel.openChannelGuide()
+                                    true
+                                } else if (uiState.mediaType != MediaType.LIVE) {
+                                    viewModel.seekBy(-5_000L)
+                                    viewModel.showControls()
+                                    true
+                                } else false
                             } else false
                         }
                         KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
@@ -258,50 +301,81 @@ fun PlayerScreen(
             controlsVisible = uiState.showControls,
         )
 
-        // External Audio floating status pill (visible when controls shown or connecting/recovering/error)
+        // Coordinated Top HUD (Channel Info Overlay + External Audio status pill) with zero overlap
         val extAudio = uiState.externalAudio
-        if (extAudio.isAttached && !extAudio.isSheetVisible &&
+        val showChannelInfoBanner = uiState.showControls &&
+            !uiState.showChannelGuide &&
+            !anySheetOpen &&
+            uiState.channel != null
+        val showExtAudioPill = extAudio.isAttached &&
+            !extAudio.isSheetVisible &&
+            !uiState.showChannelGuide &&
             (uiState.showControls || extAudio.status != ExternalAudioStatus.ACTIVE)
-        ) {
-            val pillAccent = when (extAudio.status) {
-                ExternalAudioStatus.ACTIVE -> colors.success
-                ExternalAudioStatus.ERROR -> colors.danger
-                else -> colors.accent
-            }
-            Row(
+
+        if (showChannelInfoBanner || showExtAudioPill) {
+            Column(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(16.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(colors.panel.copy(alpha = 0.88f))
-                    .border(1.dp, pillAccent.copy(alpha = 0.75f), RoundedCornerShape(20.dp))
-                    .clickable { viewModel.openExternalAudioSheet() }
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
-                    .testTag("external_audio_status_pill"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Filled.GraphicEq,
-                    contentDescription = "حالة الصوت الخارجي",
-                    tint = pillAccent,
-                    modifier = Modifier.size(16.dp),
-                )
-                val pillText = when (extAudio.status) {
-                    ExternalAudioStatus.ACTIVE ->
-                        "صوت خارجي: ${extAudio.activeChannel?.name.orEmpty()} (${ExternalAudioSyncPolicy.formatOffsetAr(extAudio.syncOffsetMs)})"
-                    ExternalAudioStatus.ERROR ->
-                        extAudio.errorMessage ?: "تعذّر تشغيل الصوت الخارجي"
-                    else ->
-                        extAudio.statusMessage ?: "جارٍ توصيل الصوت الخارجي..."
+                AnimatedVisibility(
+                    visible = showChannelInfoBanner,
+                    enter = fadeIn(animationSpec = androidx.compose.animation.core.tween(durationMillis = 120)),
+                    exit = fadeOut(animationSpec = androidx.compose.animation.core.tween(durationMillis = 100)),
+                ) {
+                    uiState.channel?.let { currentChannel ->
+                        PlayerChannelInfoOverlay(
+                            channel = currentChannel,
+                            mediaType = uiState.mediaType,
+                            channelNumber = uiState.channelDisplayNumber,
+                            epgSummary = uiState.epgSummary,
+                            isPlaying = uiState.isPlaying,
+                            isBuffering = uiState.isBuffering,
+                        )
+                    }
                 }
-                Text(
-                    text = pillText,
-                    style = LiquidTypography.LabelSmall,
-                    color = colors.text,
-                    maxLines = 1,
-                )
+
+                if (showExtAudioPill) {
+                    val pillAccent = when (extAudio.status) {
+                        ExternalAudioStatus.ACTIVE -> colors.success
+                        ExternalAudioStatus.ERROR -> colors.danger
+                        else -> colors.accent
+                    }
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(colors.panel.copy(alpha = 0.88f))
+                            .border(1.dp, pillAccent.copy(alpha = 0.75f), RoundedCornerShape(20.dp))
+                            .clickable { viewModel.openExternalAudioSheet() }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .testTag("external_audio_status_pill"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.GraphicEq,
+                            contentDescription = "حالة الصوت الخارجي",
+                            tint = pillAccent,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        val pillText = when (extAudio.status) {
+                            ExternalAudioStatus.ACTIVE ->
+                                "صوت خارجي: ${extAudio.activeChannel?.name.orEmpty()} (${ExternalAudioSyncPolicy.formatOffsetAr(extAudio.syncOffsetMs)})"
+                            ExternalAudioStatus.ERROR ->
+                                extAudio.errorMessage ?: "تعذّر تشغيل الصوت الخارجي"
+                            else ->
+                                extAudio.statusMessage ?: "جارٍ توصيل الصوت الخارجي..."
+                        }
+                        Text(
+                            text = pillText,
+                            style = LiquidTypography.LabelSmall,
+                            color = colors.text,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
         }
 
@@ -505,6 +579,19 @@ fun PlayerScreen(
                                 },
                             )
 
+                            if (uiState.mediaType == MediaType.LIVE && uiState.hasLiveChannels) {
+                                PlayerControlButton(
+                                    icon = Icons.Filled.LiveTv,
+                                    description = "دليل القنوات",
+                                    onFocused = { focusedActionText = "دليل القنوات" },
+                                    onClick = {
+                                        viewModel.openChannelGuide()
+                                        interactionCounter++
+                                    },
+                                    modifier = Modifier.testTag("player_channel_guide_button"),
+                                )
+                            }
+
                             PlayerControlButton(
                                 icon = Icons.Filled.Subtitles,
                                 description = "الصوت والترجمة",
@@ -560,6 +647,11 @@ fun PlayerScreen(
                     }
                 }
             }
+        }
+
+        // Fullscreen Mini Channel Guide Overlay (overlaps live PlayerView without stopping playback)
+        if (uiState.showChannelGuide) {
+            PlayerChannelGuideHost(viewModel = viewModel)
         }
 
         // Audio, Embedded Subtitles, Online Stremio Search & Subtitle Appearance Dialog
@@ -719,6 +811,8 @@ private fun HighVisButton(
 private data class PlayerChromeSnapshot(
     val mediaType: MediaType,
     val channel: Channel?,
+    val channelDisplayNumber: Int?,
+    val epgSummary: ChannelEpgSummary,
     val isPlaying: Boolean,
     val isBuffering: Boolean,
     val isRetrying: Boolean,
@@ -726,12 +820,16 @@ private data class PlayerChromeSnapshot(
     val errorMessage: String?,
     val showControls: Boolean,
     val showTrackSheet: Boolean,
+    val showChannelGuide: Boolean,
+    val hasLiveChannels: Boolean,
     val externalAudio: ExternalAudioUiState,
 ) {
     companion object {
         fun from(s: PlayerUiState) = PlayerChromeSnapshot(
             mediaType = s.mediaType,
             channel = s.channel,
+            channelDisplayNumber = s.channelDisplayNumber,
+            epgSummary = s.epgSummary,
             isPlaying = s.isPlaying,
             isBuffering = s.isBuffering,
             isRetrying = s.isRetrying,
@@ -739,6 +837,8 @@ private data class PlayerChromeSnapshot(
             errorMessage = s.errorMessage,
             showControls = s.showControls,
             showTrackSheet = s.showTrackSheet,
+            showChannelGuide = s.showChannelGuide,
+            hasLiveChannels = s.allChannels.isNotEmpty(),
             externalAudio = s.externalAudio,
         )
     }
@@ -833,5 +933,23 @@ private fun PlayerTracksSheetHost(
         onAdjustDelay = { delta -> viewModel.adjustSubtitleDelay(delta) },
         onSetDelay = { delayMs -> viewModel.setSubtitleDelay(delayMs) },
         onClose = { viewModel.closeTrackSheet() },
+    )
+}
+
+@Composable
+private fun PlayerChannelGuideHost(
+    viewModel: PlayerViewModel,
+) {
+    val guideState by viewModel.state.collectAsStateWithLifecycle()
+    MiniChannelGuideOverlay(
+        uiState = guideState,
+        onSelectGroup = { viewModel.selectGuideGroup(it) },
+        onFocusChannel = { viewModel.setGuideFocusedChannel(it) },
+        onSelectChannel = { channel, idx, offset ->
+            viewModel.selectChannelFromGuide(channel, idx, offset)
+        },
+        onClose = { idx, offset ->
+            viewModel.closeChannelGuide(idx, offset)
+        },
     )
 }
