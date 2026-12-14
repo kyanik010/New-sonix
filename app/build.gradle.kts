@@ -18,8 +18,8 @@ android {
     applicationId = "com.liquidtv.app"
     minSdk = 24
     targetSdk = 36
-    versionCode = 6
-    versionName = "1.1.2"
+    versionCode = 7
+    versionName = "1.1.3"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     buildConfigField("String", "SONIX_SUPABASE_URL", "\"https://ganqdgstfriegfwainoz.supabase.co\"")
