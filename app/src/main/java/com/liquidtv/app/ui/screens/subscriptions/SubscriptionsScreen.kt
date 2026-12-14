@@ -30,7 +30,6 @@ import com.liquidtv.app.ui.components.AppBackground
 import com.liquidtv.app.ui.components.LiquidGlassSurface
 import com.liquidtv.app.ui.components.PlaylistActionPill
 import com.liquidtv.app.ui.components.PlaylistSubscriptionCard
-import com.liquidtv.app.ui.components.SonixDeviceStatusBanner
 import com.liquidtv.app.ui.theme.AppTheme
 import com.liquidtv.app.ui.theme.LiquidTypography
 
@@ -111,10 +110,6 @@ fun SubscriptionsScreen(
                     )
                 }
 
-                SonixDeviceStatusBanner(
-                    sonixState = state.sonixState,
-                    onRefresh = viewModel::refreshPanel,
-                )
 
                 state.message?.let { msg ->
                     LiquidGlassSurface(
@@ -197,7 +192,7 @@ fun SubscriptionsScreen(
                         items(state.subscriptions, key = { it.id }, contentType = { "subscription_card" }) { sub ->
                             PlaylistSubscriptionCard(
                                 subscription = sub,
-                                deviceCode = state.sonixState.deviceCode,
+                                deviceCode = null,
                                 isBusy = state.busySubscriptionId == sub.id ||
                                     (state.syncInfo.isLoading && state.syncInfo.subscriptionId == sub.id),
                                 onConnectOrActivate = {

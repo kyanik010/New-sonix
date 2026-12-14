@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RocketLaunch
@@ -64,17 +65,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.liquidtv.app.data.audio.AudioSourceClassifier
 import com.liquidtv.app.domain.model.AudioBrandFilter
+import com.liquidtv.app.domain.model.TrialConstants
 import com.liquidtv.app.domain.model.AudioChannelBrand
 import com.liquidtv.app.domain.model.ExternalAudioChannel
 import com.liquidtv.app.domain.model.ExternalAudioStatus
@@ -480,11 +485,7 @@ private fun ExternalAudioTopHeaderBar(
                 ConnectionStatusPill(state = state)
             }
             SyncCatalogPillButton(
-                isSyncing = if (state.selectedBrandFilter == AudioBrandFilter.AUDIO_ADDONS) {
-                    state.isLoadingAddonCatalog
-                } else {
-                    state.isLoadingCatalog
-                },
+                isSyncing = state.isLoadingAddonCatalog,
                 onClick = onSyncCatalog,
                 modifier = Modifier.testTag("external_audio_sync_catalog_button"),
             )
@@ -568,7 +569,9 @@ private fun SourcesToolbarRow(
     ) {
         // Start in RTL (Right): Filter Pills ("Audio Addons", "beIN", "ALWAN")
         Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            modifier = Modifier
+                .weight(1.45f, fill = false)
+                .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -579,10 +582,12 @@ private fun SourcesToolbarRow(
                     AudioBrandFilter.ALWAN -> "ALWAN"
                     AudioBrandFilter.ALL -> filter.labelAr
                 }
+                val isLocked = filter != AudioBrandFilter.AUDIO_ADDONS
                 FilterPillButton(
                     label = pillLabel,
-                    selected = selectedFilter == filter,
-                    onClick = { onSelectBrandFilter(filter) },
+                    selected = !isLocked && selectedFilter == filter,
+                    locked = isLocked,
+                    onClick = { if (!isLocked) onSelectBrandFilter(filter) },
                     modifier = (if (filter == AudioBrandFilter.AUDIO_ADDONS) Modifier.focusRequester(initialFocusRequester) else Modifier)
                         .testTag("external_audio_filter_${filter.name.lowercase()}"),
                 )
@@ -1374,6 +1379,7 @@ private fun StatusBanner(text: String, accent: Color) {
 private fun FilterPillButton(
     label: String,
     selected: Boolean,
+    locked: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1381,10 +1387,12 @@ private fun FilterPillButton(
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
     val bg = when {
+        locked -> colors.panel.copy(alpha = 0.62f)
         selected -> colors.selected
         else -> colors.panel.copy(alpha = 0.62f)
     }
     val border = when {
+        locked -> colors.border.copy(alpha = 0.45f)
         isFocused -> colors.focus
         selected -> colors.accent
         else -> colors.border.copy(alpha = 0.45f)
@@ -1394,10 +1402,23 @@ private fun FilterPillButton(
             .height(30.dp)
             .clip(RoundedCornerShape(15.dp))
             .background(bg)
-            .border(if (isFocused) 2.dp else 1.dp, border, RoundedCornerShape(15.dp))
-            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
-            .focusable(interactionSource = interactionSource)
-            .padding(horizontal = 10.dp),
+            .border(if (isFocused && !locked) 2.dp else 1.dp, border, RoundedCornerShape(15.dp))
+            .focusProperties { canFocus = !locked }
+            .then(
+                if (!locked) {
+                    Modifier
+                        .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+                        .focusable(interactionSource = interactionSource)
+                } else {
+                    Modifier.pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent()
+                            }
+                        }
+                    }
+                },
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -1408,7 +1429,34 @@ private fun FilterPillButton(
             ),
             color = if (selected || isFocused) colors.text else colors.textSecondary,
             maxLines = 1,
+            modifier = Modifier.padding(horizontal = 10.dp),
         )
+        if (locked) {
+            Row(
+                modifier = Modifier
+                    .height(30.dp)
+                    .background(Color.Black.copy(alpha = 0.84f))
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Lock,
+                    contentDescription = TrialConstants.PREMIUM_FEATURE_LOCK_MESSAGE,
+                    tint = Color.White,
+                    modifier = Modifier.size(11.dp),
+                )
+                Text(
+                    text = TrialConstants.PREMIUM_FEATURE_LOCK_MESSAGE,
+                    style = LiquidTypography.LabelSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.sp,
+                    ),
+                    color = Color.White,
+                    maxLines = 1,
+                )
+            }
+        }
     }
 }
 

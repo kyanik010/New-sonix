@@ -36,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -141,9 +142,8 @@ fun LoginScreen(
     val displayServers = remember(catalogServers, lockedFallbackServer) {
         if (lockedFallbackServer != null) catalogServers + lockedFallbackServer else catalogServers
     }
-    val showNormalUrlOption = !isPanelLockedEdit &&
-        (sonix.settings.allowNormalUrlLogin || !sonix.catalogError.isNullOrBlank() || catalogServers.isEmpty())
-    val showPanelServersOption = sonix.settings.allowPanelServers || isPanelLockedEdit
+    val showNormalUrlOption = !isPanelLockedEdit
+    val showPanelServersOption = false
 
     val isNormalUrlOpen = !isPanelLockedEdit &&
         state.isServerFormDialogOpen &&
@@ -423,17 +423,6 @@ fun LoginScreen(
                             }
                         }
                     }
-
-                    // 4. Standalone Device ID bar below the 3 cards with Copy button
-                    DeviceIdCompactCard(
-                        deviceCode = state.sonixState.deviceCode,
-                        deviceUid = state.sonixState.deviceUid,
-                        stackVertically = stackDeviceIdVertically,
-                        onCopy = { code ->
-                            clipboardManager.setText(AnnotatedString(code))
-                            viewModel.notifyDeviceIdCopied(code)
-                        },
-                    )
                 }
             }
 
@@ -687,6 +676,9 @@ private fun CustomServersMainCard(
     LiquidGlassSurface(
         modifier = modifier
             .fillMaxWidth()
+            .focusProperties {
+                canFocus = false
+            }
             .testTag("custom_servers_card"),
         cornerRadius = 18.dp,
         glassColor = colors.panel,
@@ -694,74 +686,123 @@ private fun CustomServersMainCard(
         borderColor = colors.border,
         borderAlpha = 0.45f,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(
-                    horizontal = if (isCompactCards) 10.dp else 14.dp,
-                    vertical = if (isCompactHeight) 10.dp else 14.dp,
-                ),
-            verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 6.dp else 8.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+        Box(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(
+                        horizontal = if (isCompactCards) 10.dp else 14.dp,
+                        vertical = if (isCompactHeight) 10.dp else 14.dp,
+                    ),
+                verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 6.dp else 8.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(if (isCompactCards) 32.dp else 36.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(colors.accent.copy(alpha = 0.16f))
-                        .border(1.dp, colors.accent.copy(alpha = 0.42f), RoundedCornerShape(10.dp)),
-                    contentAlignment = Alignment.Center,
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Dns,
-                        contentDescription = null,
-                        tint = colors.accentText,
-                        modifier = Modifier.size(if (isCompactCards) 16.dp else 18.dp),
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(if (isCompactCards) 32.dp else 36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(colors.accent.copy(alpha = 0.16f))
+                            .border(1.dp, colors.accent.copy(alpha = 0.42f), RoundedCornerShape(10.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Dns,
+                            contentDescription = null,
+                            tint = colors.accentText,
+                            modifier = Modifier.size(if (isCompactCards) 16.dp else 18.dp),
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "السيرفرات المخصصة",
+                            style = (if (isCompactCards) LiquidTypography.LabelLarge else LiquidTypography.TitleSmall)
+                                .copy(fontWeight = FontWeight.Bold),
+                            color = colors.text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = statusText,
+                            style = LiquidTypography.LabelSmall,
+                            color = colors.accentText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
-                Column(modifier = Modifier.weight(1f)) {
+
+                Text(
+                    text = "اختر سيرفراً مخصصاً من قائمة لوحة التحكم وسجّل الدخول باسم المستخدم وكلمة المرور.",
+                    style = if (isCompactCards) LiquidTypography.LabelSmall else LiquidTypography.BodySmall,
+                    color = colors.textSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+
+                Spacer(modifier = Modifier.weight(1f, fill = false))
+
+                CardActionButton(
+                    text = "اختيار سيرفر",
+                    icon = Icons.Filled.Tune,
+                    isPrimary = true,
+                    enabled = false,
+                    isCompactCards = isCompactCards,
+                    focusRequester = buttonFocusRequester,
+                    onClick = {},
+                    modifier = Modifier.testTag("server_selector_toggle"),
+                )
+            }
+
+            // Premium lock overlay preserving original card bounds and layout
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color.Black.copy(alpha = 0.80f))
+                    .focusProperties { canFocus = false }
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent()
+                            }
+                        }
+                    }
+                    .padding(12.dp)
+                    .testTag("custom_servers_premium_lock"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.12f))
+                            .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Lock,
+                            contentDescription = com.liquidtv.app.domain.model.TrialConstants.PREMIUM_CUSTOM_SERVERS_LOCK_MESSAGE,
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                     Text(
-                        text = "السيرفرات المخصصة",
+                        text = com.liquidtv.app.domain.model.TrialConstants.PREMIUM_CUSTOM_SERVERS_LOCK_MESSAGE,
                         style = (if (isCompactCards) LiquidTypography.LabelLarge else LiquidTypography.TitleSmall)
                             .copy(fontWeight = FontWeight.Bold),
-                        color = colors.text,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = statusText,
-                        style = LiquidTypography.LabelSmall,
-                        color = colors.accentText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        color = Color.White,
+                        textAlign = TextAlign.Center,
                     )
                 }
             }
-
-            Text(
-                text = "اختر سيرفراً مخصصاً من قائمة لوحة التحكم وسجّل الدخول باسم المستخدم وكلمة المرور.",
-                style = if (isCompactCards) LiquidTypography.LabelSmall else LiquidTypography.BodySmall,
-                color = colors.textSecondary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-
-            Spacer(modifier = Modifier.weight(1f, fill = false))
-
-            CardActionButton(
-                text = "اختيار سيرفر",
-                icon = Icons.Filled.Tune,
-                isPrimary = true,
-                enabled = enabled,
-                isCompactCards = isCompactCards,
-                focusRequester = buttonFocusRequester,
-                onClick = onOpenServerCatalog,
-                modifier = Modifier.testTag("server_selector_toggle"),
-            )
         }
     }
 }
@@ -901,13 +942,16 @@ private fun CardActionButton(
                 shape = RoundedCornerShape(12.dp),
             )
             .focusRequester(focusRequester)
+            .focusProperties { canFocus = enabled }
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
                 enabled = enabled,
                 onClick = onClick,
             )
-            .focusable(interactionSource = interactionSource)
+            .then(
+                if (enabled) Modifier.focusable(interactionSource = interactionSource) else Modifier,
+            )
             .padding(horizontal = if (isCompactCards) 10.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
@@ -2212,7 +2256,7 @@ private fun PlaylistsSection(
                     state.savedPlaylists.forEach { sub ->
                         PlaylistSubscriptionCard(
                             subscription = sub,
-                            deviceCode = state.sonixState.deviceCode,
+                            deviceCode = null,
                             isBusy = state.busyPlaylistId == sub.id,
                             onConnectOrActivate = { viewModel.activatePlaylist(sub.id) },
                             onSync = { viewModel.syncPlaylist(sub.id) },

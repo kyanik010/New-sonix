@@ -57,15 +57,7 @@ class SubscriptionsViewModel @Inject constructor(
         initialValue = SubscriptionsUiState(),
     )
 
-    fun refreshPanel() {
-        val repo = sonixControlRepository ?: return
-        viewModelScope.launch {
-            _error.value = null
-            repo.syncNow(force = true)
-                .onSuccess { _message.value = "تم تحديث حالة الجهاز والسيرفرات بنجاح" }
-                .onFailure { _error.value = it.message ?: "تعذّرت مزامنة السيرفرات، يرجى المحاولة لاحقاً" }
-        }
-    }
+    fun refreshPanel() = Unit
 
     fun activate(subscriptionId: String, onSuccess: () -> Unit = {}) {
         viewModelScope.launch {

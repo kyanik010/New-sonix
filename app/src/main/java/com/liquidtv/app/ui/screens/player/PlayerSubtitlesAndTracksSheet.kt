@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Subtitles
@@ -57,14 +58,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.liquidtv.app.domain.model.MediaType
+import com.liquidtv.app.domain.model.TrialConstants
 import com.liquidtv.app.domain.model.OnlineSubtitleResult
 import com.liquidtv.app.domain.model.SubtitleBackgroundOption
 import com.liquidtv.app.domain.model.SubtitleColorOption
@@ -211,15 +216,69 @@ fun PlayerSubtitlesAndTracksSheet(
                 )
             }
             PlayerSheetTab.APPEARANCE -> {
-                AppearanceTabContent(
-                    style = uiState.subtitleStyle,
-                    onUpdateStyle = onUpdateStyle,
-                    onAdjustDelay = onAdjustDelay,
-                    onSetDelay = onSetDelay,
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
-                )
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .focusProperties { canFocus = false },
+                    ) {
+                        AppearanceTabContent(
+                            style = uiState.subtitleStyle,
+                            onUpdateStyle = {},
+                            onAdjustDelay = {},
+                            onSetDelay = {},
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color.Black.copy(alpha = 0.80f))
+                            .focusProperties { canFocus = false }
+                            .pointerInput(Unit) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        awaitPointerEvent()
+                                    }
+                                }
+                            }
+                            .padding(20.dp)
+                            .testTag("subtitle_appearance_premium_lock"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.12f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Lock,
+                                    contentDescription = TrialConstants.PREMIUM_FEATURE_LOCK_MESSAGE,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                            Text(
+                                text = TrialConstants.PREMIUM_FEATURE_LOCK_MESSAGE,
+                                style = LiquidTypography.TitleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                }
             }
         }
     }

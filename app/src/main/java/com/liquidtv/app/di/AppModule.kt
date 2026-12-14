@@ -11,8 +11,6 @@ import com.liquidtv.app.data.repository.SubscriptionRepositoryImpl
 import com.liquidtv.app.data.security.AndroidKeystoreCredentialCrypto
 import com.liquidtv.app.data.security.CredentialCrypto
 import com.liquidtv.app.data.security.LogSanitizer
-import com.liquidtv.app.data.sonix.HttpSonixControlApi
-import com.liquidtv.app.data.sonix.SonixControlApi
 import com.liquidtv.app.BuildConfig
 import com.liquidtv.app.data.audio.AddonAudioCatalogRepository
 import com.liquidtv.app.data.audio.AddonStreamProbe
@@ -20,13 +18,17 @@ import com.liquidtv.app.data.audio.DefaultAddonAudioCatalogRepository
 import com.liquidtv.app.data.audio.DefaultExternalAudioCatalogRepository
 import com.liquidtv.app.data.audio.ExternalAudioCatalogRepository
 import com.liquidtv.app.data.audio.OkHttpAddonStreamProbe
-import com.liquidtv.app.data.sonix.SonixControlRepositoryImpl
+import com.liquidtv.app.data.sonix.DisabledSonixControlRepository
+import com.liquidtv.app.data.sonix.OfflineTrialSonixControlApi
+import com.liquidtv.app.data.sonix.SonixControlApi
+import com.liquidtv.app.data.trial.LocalTrialAccessManager
 import com.liquidtv.app.player.ExternalAudioController
 import com.liquidtv.app.player.Media3ExternalAudioController
 import com.liquidtv.app.domain.repository.AddonPreferencesRepository
 import com.liquidtv.app.domain.repository.ChannelRepository
 import com.liquidtv.app.domain.repository.SonixControlRepository
 import com.liquidtv.app.domain.repository.SubscriptionRepository
+import com.liquidtv.app.domain.repository.TrialAccessManager
 import com.liquidtv.app.domain.repository.UserPreferencesRepository
 import dagger.Binds
 import dagger.Module
@@ -195,11 +197,15 @@ abstract class RepositoryModule {
 
     @Binds
     @Singleton
-    abstract fun bindSonixControlApi(impl: HttpSonixControlApi): SonixControlApi
+    abstract fun bindSonixControlApi(impl: OfflineTrialSonixControlApi): SonixControlApi
 
     @Binds
     @Singleton
-    abstract fun bindSonixControlRepository(impl: SonixControlRepositoryImpl): SonixControlRepository
+    abstract fun bindSonixControlRepository(impl: DisabledSonixControlRepository): SonixControlRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindTrialAccessManager(impl: LocalTrialAccessManager): TrialAccessManager
 
     @Binds
     @Singleton

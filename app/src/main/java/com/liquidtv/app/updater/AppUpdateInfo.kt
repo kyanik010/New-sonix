@@ -3,7 +3,7 @@ package com.liquidtv.app.updater
 import kotlinx.serialization.Serializable
 
 /**
- * Metadata for an available application update hosted on SONIX-CONTROL or GitHub Releases.
+ * Metadata for an available application update on the Trail-only release channel.
  */
 @Serializable
 data class AppUpdateInfo(
@@ -16,7 +16,8 @@ data class AppUpdateInfo(
     val sha256: String? = null,
     val publishedAt: String? = null,
     val isMandatory: Boolean = false,
-    val source: String = "github",
+    val source: String = "github-trial",
+    val channel: String = "trial",
 )
 
 /**

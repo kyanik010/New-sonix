@@ -2,6 +2,7 @@ package com.liquidtv.app.player
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
@@ -39,9 +40,11 @@ import com.liquidtv.app.domain.model.SubtitleMediaMetadata
 import com.liquidtv.app.domain.model.SubtitleStyleSettings
 import com.liquidtv.app.domain.model.TrackInfo
 import com.liquidtv.app.domain.model.UserPreferences
+import com.liquidtv.app.domain.repository.ActiveTrialAccessManagerStub
 import com.liquidtv.app.domain.repository.AddonPreferencesRepository
 import com.liquidtv.app.domain.repository.ChannelRepository
 import com.liquidtv.app.domain.repository.SubscriptionRepository
+import com.liquidtv.app.domain.repository.TrialAccessManager
 import com.liquidtv.app.domain.repository.UserPreferencesRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -126,8 +129,32 @@ class PlayerViewModel @Inject constructor(
     private val externalAudioCatalogRepository: ExternalAudioCatalogRepository,
     private val addonAudioCatalogRepository: AddonAudioCatalogRepository,
     private val externalAudioController: ExternalAudioController,
+    private val trialAccessManager: TrialAccessManager,
     @ApplicationContext private val context: Context,
 ) : ViewModel() {
+
+    constructor(
+        channelRepository: ChannelRepository,
+        userPreferencesRepository: UserPreferencesRepository,
+        addonPreferencesRepository: AddonPreferencesRepository,
+        stremioAddonClient: StremioAddonClient,
+        subscriptionRepository: SubscriptionRepository,
+        externalAudioCatalogRepository: ExternalAudioCatalogRepository,
+        addonAudioCatalogRepository: AddonAudioCatalogRepository,
+        externalAudioController: ExternalAudioController,
+        context: Context,
+    ) : this(
+        channelRepository = channelRepository,
+        userPreferencesRepository = userPreferencesRepository,
+        addonPreferencesRepository = addonPreferencesRepository,
+        stremioAddonClient = stremioAddonClient,
+        subscriptionRepository = subscriptionRepository,
+        externalAudioCatalogRepository = externalAudioCatalogRepository,
+        addonAudioCatalogRepository = addonAudioCatalogRepository,
+        externalAudioController = externalAudioController,
+        trialAccessManager = ActiveTrialAccessManagerStub,
+        context = context,
+    )
 
     constructor(
         channelRepository: ChannelRepository,
@@ -150,6 +177,7 @@ class PlayerViewModel @Inject constructor(
             stremioAddonClient = stremioAddonClient,
         ),
         externalAudioController = externalAudioController,
+        trialAccessManager = ActiveTrialAccessManagerStub,
         context = context,
     )
 
@@ -451,7 +479,20 @@ class PlayerViewModel @Inject constructor(
         }
         observeExternalAudioEngine()
         observeInstalledAudioAddon()
-        preloadExternalAudioCatalog()
+        observeTrialExpiration()
+    }
+
+    private fun observeTrialExpiration() {
+        viewModelScope.launch {
+            trialAccessManager.trialState.collect { trialState ->
+                if (trialState.isExpired) {
+                    runCatching { stopAndExit() }
+                    runCatching {
+                        context.stopService(Intent(context, LiquidTVPlaybackService::class.java))
+                    }
+                }
+            }
+        }
     }
 
     private fun connectMediaController() {
@@ -1989,21 +2030,15 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun updateSubtitleStyle(transform: (SubtitleStyleSettings) -> SubtitleStyleSettings) {
-        viewModelScope.launch {
-            addonPreferencesRepository.updateSubtitleStyle(transform)
-        }
+        // Locked to premium subscribers in Trail-only build.
     }
 
     fun adjustSubtitleDelay(deltaMs: Int) {
-        updateSubtitleStyle { current ->
-            current.copy(delayMs = (current.delayMs + deltaMs).coerceIn(SubtitleStyleSettings.MIN_DELAY_MS, SubtitleStyleSettings.MAX_DELAY_MS))
-        }
+        // Locked to premium subscribers in Trail-only build.
     }
 
     fun setSubtitleDelay(delayMs: Int) {
-        updateSubtitleStyle { current ->
-            current.copy(delayMs = delayMs.coerceIn(SubtitleStyleSettings.MIN_DELAY_MS, SubtitleStyleSettings.MAX_DELAY_MS))
-        }
+        // Locked to premium subscribers in Trail-only build.
     }
 
     private fun refreshActiveSubtitleCue(explicitPosMs: Long? = null) {
@@ -2021,60 +2056,19 @@ class PlayerViewModel @Inject constructor(
     }
 
     // -------------------------------------------------------------------------
-    // External Audio (الصوت الخارجي) Controls
+    // External Audio (الصوت الخارجي) Controls — Audio Addons Only in Trial
     // -------------------------------------------------------------------------
 
-    private fun preloadExternalAudioCatalog() {
-        externalAudioCatalogRepository.peekCached()?.let { preloaded ->
-            if (preloaded.channels.isNotEmpty()) {
-                _state.update { current ->
-                    current.copy(
-                        externalAudio = current.externalAudio.copy(
-                            channels = preloaded.channels,
-                            lastUpdatedAt = preloaded.updatedAt ?: current.externalAudio.lastUpdatedAt,
-                            lastSyncedAtMs = preloaded.lastSyncedAtMs ?: current.externalAudio.lastSyncedAtMs,
-                            catalogWarning = preloaded.warning,
-                            catalogError = null,
-                        ),
-                    )
-                }
-            }
-        }
-        viewModelScope.launch {
-            val cached = externalAudioCatalogRepository.preload()
-            if (cached.channels.isNotEmpty()) {
-                _state.update { current ->
-                    val seeded = if (current.externalAudio.channels.isEmpty()) cached.channels else current.externalAudio.channels
-                    current.copy(
-                        externalAudio = current.externalAudio.copy(
-                            channels = seeded,
-                            lastUpdatedAt = cached.updatedAt ?: current.externalAudio.lastUpdatedAt,
-                            lastSyncedAtMs = cached.lastSyncedAtMs ?: current.externalAudio.lastSyncedAtMs,
-                            catalogWarning = current.externalAudio.catalogWarning ?: cached.warning,
-                            catalogError = null,
-                        ),
-                    )
-                }
-            }
-        }
-    }
-
     fun openExternalAudioSheet() {
-        val ramCached = externalAudioCatalogRepository.peekCached()
         _state.update { current ->
-            val seededChannels = if (current.externalAudio.channels.isNotEmpty()) {
-                current.externalAudio.channels
-            } else {
-                ramCached?.channels.orEmpty()
-            }
             current.copy(
                 showTrackSheet = false,
                 externalAudio = current.externalAudio.copy(
                     isSheetVisible = true,
-                    channels = seededChannels,
-                    lastUpdatedAt = ramCached?.updatedAt ?: current.externalAudio.lastUpdatedAt,
-                    lastSyncedAtMs = current.externalAudio.lastSyncedAtMs ?: ramCached?.lastSyncedAtMs,
+                    channels = emptyList(),
+                    selectedBrandFilter = AudioBrandFilter.AUDIO_ADDONS,
                     catalogError = null,
+                    catalogWarning = null,
                 ),
             )
         }
@@ -2084,39 +2078,6 @@ class PlayerViewModel @Inject constructor(
             !_state.value.externalAudio.isLoadingAddonCatalog
         ) {
             syncAddonAudioCatalog(forceRefresh = false)
-        }
-
-        // Local catalog is decoupled from panel network sync:
-        // if channels already exist locally, display them immediately without triggering network I/O.
-        if (_state.value.externalAudio.channels.isNotEmpty()) {
-            return
-        }
-
-        viewModelScope.launch {
-            val diskCached = externalAudioCatalogRepository.preload()
-            if (diskCached.channels.isNotEmpty()) {
-                _state.update { current ->
-                    val seeded = if (current.externalAudio.channels.isEmpty()) {
-                        diskCached.channels
-                    } else {
-                        current.externalAudio.channels
-                    }
-                    current.copy(
-                        externalAudio = current.externalAudio.copy(
-                            channels = seeded,
-                            lastUpdatedAt = diskCached.updatedAt ?: current.externalAudio.lastUpdatedAt,
-                            lastSyncedAtMs = current.externalAudio.lastSyncedAtMs ?: diskCached.lastSyncedAtMs,
-                            catalogWarning = diskCached.warning,
-                            catalogError = null,
-                        ),
-                    )
-                }
-            } else if (_state.value.externalAudio.channels.isEmpty() && !_state.value.externalAudio.addonAudioEnabled) {
-                // First-time open with no saved local cache yet: perform initial sync automatically.
-                syncExternalAudioCatalog(forceRefresh = false)
-            } else if (_state.value.externalAudio.channels.isEmpty()) {
-                syncExternalAudioCatalog(forceRefresh = false)
-            }
         }
     }
 
@@ -2130,116 +2091,17 @@ class PlayerViewModel @Inject constructor(
         if (_state.value.externalAudio.addonAudioEnabled) {
             syncAddonAudioCatalog(forceRefresh = forceRefresh)
         }
-        // Prevent duplicate concurrent syncs on rapid double-taps.
-        if (externalAudioCatalogJob?.isActive == true) {
-            return
-        }
-        val generation = ++externalAudioCatalogGeneration
-        externalAudioCatalogJob = viewModelScope.launch {
-            var lastEmittedStage: ExternalAudioSyncStage? = null
-            try {
-                _state.update { current ->
-                    current.copy(
-                        externalAudio = current.externalAudio.copy(
-                            isLoadingCatalog = true,
-                            syncStage = ExternalAudioSyncStage.CONNECTING_PANEL,
-                            syncStageMessage = ExternalAudioSyncStage.CONNECTING_PANEL.defaultMessageAr,
-                            catalogError = null,
-                            catalogWarning = null,
-                        ),
-                    )
-                }
-
-                val result = externalAudioCatalogRepository.syncFromPanelWithProgress(
-                    forceRefresh = forceRefresh,
-                ) { stage ->
-                    lastEmittedStage = stage
-                    if (externalAudioCatalogGeneration == generation &&
-                        stage != ExternalAudioSyncStage.SUCCEEDED &&
-                        stage != ExternalAudioSyncStage.FAILED
-                    ) {
-                        _state.update { current ->
-                            current.copy(
-                                externalAudio = current.externalAudio.copy(
-                                    syncStage = stage,
-                                    syncStageMessage = stage.defaultMessageAr,
-                                ),
-                            )
-                        }
-                    }
-                }
-
-                _state.update { current ->
-                    val failed = lastEmittedStage == ExternalAudioSyncStage.FAILED ||
-                        result.error != null ||
-                        result.channels.isEmpty()
-                    val mergedChannels = if (result.channels.isNotEmpty()) {
-                        result.channels
-                    } else {
-                        current.externalAudio.channels
-                    }
-                    if (!failed) {
-                        current.copy(
-                            externalAudio = current.externalAudio.copy(
-                                channels = mergedChannels,
-                                lastUpdatedAt = result.updatedAt ?: current.externalAudio.lastUpdatedAt,
-                                lastSyncedAtMs = result.lastSyncedAtMs ?: current.externalAudio.lastSyncedAtMs,
-                                syncStage = ExternalAudioSyncStage.SUCCEEDED,
-                                syncStageMessage = ExternalAudioSyncStage.SUCCEEDED.defaultMessageAr,
-                                catalogWarning = result.warning,
-                                catalogError = null,
-                            ),
-                        )
-                    } else {
-                        val reason = result.error
-                            ?: result.warning
-                            ?: ExternalAudioSyncStage.FAILED.defaultMessageAr
-                        val failStageMsg = if (reason.startsWith(ExternalAudioSyncStage.FAILED.defaultMessageAr)) {
-                            reason
-                        } else {
-                            "${ExternalAudioSyncStage.FAILED.defaultMessageAr}: $reason"
-                        }
-                        current.copy(
-                            externalAudio = current.externalAudio.copy(
-                                channels = mergedChannels,
-                                lastUpdatedAt = result.updatedAt ?: current.externalAudio.lastUpdatedAt,
-                                lastSyncedAtMs = current.externalAudio.lastSyncedAtMs ?: result.lastSyncedAtMs,
-                                syncStage = ExternalAudioSyncStage.FAILED,
-                                syncStageMessage = failStageMsg,
-                                catalogWarning = result.warning,
-                                catalogError = if (mergedChannels.isEmpty()) reason else null,
-                            ),
-                        )
-                    }
-                }
-            } catch (ce: kotlinx.coroutines.CancellationException) {
-                throw ce
-            } catch (e: Exception) {
-                _state.update { current ->
-                    val hasChannels = current.externalAudio.channels.isNotEmpty()
-                    val reason = e.message ?: "تعذّر تحميل قائمة الصوت الخارجي"
-                    current.copy(
-                        externalAudio = current.externalAudio.copy(
-                            syncStage = ExternalAudioSyncStage.FAILED,
-                            syncStageMessage = "${ExternalAudioSyncStage.FAILED.defaultMessageAr}: $reason",
-                            catalogWarning = if (hasChannels) {
-                                "${ExternalAudioSyncStage.FAILED.defaultMessageAr}: $reason — تم الاحتفاظ بالنسخة المحلية"
-                            } else {
-                                null
-                            },
-                            catalogError = if (hasChannels) null else reason,
-                        ),
-                    )
-                }
-            } finally {
-                if (externalAudioCatalogGeneration == generation) {
-                    _state.update { current ->
-                        current.copy(
-                            externalAudio = current.externalAudio.copy(isLoadingCatalog = false),
-                        )
-                    }
-                }
-            }
+        _state.update { current ->
+            current.copy(
+                externalAudio = current.externalAudio.copy(
+                    isLoadingCatalog = false,
+                    channels = emptyList(),
+                    syncStage = ExternalAudioSyncStage.IDLE,
+                    syncStageMessage = null,
+                    catalogError = null,
+                    catalogWarning = null,
+                ),
+            )
         }
     }
 
@@ -2250,11 +2112,14 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun setExternalAudioBrandFilter(filter: AudioBrandFilter) {
-        _state.update {
-            it.copy(externalAudio = it.externalAudio.copy(selectedBrandFilter = filter))
+        // beIN and ALWAN panel sources are locked in Trail-only; keep filter pinned to AUDIO_ADDONS.
+        if (filter != AudioBrandFilter.AUDIO_ADDONS) {
+            return
         }
-        if (filter == AudioBrandFilter.AUDIO_ADDONS &&
-            _state.value.externalAudio.addonAudioEnabled &&
+        _state.update {
+            it.copy(externalAudio = it.externalAudio.copy(selectedBrandFilter = AudioBrandFilter.AUDIO_ADDONS))
+        }
+        if (_state.value.externalAudio.addonAudioEnabled &&
             _state.value.externalAudio.addonChannels.isEmpty() &&
             !_state.value.externalAudio.isLoadingAddonCatalog
         ) {
@@ -2263,6 +2128,9 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun selectExternalAudioChannel(channel: ExternalAudioChannel) {
+        if (channel.sourceType != ExternalAudioSourceType.ADDON) {
+            return
+        }
         val selectionStartedAtMs = SystemClock.elapsedRealtime()
         val selectionGen = ++addonAudioSelectionGeneration
         addonAudioSelectJob?.cancel()

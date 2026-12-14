@@ -1,7 +1,8 @@
 {
+  "channel": "trial",
   "versionName": "1.1.3",
   "versionCode": 7,
-  "releaseTitle": "SONIX IPTV v1.1.3",
-  "changelog": "- توحيد مصدر تحديثات التطبيق مع مستودع New-sonix\n- إصلاح فحص التحديثات اليدوي والتلقائي\n- تحسين مسار بناء ونشر نسخة Release الموقعة وإلغاء التنزيل بأمان",
-  "apkUrl": "https://github.com/kyanik010/New-sonix/releases/download/v1.1.3/app-release.apk"
+  "releaseTitle": "SONIX IPTV Trial v1.1.3",
+  "changelog": "- نسخة SONIX IPTV التجريبية المستقلة (20 يوماً)\n- قناة تحديثات مستقلة خاصة بفرع Trail-only",
+  "apkUrl": "https://github.com/kyanik010/New-sonix/releases/download/trial-v1.1.3/app-release.apk"
 }

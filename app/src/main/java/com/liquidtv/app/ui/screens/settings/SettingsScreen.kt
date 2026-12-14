@@ -25,6 +25,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -33,12 +34,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -521,7 +524,7 @@ private fun SettingsDetailPane(
                         when (selectedSection) {
                             SettingsSection.Subscriptions -> {
                                 item {
-                                    SettingHeader("قوائم التشغيل والمزامنة", "إدارة قوائم التشغيل وحالة الجهاز ودليل البرامج")
+                                    SettingHeader("قوائم التشغيل والمزامنة", "إدارة قوائم التشغيل ودليل البرامج")
                                 }
                                 item {
                                     val sub = uiState.activeSubscription
@@ -537,23 +540,6 @@ private fun SettingsDetailPane(
                                         },
                                         onClick = onManageSubscriptions,
                                         testTag = "setting_manage_subscriptions",
-                                    )
-                                }
-                                item {
-                                    val sonix = uiState.sonixState
-                                    val deviceIdLabel = sonix.deviceCode?.takeIf { it.isNotBlank() } ?: "غير مسجل بعد"
-                                    val subLine = sonix.subscription?.let { pSub ->
-                                        val end = formatIsoDateShortAr(pSub.endsAt)
-                                        if (end != null) " • ينتهي: $end" else ""
-                                    }.orEmpty()
-                                    SettingItemTile(
-                                        title = "حالة الجهاز (معرّف الجهاز: $deviceIdLabel)",
-                                        subtitle = "حالة الجهاز: ${localizedSonixAccessStatusAr(sonix.accessStatus)}$subLine • اضغط للمزامنة الآن",
-                                        action = {
-                                            Icon(Icons.Filled.Devices, null, tint = colors.accentText)
-                                        },
-                                        onClick = { viewModel.syncWithControlPanel() },
-                                        testTag = "setting_sonix_sync",
                                     )
                                 }
                                 item {
@@ -1022,14 +1008,23 @@ private fun ThemeSelectionCard(
 ) {
     val activeColors = AppTheme.colors
     val p = theme.palette
+    val isLocked = !AppThemeCatalog.isAllowed(theme.id)
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
 
     LiquidGlassSurface(
         modifier = modifier
-            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
-            .focusable(interactionSource = interactionSource)
-            .semantics { selected = isSelected }
+            .focusProperties { canFocus = !isLocked }
+            .then(
+                if (!isLocked) {
+                    Modifier
+                        .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+                        .focusable(interactionSource = interactionSource)
+                } else {
+                    Modifier
+                },
+            )
+            .semantics { selected = isSelected && !isLocked }
             .testTag("theme_card_${theme.id}"),
         cornerRadius = 18.dp,
         glassColor = activeColors.card,
@@ -1040,15 +1035,16 @@ private fun ThemeSelectionCard(
             else -> activeColors.border
         },
         borderAlpha = if (isSelected || isFocused) 0.95f else 0.55f,
-        isFocused = isFocused,
+        isFocused = isFocused && !isLocked,
         lightweight = true,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(if (compactHeight) 10.dp else 12.dp),
-            verticalArrangement = Arrangement.spacedBy(if (compactHeight) 8.dp else 10.dp),
-        ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(if (compactHeight) 10.dp else 12.dp),
+                verticalArrangement = Arrangement.spacedBy(if (compactHeight) 8.dp else 10.dp),
+            ) {
             // Real Mini-UI Preview Canvas using the theme's own palette & wave colors
             Box(
                 modifier = Modifier
@@ -1278,6 +1274,54 @@ private fun ThemeSelectionCard(
                             .background(swatch)
                             .border(1.dp, activeColors.border.copy(alpha = 0.8f), CircleShape),
                     )
+                }
+            }
+            }
+
+            if (isLocked) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color.Black.copy(alpha = 0.78f))
+                        .focusProperties { canFocus = false }
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    awaitPointerEvent()
+                                }
+                            }
+                        }
+                        .padding(10.dp)
+                        .testTag("theme_card_lock_${theme.id}"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.12f))
+                                .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Lock,
+                                contentDescription = com.liquidtv.app.domain.model.TrialConstants.PREMIUM_FEATURE_LOCK_MESSAGE,
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        Text(
+                            text = com.liquidtv.app.domain.model.TrialConstants.PREMIUM_FEATURE_LOCK_MESSAGE,
+                            style = LiquidTypography.LabelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
                 }
             }
         }

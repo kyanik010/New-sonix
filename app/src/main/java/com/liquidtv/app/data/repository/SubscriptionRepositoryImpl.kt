@@ -132,6 +132,9 @@ class SubscriptionRepositoryImpl @Inject constructor(
         activate: Boolean,
     ): Result<Subscription> {
         currentCoroutineContext().ensureActive()
+        if (origin == SubscriptionOrigin.PANEL_SERVER) {
+            return Result.failure(IllegalStateException(TrialConstants.PREMIUM_CUSTOM_SERVERS_LOCK_MESSAGE))
+        }
         val cleanUser = username.trim()
         val cleanPass = password.trim()
         if (cleanUser.isEmpty()) {
@@ -199,15 +202,7 @@ class SubscriptionRepositoryImpl @Inject constructor(
             val sub = subscriptionDao.getSubscriptionById(subscriptionId)
                 ?: return@withContext Result.failure(IllegalArgumentException("قائمة التشغيل غير موجودة"))
             if (sub.origin == SubscriptionOrigin.PANEL_SERVER.name) {
-                val panelState = sonixControlRepository?.state?.value
-                if (panelState != null && (panelState.isBlockedOrRevoked || panelState.isPanelExpired)) {
-                    val reason = if (panelState.isBlockedOrRevoked) {
-                        "تم إيقاف هذا الجهاز حالياً"
-                    } else {
-                        "انتهت صلاحية اشتراك هذا الجهاز"
-                    }
-                    return@withContext Result.failure(IllegalStateException(reason))
-                }
+                return@withContext Result.failure(IllegalStateException(TrialConstants.PREMIUM_CUSTOM_SERVERS_LOCK_MESSAGE))
             }
             subscriptionDao.setActiveSubscription(subscriptionId)
             val liveCount = channelDao.countChannelsByType(subscriptionId, MediaType.LIVE.name)
@@ -580,26 +575,12 @@ class SubscriptionRepositoryImpl @Inject constructor(
         val pass: String
         val auth: XtreamAuthResponse
         try {
-            val sonixSnapshot = sonixControlRepository?.state?.value
-            if (sonixSnapshot?.isBlockedOrRevoked == true) {
-                throw IllegalStateException("تم إيقاف هذا الجهاز حالياً")
-            }
-            if (sonixSnapshot?.isPanelExpired == true) {
-                throw IllegalStateException("انتهت صلاحية اشتراك هذا الجهاز")
+            if (sub.origin == SubscriptionOrigin.PANEL_SERVER.name) {
+                throw IllegalStateException(TrialConstants.PREMIUM_CUSTOM_SERVERS_LOCK_MESSAGE)
             }
 
-            var activeServerUrl = sub.serverUrl
-            var activePanelName = sub.panelServerName
-
-            if (sub.origin == SubscriptionOrigin.PANEL_SERVER.name &&
-                !sub.panelServerId.isNullOrBlank() &&
-                sonixControlRepository != null
-            ) {
-                val resolved = sonixControlRepository.resolveAssignedServer(sub.panelServerId)
-                    .getOrElse { err -> throw err }
-                activeServerUrl = xtreamApi.normalizeServerUrl(resolved.serverUrl)
-                activePanelName = resolved.name
-            }
+            val activeServerUrl = sub.serverUrl
+            val activePanelName = sub.panelServerName
 
             currentCoroutineContext().ensureActive()
             ensureNotDeleted(sub.id)

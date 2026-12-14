@@ -421,13 +421,23 @@ object AppThemeCatalog {
 
     private val byId: Map<String, ThemeDefinition> = allThemes.associateBy { it.id }
 
+    val ALLOWED_TRIAL_THEME_IDS: Set<String> = setOf(
+        RoyalNavy.id,
+        EmeraldPalace.id,
+    )
+
+    fun isAllowed(themeId: String?): Boolean {
+        val normalized = themeId?.trim()?.lowercase().orEmpty()
+        return normalized in ALLOWED_TRIAL_THEME_IDS
+    }
+
     /**
-     * Resolves a stored theme ID (or atmosphere slug) into a valid [ThemeDefinition],
-     * falling back safely to [RoyalNavy] if null, blank, unknown, or corrupted.
+     * Resolves a stored theme ID into an allowed Trial theme ([RoyalNavy] or [EmeraldPalace]),
+     * falling back safely to [RoyalNavy] if locked, null, blank, unknown, or corrupted.
      */
     fun resolve(themeId: String?): ThemeDefinition {
-        if (themeId.isNullOrBlank()) return defaultTheme
-        val normalized = themeId.trim().lowercase()
+        if (!isAllowed(themeId)) return defaultTheme
+        val normalized = themeId!!.trim().lowercase()
         return byId[normalized] ?: defaultTheme
     }
 }

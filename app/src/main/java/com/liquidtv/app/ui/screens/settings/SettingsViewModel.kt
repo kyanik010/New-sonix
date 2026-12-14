@@ -149,6 +149,7 @@ class SettingsViewModel @Inject constructor(
     // --- Appearance & Ambient ---
 
     fun selectAppTheme(themeId: String) {
+        if (!AppThemeCatalog.isAllowed(themeId)) return
         viewModelScope.launch {
             userPreferencesRepository.setAppTheme(themeId)
         }
@@ -287,28 +288,7 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun syncWithControlPanel() {
-        val repo = sonixControlRepository ?: return
-        viewModelScope.launch {
-            _uiState.update { it.copy(isRefreshing = true, error = null, successMessage = null) }
-            repo.syncNow(force = true)
-                .onSuccess {
-                    _uiState.update {
-                        it.copy(isRefreshing = false, successMessage = "تم تحديث حالة الجهاز والإعدادات بنجاح")
-                    }
-                }
-                .onFailure { throwable ->
-                    runCatching { android.util.Log.w("SettingsViewModel", "syncWithControlPanel failed", throwable) }
-                    _uiState.update {
-                        it.copy(
-                            isRefreshing = false,
-                            error = throwable.message?.takeIf { msg -> !msg.contains("HTTP", ignoreCase = true) }
-                                ?: "تعذرت مزامنة الإعدادات حالياً، يرجى المحاولة لاحقاً.",
-                        )
-                    }
-                }
-        }
-    }
+    fun syncWithControlPanel() = Unit
 
     fun dismissError() {
         _uiState.update { it.copy(error = null) }

@@ -163,20 +163,21 @@ class DefaultExternalAudioCatalogRepository internal constructor(
     private val cacheFile: File
         get() = File(context.filesDir, CACHE_FILE_NAME)
 
-    override fun peekCached(): ExternalAudioCatalogResult? = inMemoryCache.get()?.result
+    override fun peekCached(): ExternalAudioCatalogResult? = null
 
     override suspend fun preload(): ExternalAudioCatalogResult = loadCached()
 
-    override suspend fun loadCached(): ExternalAudioCatalogResult {
-        inMemoryCache.get()?.let { return it.result }
-        return withContext(Dispatchers.IO) {
-            readCachedState()?.result ?: ExternalAudioCatalogResult(
+    override suspend fun loadCached(): ExternalAudioCatalogResult =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                if (cacheFile.exists()) cacheFile.delete()
+            }
+            ExternalAudioCatalogResult(
                 channels = emptyList(),
                 fromCache = false,
-                error = "لا توجد مصادر صوت محفوظة بعد",
+                error = com.liquidtv.app.domain.model.TrialConstants.PREMIUM_FEATURE_LOCK_MESSAGE,
             )
         }
-    }
 
     override suspend fun syncFromPanel(forceRefresh: Boolean): ExternalAudioCatalogResult =
         syncFromPanelWithProgress(forceRefresh = forceRefresh) {}
@@ -185,62 +186,12 @@ class DefaultExternalAudioCatalogRepository internal constructor(
         forceRefresh: Boolean,
         onProgress: (ExternalAudioSyncStage) -> Unit,
     ): ExternalAudioCatalogResult {
-        while (true) {
-            coroutineContext.ensureActive()
-            var isOwner = false
-            var ownerSync: InFlightSync? = null
-            var joinSync: InFlightSync? = null
-
-            synchronized(inFlightLock) {
-                val active = inFlightSync
-                if (active != null) {
-                    active.listeners.add(onProgress)
-                    joinSync = active
-                } else {
-                    val created = InFlightSync(
-                        forceRefresh = forceRefresh,
-                        deferred = CompletableDeferred(),
-                        listeners = CopyOnWriteArrayList<(ExternalAudioSyncStage) -> Unit>().apply {
-                            add(onProgress)
-                        },
-                    )
-                    inFlightSync = created
-                    ownerSync = created
-                    isOwner = true
-                }
-            }
-
-            if (!isOwner) {
-                val active = joinSync!!
-                val sharedResult = active.deferred.await()
-                if (sharedResult != null && (!forceRefresh || active.forceRefresh)) {
-                    return sharedResult
-                }
-                continue
-            }
-
-            val mine = ownerSync!!
-            var resolvedResult: ExternalAudioCatalogResult? = null
-            try {
-                resolvedResult = syncMutex.withLock {
-                    withContext(Dispatchers.IO) {
-                        executeSyncInternal(forceRefresh) { stage ->
-                            mine.listeners.forEach { listener ->
-                                runCatching { listener(stage) }
-                            }
-                        }
-                    }
-                }
-                return resolvedResult
-            } finally {
-                mine.deferred.complete(resolvedResult)
-                synchronized(inFlightLock) {
-                    if (inFlightSync === mine) {
-                        inFlightSync = null
-                    }
-                }
-            }
-        }
+        onProgress(ExternalAudioSyncStage.FAILED)
+        return ExternalAudioCatalogResult(
+            channels = emptyList(),
+            fromCache = false,
+            error = com.liquidtv.app.domain.model.TrialConstants.PREMIUM_FEATURE_LOCK_MESSAGE,
+        )
     }
 
     private suspend fun executeSyncInternal(

@@ -1,24 +1,37 @@
 package com.liquidtv.app.ui
 
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import android.content.Intent
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.liquidtv.app.ui.components.GlassPanelMessageDialog
-import com.liquidtv.app.ui.components.MaintenanceBannerStrip
+import com.liquidtv.app.player.LiquidTVPlaybackService
 import com.liquidtv.app.ui.components.SONIX_SPLASH_TOTAL_DURATION_MS
-import com.liquidtv.app.ui.components.SonixBlockedAccessOverlay
 import com.liquidtv.app.ui.components.SonixSplashOverlay
+import com.liquidtv.app.ui.components.TrialExpiredOverlay
 import com.liquidtv.app.ui.navigation.LiquidTVNavGraph
 import com.liquidtv.app.ui.navigation.MirrorBubbleNavigation
 import com.liquidtv.app.ui.navigation.NavDestination
@@ -33,7 +46,7 @@ import kotlinx.coroutines.delay
 
 /**
  * Root composable that coordinates the 5-second cinematic SONIX IPTV startup splash,
- * subscription startup gate, device status/messages/updates overlays,
+ * subscription startup gate, local 20-day trial expiration lock, trial-channel update dialog,
  * inactivity screensaver timer, and Mirror Bubble navigation.
  */
 @Composable
@@ -44,6 +57,7 @@ fun LiquidTVApp(
     loginViewModelProvider: (@Composable () -> LoginViewModel)? = null,
     homeViewModelProvider: (@Composable () -> HomeViewModel)? = null,
 ) {
+    val context = LocalContext.current
     val rootState by startupViewModel.rootState.collectAsStateWithLifecycle()
     val isSplashFinished by startupViewModel.isSplashFinished.collectAsStateWithLifecycle()
     val updateState by updateViewModel.updateState.collectAsStateWithLifecycle()
@@ -51,7 +65,7 @@ fun LiquidTVApp(
     var splashFadeStarted by remember { mutableStateOf(false) }
 
     val gate = rootState.gate
-    val sonixState = rootState.sonixState
+    val isTrialExpired = rootState.trialState.isExpired
     val isStartupResolved = gate !is AppStartupGate.Checking
     var lockedStartDestination by rememberSaveable { mutableStateOf<String?>(null) }
     if (isStartupResolved && lockedStartDestination == null) {
@@ -61,8 +75,17 @@ fun LiquidTVApp(
             Screen.Login.createRoute(allowBack = false)
         }
     }
-    val showSplash = !isSplashFinished || !isStartupResolved
-    val showDestinationUnderlay = isStartupResolved && (isSplashFinished || splashFadeStarted)
+
+    LaunchedEffect(isTrialExpired) {
+        if (isTrialExpired) {
+            runCatching {
+                context.stopService(Intent(context, LiquidTVPlaybackService::class.java))
+            }
+        }
+    }
+
+    val showSplash = !isTrialExpired && (!isSplashFinished || !isStartupResolved)
+    val showDestinationUnderlay = isTrialExpired || (isStartupResolved && (isSplashFinished || splashFadeStarted))
 
     Box(
         modifier = Modifier
@@ -70,22 +93,10 @@ fun LiquidTVApp(
             .background(Color(0xFF030307)),
     ) {
         if (showDestinationUnderlay) {
-            if (sonixState.isBlockedOrRevoked) {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    SonixBlockedAccessOverlay(
-                        sonixState = sonixState,
-                        onRetrySync = startupViewModel::refreshPanelStatus,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    if (isSplashFinished) {
-                        GlassUpdateDialog(
-                            updateState = updateState,
-                            onUpdateClick = { info -> updateViewModel.startDownload(info) },
-                            onInstallClick = { updateViewModel.installCurrentUpdate() },
-                            onDismiss = { updateViewModel.dismiss() },
-                        )
-                    }
-                }
+            if (isTrialExpired) {
+                TrialExpiredOverlay(
+                    modifier = Modifier.fillMaxSize(),
+                )
             } else {
                 val navController = rememberNavController()
                 val navBackStack by navController.currentBackStackEntryAsState()
@@ -214,28 +225,7 @@ fun LiquidTVApp(
                         }
                     }
 
-                    if (sonixState.settings.maintenanceMode &&
-                        sonixState.settings.maintenanceMessage.isNotBlank() &&
-                        !currentRoute.orEmpty().startsWith("player/")
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .align(Alignment.BottomCenter)
-                                .windowInsetsPadding(WindowInsets.navigationBars)
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            MaintenanceBannerStrip(message = sonixState.settings.maintenanceMessage)
-                        }
-                    }
-
                     if (isSplashFinished) {
-                        GlassPanelMessageDialog(
-                            message = sonixState.pendingMessages.firstOrNull(),
-                            onAcknowledge = startupViewModel::acknowledgeMessage,
-                        )
-
                         GlassUpdateDialog(
                             updateState = updateState,
                             onUpdateClick = { info -> updateViewModel.startDownload(info) },

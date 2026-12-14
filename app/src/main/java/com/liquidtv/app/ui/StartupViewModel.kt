@@ -4,17 +4,22 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.liquidtv.app.data.sonix.SonixSyncState
 import com.liquidtv.app.domain.model.Subscription
+import com.liquidtv.app.domain.model.TrialState
 import com.liquidtv.app.domain.model.UserPreferences
+import com.liquidtv.app.domain.repository.ActiveTrialAccessManagerStub
 import com.liquidtv.app.domain.repository.SonixControlRepository
 import com.liquidtv.app.domain.repository.SubscriptionRepository
+import com.liquidtv.app.domain.repository.TrialAccessManager
 import com.liquidtv.app.domain.repository.UserPreferencesRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -28,14 +33,27 @@ data class RootUiState(
     val gate: AppStartupGate = AppStartupGate.Checking,
     val preferences: UserPreferences = UserPreferences(),
     val sonixState: SonixSyncState = SonixSyncState(),
+    val trialState: TrialState = TrialState(),
 )
 
 @HiltViewModel
 class StartupViewModel @Inject constructor(
     subscriptionRepository: SubscriptionRepository,
     userPreferencesRepository: UserPreferencesRepository,
-    private val sonixControlRepository: SonixControlRepository,
+    @Suppress("UNUSED_PARAMETER") private val sonixControlRepository: SonixControlRepository,
+    private val trialAccessManager: TrialAccessManager,
 ) : ViewModel() {
+
+    constructor(
+        subscriptionRepository: SubscriptionRepository,
+        userPreferencesRepository: UserPreferencesRepository,
+        sonixControlRepository: SonixControlRepository,
+    ) : this(
+        subscriptionRepository = subscriptionRepository,
+        userPreferencesRepository = userPreferencesRepository,
+        sonixControlRepository = sonixControlRepository,
+        trialAccessManager = ActiveTrialAccessManagerStub,
+    )
 
     private val _isSplashFinished = MutableStateFlow(false)
     val isSplashFinished: StateFlow<Boolean> = _isSplashFinished.asStateFlow()
@@ -44,12 +62,24 @@ class StartupViewModel @Inject constructor(
     var splashResumeProgress: Float = 0f
         private set
 
+    init {
+        if (trialAccessManager !== ActiveTrialAccessManagerStub) {
+            viewModelScope.launch {
+                while (isActive) {
+                    trialAccessManager.refreshTrialStatus()
+                    delay(TRIAL_RECHECK_INTERVAL_MS)
+                }
+            }
+        }
+    }
+
     val rootState: StateFlow<RootUiState> = combine(
         subscriptionRepository.allSubscriptions,
         subscriptionRepository.activeSubscription,
         userPreferencesRepository.userPreferences,
         sonixControlRepository.state,
-    ) { allSubscriptions, activeSubscription, prefs, sonix ->
+        trialAccessManager.trialState,
+    ) { allSubscriptions, activeSubscription, prefs, sonix, trial ->
         val gate = when {
             allSubscriptions.isEmpty() || activeSubscription == null -> AppStartupGate.NeedsLogin
             else -> AppStartupGate.Ready(activeSubscription)
@@ -58,6 +88,7 @@ class StartupViewModel @Inject constructor(
             gate = gate,
             preferences = prefs,
             sonixState = sonix,
+            trialState = trial,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -76,15 +107,11 @@ class StartupViewModel @Inject constructor(
         _isSplashFinished.value = true
     }
 
-    fun refreshPanelStatus() {
-        viewModelScope.launch {
-            sonixControlRepository.syncNow(force = true)
-        }
-    }
+    fun refreshPanelStatus() = Unit
 
-    fun acknowledgeMessage(messageId: String) {
-        viewModelScope.launch {
-            sonixControlRepository.acknowledgeMessage(messageId)
-        }
+    fun acknowledgeMessage(@Suppress("UNUSED_PARAMETER") messageId: String) = Unit
+
+    private companion object {
+        const val TRIAL_RECHECK_INTERVAL_MS = 30_000L
     }
 }

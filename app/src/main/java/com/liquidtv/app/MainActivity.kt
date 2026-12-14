@@ -1,5 +1,6 @@
 package com.liquidtv.app
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -11,13 +12,14 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
-import com.liquidtv.app.data.audio.ExternalAudioCatalogRepository
-import com.liquidtv.app.domain.repository.SonixControlRepository
+import com.liquidtv.app.domain.repository.TrialAccessManager
 import com.liquidtv.app.domain.repository.UserPreferencesRepository
+import com.liquidtv.app.player.LiquidTVPlaybackService
 import com.liquidtv.app.ui.LiquidTVApp
 import com.liquidtv.app.ui.theme.AppThemeCatalog
 import com.liquidtv.app.ui.theme.LiquidTVTheme
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -28,10 +30,7 @@ class MainActivity : ComponentActivity() {
     lateinit var userPreferencesRepository: UserPreferencesRepository
 
     @Inject
-    lateinit var sonixControlRepository: SonixControlRepository
-
-    @Inject
-    lateinit var externalAudioCatalogRepository: ExternalAudioCatalogRepository
+    lateinit var trialAccessManager: TrialAccessManager
 
     private var hasStoppedInBackground = false
 
@@ -44,18 +43,15 @@ class MainActivity : ComponentActivity() {
         insetsController.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
 
-
-
-        // Preload cached external audio + sync once on initial launch (NOT a configuration change)
-        if (savedInstanceState == null) {
-            lifecycleScope.launch {
-                externalAudioCatalogRepository.preload()
-            }
-            lifecycleScope.launch {
-                sonixControlRepository.onAppForeground()
-                val panelState = sonixControlRepository.state.value
-                if (panelState.accessAllowed && panelState.audioSource.configured) {
-                    externalAudioCatalogRepository.syncFromPanel(forceRefresh = false)
+        lifecycleScope.launch {
+            trialAccessManager.refreshTrialStatus()
+        }
+        lifecycleScope.launch {
+            trialAccessManager.trialState.collectLatest { state ->
+                if (state.isExpired) {
+                    runCatching {
+                        stopService(Intent(this@MainActivity, LiquidTVPlaybackService::class.java))
+                    }
                 }
             }
         }
@@ -80,16 +76,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        // Sync cleanly when returning to the app from background (no 5-minute polling)
         if (hasStoppedInBackground) {
             hasStoppedInBackground = false
-            lifecycleScope.launch {
-                sonixControlRepository.onAppForeground()
-                val panelState = sonixControlRepository.state.value
-                if (panelState.accessAllowed && panelState.audioSource.configured) {
-                    externalAudioCatalogRepository.syncFromPanel(forceRefresh = false)
-                }
-            }
+        }
+        lifecycleScope.launch {
+            trialAccessManager.refreshTrialStatus()
         }
     }
 

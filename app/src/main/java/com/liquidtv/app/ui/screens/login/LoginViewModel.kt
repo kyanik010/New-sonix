@@ -62,8 +62,6 @@ class LoginViewModel @Inject constructor(
     private var connectJob: Job? = null
 
     init {
-        // Always register/sync this installation and fetch the active server catalog on app startup.
-        viewModelScope.launch { sonixControlRepository.refreshAvailableServers(forceSync = true) }
         viewModelScope.launch {
             combine(
                 subscriptionRepository.allSubscriptions,
@@ -73,41 +71,12 @@ class LoginViewModel @Inject constructor(
                 Triple(playlists, sonix, sync)
             }.collect { (playlists, sonix, sync) ->
                 _uiState.update { current ->
-                    val effectiveServers = if (sonix.hasLoadedCatalog) {
-                        sonix.availableServers
-                    } else {
-                        sonix.availableServers.ifEmpty { sonix.assignedServers }
-                    }
-                    val panelUnavailable = !sonix.catalogError.isNullOrBlank() || effectiveServers.isEmpty()
-
-                    // Auto-respect admin policy when panel is healthy, never blocking Normal URL if panel fails/empty.
-                    val resolvedMode = when {
-                        current.editingOrigin == SubscriptionOrigin.PANEL_SERVER -> SubscriptionOrigin.PANEL_SERVER
-                        current.serverMode == SubscriptionOrigin.NORMAL_URL &&
-                            !sonix.settings.allowNormalUrlLogin &&
-                            !panelUnavailable &&
-                            sonix.settings.allowPanelServers -> SubscriptionOrigin.PANEL_SERVER
-                        current.serverMode == SubscriptionOrigin.PANEL_SERVER &&
-                            !sonix.settings.allowPanelServers &&
-                            sonix.settings.allowNormalUrlLogin -> SubscriptionOrigin.NORMAL_URL
-                        else -> current.serverMode
-                    }
-
-                    val availableMatch = current.selectedPanelServerId?.let { selId ->
-                        effectiveServers.firstOrNull { it.id == selId }
-                    }
-                    val serverRemovedFromCatalog = sonix.hasLoadedCatalog &&
-                        current.selectedPanelServerId != null &&
-                        availableMatch == null &&
-                        current.editingOrigin != SubscriptionOrigin.PANEL_SERVER
-
                     current.copy(
                         savedPlaylists = playlists,
                         sonixState = sonix,
-                        serverMode = resolvedMode,
-                        selectedPanelServerId = if (serverRemovedFromCatalog) null else (availableMatch?.id ?: current.selectedPanelServerId),
-                        selectedPanelServerName = if (serverRemovedFromCatalog) null else (availableMatch?.name ?: current.selectedPanelServerName),
-                        isServerFormDialogOpen = if (serverRemovedFromCatalog && !current.isNormalUrlSelected) false else current.isServerFormDialogOpen,
+                        serverMode = SubscriptionOrigin.NORMAL_URL,
+                        selectedPanelServerId = null,
+                        selectedPanelServerName = null,
                         progress = if (current.isConnecting) sync.loadingProgress else current.progress,
                         statusMessage = if (current.isConnecting) (sync.statusMessage ?: current.statusMessage) else current.statusMessage,
                     )
@@ -121,22 +90,7 @@ class LoginViewModel @Inject constructor(
         _uiState.update { it.copy(activeSection = section, errorMessage = null, playlistMessage = null) }
     }
 
-    fun toggleServerSelector() {
-        val current = _uiState.value
-        if (current.isConnecting) return
-        val nextExpanded = !current.isServerSelectorExpanded
-        _uiState.update { state ->
-            state.copy(
-                isServerSelectorExpanded = nextExpanded,
-                errorMessage = null,
-            )
-        }
-        if (nextExpanded && !_uiState.value.sonixState.isCatalogLoading) {
-            viewModelScope.launch {
-                sonixControlRepository.refreshAvailableServers(forceSync = false)
-            }
-        }
-    }
+    fun toggleServerSelector() = Unit
 
     fun collapseServerSelector() {
         if (_uiState.value.isConnecting) return
@@ -166,28 +120,12 @@ class LoginViewModel @Inject constructor(
         }
     }
 
-    fun switchServerFromDialog() {
-        val current = _uiState.value
-        if (current.isConnecting || current.editingOrigin == SubscriptionOrigin.PANEL_SERVER) return
-        _uiState.update { state ->
-            state.copy(
-                isServerFormDialogOpen = false,
-                isServerSelectorExpanded = true,
-                errorMessage = null,
-            )
-        }
-        if (!_uiState.value.sonixState.isCatalogLoading) {
-            viewModelScope.launch {
-                sonixControlRepository.refreshAvailableServers(forceSync = false)
-            }
-        }
-    }
+    fun switchServerFromDialog() = Unit
 
     fun toggleNormalUrlSection() {
         val current = _uiState.value
         if (current.isConnecting) return
         if (current.editingOrigin == SubscriptionOrigin.PANEL_SERVER) {
-            // Never expose/convert a panel-managed playlist to normal Host URL edit
             return
         }
         _uiState.update { state ->
@@ -196,10 +134,10 @@ class LoginViewModel @Inject constructor(
             state.copy(
                 isServerSelectorExpanded = false,
                 isServerFormDialogOpen = nextOpen,
-                serverMode = if (nextOpen) SubscriptionOrigin.NORMAL_URL else state.serverMode,
+                serverMode = SubscriptionOrigin.NORMAL_URL,
                 isNormalUrlSelected = nextOpen,
-                selectedPanelServerId = if (nextOpen) null else state.selectedPanelServerId,
-                selectedPanelServerName = if (nextOpen) null else state.selectedPanelServerName,
+                selectedPanelServerId = null,
+                selectedPanelServerName = null,
                 errorMessage = null,
             )
         }
@@ -208,82 +146,29 @@ class LoginViewModel @Inject constructor(
     fun selectServerMode(mode: SubscriptionOrigin) {
         val current = _uiState.value
         if (current.isConnecting) return
-        if (current.editingOrigin == SubscriptionOrigin.PANEL_SERVER && mode == SubscriptionOrigin.NORMAL_URL) {
-            // Never expose/convert a panel-managed playlist to normal Host URL edit
-            return
-        }
+        if (mode == SubscriptionOrigin.PANEL_SERVER) return
+        if (current.editingOrigin == SubscriptionOrigin.PANEL_SERVER) return
         _uiState.update { state ->
             state.copy(
                 isServerSelectorExpanded = false,
-                isServerFormDialogOpen = mode == SubscriptionOrigin.NORMAL_URL,
-                serverMode = mode,
-                isNormalUrlSelected = mode == SubscriptionOrigin.NORMAL_URL,
-                selectedPanelServerId = if (mode == SubscriptionOrigin.NORMAL_URL) null else state.selectedPanelServerId,
-                selectedPanelServerName = if (mode == SubscriptionOrigin.NORMAL_URL) null else state.selectedPanelServerName,
-                errorMessage = null,
-            )
-        }
-    }
-
-    fun selectPanelServer(serverId: String, serverName: String) {
-        val current = _uiState.value
-        if (current.isConnecting) return
-        val isSameServerActive = !current.isNormalUrlSelected &&
-            current.selectedPanelServerId == serverId &&
-            current.isServerFormDialogOpen
-        if (isSameServerActive && current.editingOrigin != SubscriptionOrigin.PANEL_SERVER) {
-            _uiState.update {
-                it.copy(
-                    isServerSelectorExpanded = false,
-                    isServerFormDialogOpen = false,
-                    selectedPanelServerId = null,
-                    selectedPanelServerName = null,
-                    errorMessage = null,
-                )
-            }
-            return
-        }
-        _uiState.update {
-            it.copy(
-                isServerSelectorExpanded = false,
                 isServerFormDialogOpen = true,
-                serverMode = SubscriptionOrigin.PANEL_SERVER,
-                isNormalUrlSelected = false,
-                selectedPanelServerId = serverId,
-                selectedPanelServerName = serverName,
+                serverMode = SubscriptionOrigin.NORMAL_URL,
+                isNormalUrlSelected = true,
+                selectedPanelServerId = null,
+                selectedPanelServerName = null,
                 errorMessage = null,
             )
         }
     }
 
-    fun refreshPanelServers() {
-        val sonix = _uiState.value.sonixState
-        if (sonix.isSyncing || sonix.isCatalogLoading) return
-        viewModelScope.launch {
-            _uiState.update { it.copy(errorMessage = null) }
-            try {
-                val result = sonixControlRepository.refreshAvailableServers(forceSync = true)
-                if (result.isFailure) {
-                    val failure = result.exceptionOrNull()
-                    if (failure is CancellationException) throw failure
-                    _uiState.update {
-                        it.copy(errorMessage = failure?.message ?: "تعذّر تحديث قائمة السيرفرات، يرجى المحاولة لاحقاً")
-                    }
-                }
-            } catch (ce: CancellationException) {
-                throw ce
-            }
-        }
-    }
+    fun selectPanelServer(
+        @Suppress("UNUSED_PARAMETER") serverId: String,
+        @Suppress("UNUSED_PARAMETER") serverName: String,
+    ) = Unit
 
-    fun notifyDeviceIdCopied(deviceCode: String) {
-        _uiState.update {
-            it.copy(
-                playlistMessage = "تم نسخ معرّف الجهاز: $deviceCode",
-                errorMessage = null,
-            )
-        }
-    }
+    fun refreshPanelServers() = Unit
+
+    fun notifyDeviceIdCopied(@Suppress("UNUSED_PARAMETER") deviceCode: String) = Unit
 
     fun loadForEdit(subscriptionId: String?) {
         if (subscriptionId.isNullOrBlank()) return
@@ -387,27 +272,7 @@ class LoginViewModel @Inject constructor(
                     }
 
                     SubscriptionOrigin.PANEL_SERVER -> {
-                        val serverId = current.selectedPanelServerId.orEmpty()
-                        val resolvedRes = sonixControlRepository.resolveAssignedServer(serverId)
-                        if (resolvedRes.isFailure) {
-                            val err = resolvedRes.exceptionOrNull()
-                                ?: IllegalStateException("تعذّر التحقق من السيرفر المحدد")
-                            if (err is CancellationException) throw err
-                            Result.failure(err)
-                        } else {
-                            val resolved = resolvedRes.getOrThrow()
-                            subscriptionRepository.addOrUpdateXtreamSubscription(
-                                existingId = current.editingSubscriptionId,
-                                displayName = current.displayName,
-                                serverUrl = resolved.serverUrl,
-                                username = current.username,
-                                password = current.password,
-                                origin = SubscriptionOrigin.PANEL_SERVER,
-                                panelServerId = resolved.id,
-                                panelServerName = resolved.name,
-                                activate = true,
-                            )
-                        }
+                        Result.failure(IllegalStateException(com.liquidtv.app.domain.model.TrialConstants.PREMIUM_CUSTOM_SERVERS_LOCK_MESSAGE))
                     }
                 }
 
@@ -557,21 +422,8 @@ class LoginViewModel @Inject constructor(
     }
 
     private fun validateInputs(state: LoginUiState): String? {
-        val effectiveServers = if (state.sonixState.hasLoadedCatalog) {
-            state.sonixState.availableServers
-        } else {
-            state.sonixState.availableServers.ifEmpty { state.sonixState.assignedServers }
-        }
-        val panelUnavailable = !state.sonixState.catalogError.isNullOrBlank() || effectiveServers.isEmpty()
-
         return when (state.serverMode) {
             SubscriptionOrigin.NORMAL_URL -> {
-                if (!state.sonixState.settings.allowNormalUrlLogin &&
-                    !panelUnavailable &&
-                    state.editingOrigin != SubscriptionOrigin.NORMAL_URL
-                ) {
-                    return "تم تعطيل إضافة روابط URL عادية مؤقتاً."
-                }
                 val url = state.serverUrl.trim()
                 when {
                     state.displayName.isBlank() -> "يرجى إدخال اسم قائمة التشغيل."
@@ -585,20 +437,7 @@ class LoginViewModel @Inject constructor(
             }
 
             SubscriptionOrigin.PANEL_SERVER -> {
-                if (!state.sonixState.settings.allowPanelServers &&
-                    state.editingOrigin != SubscriptionOrigin.PANEL_SERVER
-                ) {
-                    return "تم تعطيل السيرفرات المخصصة مؤقتاً."
-                }
-                when {
-                    state.sonixState.isBlockedOrRevoked -> "تم إيقاف هذا الجهاز حالياً. لا يمكن متابعة الاتصال."
-                    state.sonixState.isPanelExpired -> "انتهت صلاحية اشتراك هذا الجهاز."
-                    state.selectedPanelServerId.isNullOrBlank() -> "يرجى اختيار سيرفر من القائمة أولاً."
-                    state.displayName.isBlank() -> "يرجى إدخال اسم قائمة التشغيل."
-                    state.username.isBlank() -> "يرجى إدخال اسم المستخدم."
-                    state.password.isBlank() -> "يرجى إدخال كلمة المرور."
-                    else -> null
-                }
+                com.liquidtv.app.domain.model.TrialConstants.PREMIUM_CUSTOM_SERVERS_LOCK_MESSAGE
             }
         }
     }
