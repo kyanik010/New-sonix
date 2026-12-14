@@ -48,6 +48,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.liquidtv.app.domain.model.AudioBrandFilter
 import com.liquidtv.app.domain.model.Channel
 import com.liquidtv.app.domain.model.ChannelEpgSummary
 import com.liquidtv.app.domain.model.ExternalAudioStatus
@@ -674,7 +675,13 @@ fun PlayerScreen(
                 state = uiState.externalAudio,
                 onSelectChannel = { viewModel.selectExternalAudioChannel(it) },
                 onDetachAudio = { viewModel.detachExternalAudio() },
-                onRefreshCatalog = { viewModel.syncExternalAudioCatalog() },
+                onRefreshCatalog = {
+                    if (uiState.externalAudio.selectedBrandFilter == AudioBrandFilter.AUDIO_ADDONS) {
+                        viewModel.syncAddonAudioCatalog(forceRefresh = true)
+                    } else {
+                        viewModel.syncExternalAudioCatalog()
+                    }
+                },
                 onSearchQueryChange = { viewModel.setExternalAudioSearchQuery(it) },
                 onSelectBrandFilter = { viewModel.setExternalAudioBrandFilter(it) },
                 onVolumeChange = { viewModel.setExternalAudioVolume(it) },

@@ -566,24 +566,24 @@ private fun SourcesToolbarRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        // Start in RTL (Right): Filter Pills ("الكل count", "beIN", "ALWAN")
+        // Start in RTL (Right): Filter Pills ("Audio Addons", "beIN", "ALWAN")
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            AudioBrandFilter.entries.forEach { filter ->
+            AudioBrandFilter.uiTabs.forEach { filter ->
                 val pillLabel = when (filter) {
-                    AudioBrandFilter.ALL -> "${filter.labelAr} $allCount"
+                    AudioBrandFilter.AUDIO_ADDONS -> "Audio Addons"
                     AudioBrandFilter.BEIN_SPORTS -> "beIN"
                     AudioBrandFilter.ALWAN -> "ALWAN"
-                    AudioBrandFilter.AUDIO_ADDONS -> "Audio Addons"
+                    AudioBrandFilter.ALL -> filter.labelAr
                 }
                 FilterPillButton(
                     label = pillLabel,
                     selected = selectedFilter == filter,
                     onClick = { onSelectBrandFilter(filter) },
-                    modifier = (if (filter == AudioBrandFilter.ALL) Modifier.focusRequester(initialFocusRequester) else Modifier)
+                    modifier = (if (filter == AudioBrandFilter.AUDIO_ADDONS) Modifier.focusRequester(initialFocusRequester) else Modifier)
                         .testTag("external_audio_filter_${filter.name.lowercase()}"),
                 )
             }

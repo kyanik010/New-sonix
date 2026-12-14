@@ -1,27 +1,42 @@
 package com.liquidtv.app
 
 import android.content.Context
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
 import androidx.test.core.app.ApplicationProvider
 import com.liquidtv.app.data.datastore.UserPreferencesDataStore
 import com.liquidtv.app.data.epg.XmltvParser
 import com.liquidtv.app.data.security.LogSanitizer
 import com.liquidtv.app.data.security.PinHasher
+import com.liquidtv.app.ui.theme.LiquidTVTheme
+import com.liquidtv.app.updater.AppUpdateInfo
 import com.liquidtv.app.updater.AppUpdateManager
+import com.liquidtv.app.updater.GlassUpdateDialog
+import com.liquidtv.app.updater.UpdateState
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
+import kotlin.math.abs
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [36], qualifiers = "w1280dp-h720dp-xhdpi")
 class SettingsEpgAndUpdaterTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
 
     @Test
     fun `UserPreferencesDataStore persists playback network ambient and parental settings`() = runTest {
@@ -142,5 +157,60 @@ class SettingsEpgAndUpdaterTest {
         assertTrue(manager.isTrustedGithubDownloadUrl("https://objects.githubusercontent.com/github-production-release-asset/123/app.apk"))
         assertFalse(manager.isTrustedGithubDownloadUrl("http://github.com/kyanik010/New-sonix/releases/download/v1.1.1/app-release.apk"))
         assertFalse(manager.isTrustedGithubDownloadUrl("https://evil.example.com/app.apk"))
+    }
+
+    @Test
+    fun `GlassUpdateDialog action buttons have equal width and at least 48dp height in Available and ReadyToInstall states`() {
+        val availableState = UpdateState.Available(
+            AppUpdateInfo(
+                versionName = "1.2.0",
+                versionCode = 7,
+                releaseNotes = "تحسينات عامة واستقرار التشغيل",
+                apkDownloadUrl = "https://github.com/kyanik010/New-sonix/releases/download/v1.2.0/app.apk",
+                isMandatory = false,
+            ),
+        )
+        composeRule.setContent {
+            LiquidTVTheme {
+                GlassUpdateDialog(
+                    updateState = availableState,
+                    onUpdateClick = {},
+                    onInstallClick = {},
+                    onDismiss = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        val laterBounds = composeRule.onNodeWithText("لاحقاً").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val updateBounds = composeRule.onNodeWithText("تحديث الآن").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("Expected later button height >= 48dp, got ${laterBounds.height.value}", laterBounds.height.value >= 47.5f)
+        assertTrue("Expected update button height >= 48dp, got ${updateBounds.height.value}", updateBounds.height.value >= 47.5f)
+        assertTrue(
+            "Expected equal button widths, got ${laterBounds.width.value} vs ${updateBounds.width.value}",
+            abs(laterBounds.width.value - updateBounds.width.value) <= 1.5f,
+        )
+    }
+
+    @Test
+    fun `GlassUpdateDialog ReadyToInstall buttons fill width equally with at least 48dp height`() {
+        composeRule.setContent {
+            LiquidTVTheme {
+                GlassUpdateDialog(
+                    updateState = UpdateState.ReadyToInstall("/tmp/app-update.apk"),
+                    onUpdateClick = {},
+                    onInstallClick = {},
+                    onDismiss = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        val closeBounds = composeRule.onNodeWithText("إغلاق").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val installBounds = composeRule.onNodeWithText("تثبيت الآن").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("Expected close button height >= 48dp, got ${closeBounds.height.value}", closeBounds.height.value >= 47.5f)
+        assertTrue("Expected install button height >= 48dp, got ${installBounds.height.value}", installBounds.height.value >= 47.5f)
+        assertTrue(
+            "Expected equal button widths, got ${closeBounds.width.value} vs ${installBounds.width.value}",
+            abs(closeBounds.width.value - installBounds.width.value) <= 1.5f,
+        )
     }
 }

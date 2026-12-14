@@ -1,7 +1,9 @@
 package com.liquidtv.app
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -29,7 +31,7 @@ class AudioAddonsSheetUiTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun `ExternalAudioSheet shows Audio Addons 4th filter, isolates sources, and avoids double-counting`() {
+    fun `ExternalAudioSheet defaults to Audio Addons, removes ALL tab, orders tabs Audio Addons - beIN - ALWAN, and isolates sources`() {
         val m3uBein = ExternalAudioChannel(
             id = "http://m3u/1.m3u8",
             name = "M3U beIN SPORTS 1",
@@ -67,17 +69,19 @@ class AudioAddonsSheetUiTest {
             sourceType = ExternalAudioSourceType.ADDON,
         )
 
-        var selectedFilter = AudioBrandFilter.ALL
+        val defaultState = ExternalAudioUiState(
+            isSheetVisible = true,
+            channels = listOf(m3uBein, m3uAlwan),
+            addonChannels = listOf(addonCh1, addonCh2),
+            addonAudioInstalled = true,
+            addonAudioEnabled = true,
+        )
+        assertEquals(AudioBrandFilter.AUDIO_ADDONS, defaultState.selectedBrandFilter)
+
+        var selectedFilter = defaultState.selectedBrandFilter
 
         composeRule.setContent {
-            val state = ExternalAudioUiState(
-                isSheetVisible = true,
-                channels = listOf(m3uBein, m3uAlwan),
-                addonChannels = listOf(addonCh1, addonCh2),
-                addonAudioInstalled = true,
-                addonAudioEnabled = true,
-                selectedBrandFilter = selectedFilter,
-            )
+            val state = defaultState.copy(selectedBrandFilter = selectedFilter)
             LiquidTVTheme {
                 ExternalAudioSheet(
                     state = state,
@@ -96,22 +100,39 @@ class AudioAddonsSheetUiTest {
         }
 
         composeRule.waitForIdle()
-        // 4 filter pills exist
-        composeRule.onNodeWithTag("external_audio_filter_all").assertIsDisplayed()
+        // ALL tab is completely absent from UI
+        assertTrue(composeRule.onAllNodesWithTag("external_audio_filter_all").fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithText("الكل", substring = true).fetchSemanticsNodes().isEmpty())
+
+        // Only 3 filter pills exist: Audio Addons, beIN, ALWAN
+        composeRule.onNodeWithTag("external_audio_filter_audio_addons").assertIsDisplayed()
         composeRule.onNodeWithTag("external_audio_filter_bein_sports").assertIsDisplayed()
         composeRule.onNodeWithTag("external_audio_filter_alwan").assertIsDisplayed()
-        composeRule.onNodeWithTag("external_audio_filter_audio_addons").assertIsDisplayed()
         composeRule.onNodeWithText("Audio Addons").assertIsDisplayed()
+        composeRule.onNodeWithText("beIN").assertIsDisplayed()
+        composeRule.onNodeWithText("ALWAN").assertIsDisplayed()
+
+        // RTL visual order: Audio Addons (rightmost / 1st) -> beIN (2nd) -> ALWAN (3rd)
+        val addonsBounds = composeRule.onNodeWithTag("external_audio_filter_audio_addons").getUnclippedBoundsInRoot()
+        val beinBounds = composeRule.onNodeWithTag("external_audio_filter_bein_sports").getUnclippedBoundsInRoot()
+        val alwanBounds = composeRule.onNodeWithTag("external_audio_filter_alwan").getUnclippedBoundsInRoot()
+        assertTrue("Expected Audio Addons before beIN in RTL", addonsBounds.left.value >= beinBounds.right.value - 1f)
+        assertTrue("Expected beIN before ALWAN in RTL", beinBounds.left.value >= alwanBounds.right.value - 1f)
+
+        // Default open shows Addon channels and does not show M3U channels
+        composeRule.onNodeWithText("Addon BEIN SPORTS 1 4K").assertIsDisplayed()
+        assertTrue(composeRule.onAllNodesWithText("M3U beIN SPORTS 1").fetchSemanticsNodes().isEmpty())
 
         // Accurate total count (2 M3U + 2 Addons = 4, no double counting)
-        composeRule.onNodeWithText("الكل 4").assertIsDisplayed()
         composeRule.onNodeWithText("4").assertIsDisplayed()
 
-        // Switching to beIN shows only M3U beIN, never Addon channels
+        // Switching to beIN and ALWAN triggers the expected filter selections
         composeRule.onNodeWithTag("external_audio_filter_bein_sports").performClick()
         assertEquals(AudioBrandFilter.BEIN_SPORTS, selectedFilter)
 
-        // Switching to Audio Addons shows only Addon channels
+        composeRule.onNodeWithTag("external_audio_filter_alwan").performClick()
+        assertEquals(AudioBrandFilter.ALWAN, selectedFilter)
+
         composeRule.onNodeWithTag("external_audio_filter_audio_addons").performClick()
         assertEquals(AudioBrandFilter.AUDIO_ADDONS, selectedFilter)
     }

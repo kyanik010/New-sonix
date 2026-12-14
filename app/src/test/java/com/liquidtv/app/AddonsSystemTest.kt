@@ -16,6 +16,8 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
+import com.liquidtv.app.data.audio.AddonAudioSourcePolicy
+import com.liquidtv.app.data.audio.DefaultAddonAudioCatalogRepository
 import com.liquidtv.app.data.datastore.AddonPreferencesDataStore
 import com.liquidtv.app.data.datastore.UserPreferencesDataStore
 import com.liquidtv.app.data.remote.AddonEndpoints
@@ -32,6 +34,7 @@ import com.liquidtv.app.domain.model.MediaType
 import com.liquidtv.app.domain.model.PlaylistInfo
 import com.liquidtv.app.domain.model.SeriesItem
 import com.liquidtv.app.domain.model.StremioAddon
+import com.liquidtv.app.domain.model.StremioCatalogDescriptor
 import com.liquidtv.app.domain.model.Subscription
 import com.liquidtv.app.domain.model.SubscriptionOrigin
 import com.liquidtv.app.domain.model.SubtitleStyleSettings
@@ -100,12 +103,21 @@ class AddonsSystemTest {
     }
 
     @Test
-    fun `DefaultAddonsRegistry seeds Cinemeta and OpenSubtitles and strictly excludes SONIX AUDIO`() {
+    fun `DefaultAddonsRegistry seeds Cinemeta OpenSubtitles and SONIX ADDONS and strictly excludes SONIX AUDIO`() {
         val defaults = DefaultAddonsRegistry.defaultAddons
-        assertEquals(3, defaults.size)
+        assertEquals(4, defaults.size)
         assertTrue(defaults.any { it.id == "com.linvo.cinemeta" && it.version == "3.0.14" })
         assertTrue(defaults.any { it.id == "org.stremio.opensubtitlesv3" && it.version == "1.0.0" })
         assertTrue(defaults.any { it.id == "opensubtitles-pro" && it.version == "0.1.0" })
+        val sonix = defaults.firstOrNull { it.id == "org.stremio.vavoo.clean" }
+        assertNotNull(sonix)
+        assertEquals("SONIX ADDONS", sonix!!.name)
+        assertEquals("5.1.0", sonix.version)
+        assertEquals("https://sonix-addons-docker.baby-beamup.club/manifest.json", sonix.url)
+        assertEquals(listOf("tv"), sonix.types)
+        assertEquals(listOf("catalog", "meta", "stream"), sonix.resources)
+        assertFalse(sonix.configurationRequired)
+        assertTrue(sonix.enabled)
         assertFalse(defaults.any { it.id.equals("sonix.audio", true) || it.name.contains("SONIX AUDIO", true) })
 
         val legacyList = listOf(
@@ -119,15 +131,51 @@ class AddonsSystemTest {
         )
         val cleaned = DefaultAddonsRegistry.ensureDefaults(legacyList)
         assertFalse(cleaned.any { it.id == "sonix.audio" || it.name == "SONIX AUDIO" })
-        assertEquals(3, cleaned.size)
+        assertEquals(4, cleaned.size)
         assertFalse(cleaned.first { it.id == "com.linvo.cinemeta" }.enabled)
+        assertTrue(cleaned.any { it.id == "org.stremio.vavoo.clean" && it.enabled })
+
+        // Existing user who already installed/configured SONIX ADDONS keeps enabled=false, custom URL, catalogs, and no duplicates
+        val preInstalledSonix = sonix.copy(
+            url = "https://custom.example/cfg/manifest.json",
+            enabled = false,
+            source = AddonSource.CUSTOM,
+            catalogs = listOf(StremioCatalogDescriptor("tv", "vavoo_tv_ar", "Arabia")),
+        )
+        val migratedExisting = DefaultAddonsRegistry.ensureDefaults(
+            listOf(defaults[0], defaults[1], defaults[2], preInstalledSonix),
+        )
+        assertEquals(4, migratedExisting.size)
+        assertEquals(1, migratedExisting.count { it.id == "org.stremio.vavoo.clean" })
+        val preserved = migratedExisting.first { it.id == "org.stremio.vavoo.clean" }
+        assertFalse(preserved.enabled)
+        assertEquals("https://custom.example/cfg/manifest.json", preserved.url)
+        assertEquals(1, preserved.catalogs.size)
+
+        // Audio Addons policy & candidate lookup allow SONIX ADDONS while still rejecting other default addons
+        assertTrue(AddonAudioSourcePolicy.isAudioAddon(sonix))
+        assertFalse(AddonAudioSourcePolicy.isAudioAddon(defaults[0]))
+        assertFalse(AddonAudioSourcePolicy.isAudioAddon(defaults[1]))
+        assertFalse(AddonAudioSourcePolicy.isAudioAddon(defaults[2]))
+        val audioRepo = DefaultAddonAudioCatalogRepository(
+            InMemoryAddonPreferencesRepository(defaults),
+            StremioAddonClient(OkHttpClient(), context),
+        )
+        assertEquals("org.stremio.vavoo.clean", audioRepo.findCandidateAddon(defaults)?.id)
     }
 
     @Test
     fun `AddonPreferencesDataStore persists defaults, custom addons, toggles, and excludes legacy audio addon`() = runTest {
         val store = AddonPreferencesDataStore(context)
         val initial = store.getInstalledAddonsOnce()
-        assertEquals(3, initial.size)
+        assertEquals(4, initial.size)
+        assertTrue(initial.any { it.id == "org.stremio.vavoo.clean" && it.enabled })
+
+        // Toggling SONIX ADDONS enabled/disabled persists properly
+        store.setAddonEnabled("org.stremio.vavoo.clean", false)
+        assertFalse(store.getInstalledAddonsOnce().first { it.id == "org.stremio.vavoo.clean" }.enabled)
+        store.setAddonEnabled("org.stremio.vavoo.clean", true)
+        assertTrue(store.getInstalledAddonsOnce().first { it.id == "org.stremio.vavoo.clean" }.enabled)
 
         // Attempt to upsert legacy sonix.audio must be silently ignored
         store.upsertAddon(
@@ -148,7 +196,7 @@ class AddonsSystemTest {
             source = AddonSource.CUSTOM,
         )
         store.upsertAddon(custom)
-        assertEquals(4, store.getInstalledAddonsOnce().size)
+        assertEquals(5, store.getInstalledAddonsOnce().size)
 
         store.setAddonEnabled("org.custom.subs", false)
         assertFalse(store.getInstalledAddonsOnce().first { it.id == "org.custom.subs" }.enabled)
@@ -159,7 +207,7 @@ class AddonsSystemTest {
 
         // Custom addon can be removed
         store.removeAddon("org.custom.subs")
-        assertEquals(3, store.getInstalledAddonsOnce().size)
+        assertEquals(4, store.getInstalledAddonsOnce().size)
 
         // Language & style persistence
         store.setPreferredSubtitleSearchLanguage("en")
@@ -284,9 +332,9 @@ class AddonsSystemTest {
         // Normalized without trailing /manifest.json
         vm.onManifestUrlChanged("$baseUrl/my-addon")
         vm.installManualManifestUrl()
-        waitUntilCondition { vm.uiState.value.installedAddons.size == 4 }
+        waitUntilCondition { vm.uiState.value.installedAddons.size == 5 }
         val installed = vm.uiState.value.installedAddons
-        assertEquals(4, installed.size)
+        assertEquals(5, installed.size)
         val added = installed.first { it.id == "com.example.mysubs" }
         assertEquals("1.0.0", added.version)
 
@@ -294,7 +342,7 @@ class AddonsSystemTest {
         vm.onManifestUrlChanged("$baseUrl/my-addon/manifest.json")
         vm.installManualManifestUrl()
         waitUntilCondition { vm.uiState.value.statusMessage.orEmpty().contains("مسبقاً") }
-        assertEquals(4, vm.uiState.value.installedAddons.size)
+        assertEquals(5, vm.uiState.value.installedAddons.size)
         assertTrue(vm.uiState.value.statusMessage.orEmpty().contains("مسبقاً"))
 
         // Refresh updates manifest version

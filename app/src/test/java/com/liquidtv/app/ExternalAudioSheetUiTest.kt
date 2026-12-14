@@ -48,9 +48,9 @@ class ExternalAudioSheetUiTest {
     fun `ExternalAudioSheet renders reference layout sections, controls, and triggers all callbacks`() {
         val channels = listOf(
             ExternalAudioChannel("1", "beIN SPORTS 1 HD", "1", "http://ex/1.m3u8", AudioChannelBrand.BEIN_SPORTS, "beIN SPORTS", qualityLabel = "HD"),
-            ExternalAudioChannel("2", "ALWAN 2 FHD", "2", "http://ex/2.m3u8", AudioChannelBrand.ALWAN, "ALWAN", qualityLabel = "FHD"),
+            ExternalAudioChannel("2", "beIN SPORTS 2 FHD", "2", "http://ex/2.m3u8", AudioChannelBrand.BEIN_SPORTS, "beIN SPORTS", qualityLabel = "FHD"),
         )
-        var selectedFilter = AudioBrandFilter.ALL
+        var selectedFilter = AudioBrandFilter.BEIN_SPORTS
         var detachedCalled = false
         var offsetDelta = 0L
         var resetCalled = false
@@ -104,7 +104,7 @@ class ExternalAudioSheetUiTest {
 
         // Sources & active badge & footer
         composeRule.onNodeWithText("beIN SPORTS 1 HD").assertIsDisplayed()
-        composeRule.onNodeWithText("ALWAN 2 FHD").assertIsDisplayed()
+        composeRule.onNodeWithText("beIN SPORTS 2 FHD").assertIsDisplayed()
         composeRule.onNodeWithText("نشط").assertIsDisplayed()
         composeRule.onNodeWithTag("external_audio_footer_bar").assertIsDisplayed()
         composeRule.onNodeWithTag("external_audio_selected_footer_text").assertIsDisplayed()
@@ -163,6 +163,7 @@ class ExternalAudioSheetUiTest {
                         channels = channels,
                         activeChannel = channels[0],
                         status = ExternalAudioStatus.ACTIVE,
+                        selectedBrandFilter = AudioBrandFilter.BEIN_SPORTS,
                     ),
                     onSelectChannel = {},
                     onDetachAudio = {},
@@ -282,6 +283,7 @@ class ExternalAudioSheetUiTest {
                     state = ExternalAudioUiState(
                         isSheetVisible = true,
                         channels = channels,
+                        selectedBrandFilter = AudioBrandFilter.ALWAN,
                         searchQuery = latestQuery,
                     ),
                     onSelectChannel = {},
@@ -324,6 +326,7 @@ class ExternalAudioSheetUiTest {
                         syncStageMessage = stageMsg,
                         lastSyncedAtMs = 1764070000000L,
                         channels = channels,
+                        selectedBrandFilter = AudioBrandFilter.BEIN_SPORTS,
                     ),
                     onSelectChannel = {},
                     onDetachAudio = {},
@@ -462,6 +465,7 @@ class ExternalAudioSheetUiTest {
                         status = ExternalAudioStatus.ACTIVE,
                         statusMessage = "نشط: beIN SPORTS 1 SD",
                         channels = tenChannels,
+                        selectedBrandFilter = AudioBrandFilter.BEIN_SPORTS,
                     ),
                     onSelectChannel = {},
                     onDetachAudio = {},

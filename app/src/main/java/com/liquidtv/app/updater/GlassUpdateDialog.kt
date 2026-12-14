@@ -30,6 +30,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.liquidtv.app.BuildConfig
 import com.liquidtv.app.ui.components.LiquidGlassSurface
@@ -120,6 +122,7 @@ private fun UpdateAvailableContent(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -225,6 +228,7 @@ private fun UpdateAvailableContent(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (!info.isMandatory) {
                     DialogButton(
@@ -337,7 +341,9 @@ private fun ReadyToInstallContent(
         borderAlpha = 0.75f,
     ) {
         Column(
-            modifier = Modifier.padding(28.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
@@ -348,7 +354,11 @@ private fun ReadyToInstallContent(
                 style = LiquidTypography.BodySmall,
                 color = colors.textSecondary,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 DialogButton("إغلاق", isPrimary = false, onClick = onDismiss, modifier = Modifier.weight(1f))
                 DialogButton("تثبيت الآن", isPrimary = true, onClick = onInstallClick, modifier = Modifier.weight(1f))
             }
@@ -406,6 +416,7 @@ private fun DialogButton(
 
     Box(
         modifier = modifier
+            .heightIn(min = 48.dp)
             .graphicsLayer {
                 val s = scaleState.value
                 scaleX = s
@@ -434,13 +445,16 @@ private fun DialogButton(
                         )
                 }
             )
-            .padding(vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = text,
             style = LiquidTypography.LabelLarge,
             color = if (isPrimary) colors.onAccent else colors.text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
         )
     }
 }

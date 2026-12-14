@@ -310,6 +310,7 @@ object DefaultAddonsRegistry {
     const val CINEMETA_ID = "com.linvo.cinemeta"
     const val OPENSUBTITLES_V3_ID = "org.stremio.opensubtitlesv3"
     const val OPENSUBTITLES_PRO_ID = "opensubtitles-pro"
+    const val SONIX_ADDONS_ID = "org.stremio.vavoo.clean"
 
     private val EXCLUDED_LEGACY_IDS = setOf("sonix.audio")
 
@@ -352,11 +353,23 @@ object DefaultAddonsRegistry {
             enabled = true,
             source = AddonSource.DEFAULT,
         ),
+        StremioAddon(
+            id = SONIX_ADDONS_ID,
+            name = "SONIX ADDONS",
+            version = "5.1.0",
+            description = "إضافة قنوات البث المباشر والصوت الخارجي",
+            url = "https://sonix-addons-docker.baby-beamup.club/manifest.json",
+            types = listOf("tv"),
+            resources = listOf("catalog", "meta", "stream"),
+            enabled = true,
+            source = AddonSource.DEFAULT,
+            configurationRequired = false,
+        ),
     )
 
-    private val defaultIds = defaultAddons.map { it.id }.toSet()
+    private val defaultIds = defaultAddons.map { it.id.lowercase() }.toSet()
 
-    fun isDefaultAddon(id: String): Boolean = id in defaultIds
+    fun isDefaultAddon(id: String): Boolean = id.trim().lowercase() in defaultIds
 
     fun isExcludedLegacyAddon(id: String?, name: String?): Boolean {
         val cleanId = id.orEmpty().trim().lowercase()
@@ -367,14 +380,29 @@ object DefaultAddonsRegistry {
     fun ensureDefaults(stored: List<StremioAddon>): List<StremioAddon> {
         val filtered = stored.filterNot { isExcludedLegacyAddon(it.id, it.name) }.toMutableList()
         for (seed in defaultAddons) {
-            val idx = filtered.indexOfFirst { it.id == seed.id || it.url == seed.url }
+            val normalizedSeedUrl = seed.url.trim().trimEnd('/')
+            val idx = filtered.indexOfFirst {
+                it.id.equals(seed.id, ignoreCase = true) ||
+                    it.url.trim().trimEnd('/').equals(normalizedSeedUrl, ignoreCase = true)
+            }
             if (idx < 0) {
                 filtered.add(seed)
             } else {
                 val existing = filtered[idx]
-                filtered[idx] = seed.copy(enabled = existing.enabled)
+                if (seed.id == SONIX_ADDONS_ID) {
+                    filtered[idx] = existing.copy(
+                        id = seed.id,
+                        name = existing.name.ifBlank { seed.name },
+                        version = existing.version.ifBlank { seed.version },
+                        url = existing.url.ifBlank { seed.url },
+                        types = existing.types.ifEmpty { seed.types },
+                        resources = existing.resources.ifEmpty { seed.resources },
+                    )
+                } else {
+                    filtered[idx] = seed.copy(enabled = existing.enabled)
+                }
             }
         }
-        return filtered.distinctBy { it.id }
+        return filtered.distinctBy { it.id.lowercase() }
     }
 }

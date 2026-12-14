@@ -49,13 +49,14 @@ object AddonAudioSourcePolicy {
     )
 
     fun isAudioAddon(addon: StremioAddon): Boolean {
-        if (DefaultAddonsRegistry.isExcludedLegacyAddon(addon.id, addon.name) ||
-            DefaultAddonsRegistry.isDefaultAddon(addon.id)
-        ) {
+        if (DefaultAddonsRegistry.isExcludedLegacyAddon(addon.id, addon.name)) {
             return false
         }
         if (addon.id.equals(DefaultAddonAudioCatalogRepository.SONIX_ADDONS_ID, ignoreCase = true)) {
             return true
+        }
+        if (DefaultAddonsRegistry.isDefaultAddon(addon.id)) {
+            return false
         }
         if (addon.name.contains("sonix addons", ignoreCase = true) &&
             addon.supportsResource("stream")

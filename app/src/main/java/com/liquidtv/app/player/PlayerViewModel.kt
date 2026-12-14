@@ -2127,10 +2127,6 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun syncExternalAudioCatalog(forceRefresh: Boolean = true) {
-        if (_state.value.externalAudio.selectedBrandFilter == AudioBrandFilter.AUDIO_ADDONS) {
-            syncAddonAudioCatalog(forceRefresh = forceRefresh)
-            return
-        }
         if (_state.value.externalAudio.addonAudioEnabled) {
             syncAddonAudioCatalog(forceRefresh = forceRefresh)
         }

@@ -112,7 +112,8 @@ class DefaultAddonAudioCatalogRepository(
     override fun findCandidateAddon(addons: List<StremioAddon>): StremioAddon? {
         val validAddons = addons.filterNot {
             DefaultAddonsRegistry.isExcludedLegacyAddon(it.id, it.name) ||
-                DefaultAddonsRegistry.isDefaultAddon(it.id)
+                (DefaultAddonsRegistry.isDefaultAddon(it.id) &&
+                    !it.id.equals(SONIX_ADDONS_ID, ignoreCase = true))
         }
         return validAddons.firstOrNull { it.id.equals(SONIX_ADDONS_ID, ignoreCase = true) }
             ?: validAddons.firstOrNull {

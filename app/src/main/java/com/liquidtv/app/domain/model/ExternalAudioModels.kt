@@ -11,10 +11,18 @@ enum class AudioChannelBrand(val code: String, val displayName: String) {
 }
 
 enum class AudioBrandFilter(val labelAr: String) {
-    ALL("الكل"),
+    AUDIO_ADDONS("Audio Addons"),
     BEIN_SPORTS("beIN SPORTS"),
     ALWAN("ALWAN"),
-    AUDIO_ADDONS("Audio Addons"),
+    ALL("الكل");
+
+    companion object {
+        val uiTabs: List<AudioBrandFilter> = listOf(
+            AUDIO_ADDONS,
+            BEIN_SPORTS,
+            ALWAN,
+        )
+    }
 }
 
 @Serializable
@@ -105,7 +113,7 @@ data class ExternalAudioUiState(
     val addonAudioError: String? = null,
     val activeAddonName: String? = null,
     val searchQuery: String = "",
-    val selectedBrandFilter: AudioBrandFilter = AudioBrandFilter.ALL,
+    val selectedBrandFilter: AudioBrandFilter = AudioBrandFilter.AUDIO_ADDONS,
     val activeChannel: ExternalAudioChannel? = null,
     val status: ExternalAudioStatus = ExternalAudioStatus.IDLE,
     val statusMessage: String? = null,
