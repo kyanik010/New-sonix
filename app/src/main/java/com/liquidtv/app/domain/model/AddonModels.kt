@@ -310,6 +310,7 @@ object DefaultAddonsRegistry {
     const val CINEMETA_ID = "com.linvo.cinemeta"
     const val OPENSUBTITLES_V3_ID = "org.stremio.opensubtitlesv3"
     const val OPENSUBTITLES_PRO_ID = "opensubtitles-pro"
+    const val SONIX_ADDONS_ID = "org.stremio.vavoo.clean"
 
     private val EXCLUDED_LEGACY_IDS = setOf("sonix.audio")
 
@@ -351,6 +352,18 @@ object DefaultAddonsRegistry {
             resources = listOf("subtitles"),
             enabled = true,
             source = AddonSource.DEFAULT,
+        ),
+        StremioAddon(
+            id = SONIX_ADDONS_ID,
+            name = "SONIX ADDONS",
+            version = "5.1.0",
+            description = "إضافة قنوات SONIX التلفزيونية ومصادر البث المباشر",
+            url = "https://sonix-addons-docker.baby-beamup.club/manifest.json",
+            types = listOf("tv"),
+            resources = listOf("catalog", "meta", "stream"),
+            enabled = true,
+            source = AddonSource.DEFAULT,
+            configurationRequired = false,
         ),
     )
 
