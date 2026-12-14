@@ -100,12 +100,21 @@ class AddonsSystemTest {
     }
 
     @Test
-    fun `DefaultAddonsRegistry seeds Cinemeta and OpenSubtitles and strictly excludes SONIX AUDIO`() {
+    fun `DefaultAddonsRegistry seeds four defaults including SONIX ADDONS and excludes SONIX AUDIO`() {
         val defaults = DefaultAddonsRegistry.defaultAddons
-        assertEquals(3, defaults.size)
+        assertEquals(4, defaults.size)
         assertTrue(defaults.any { it.id == "com.linvo.cinemeta" && it.version == "3.0.14" })
         assertTrue(defaults.any { it.id == "org.stremio.opensubtitlesv3" && it.version == "1.0.0" })
         assertTrue(defaults.any { it.id == "opensubtitles-pro" && it.version == "0.1.0" })
+        assertTrue(defaults.any {
+            it.id == "org.stremio.vavoo.clean" &&
+                it.name == "SONIX ADDONS" &&
+                it.version == "5.1.0" &&
+                it.url == "https://sonix-addons-docker.baby-beamup.club/manifest.json" &&
+                it.types == listOf("tv") &&
+                it.resources == listOf("catalog", "meta", "stream") &&
+                it.enabled
+        })
         assertFalse(defaults.any { it.id.equals("sonix.audio", true) || it.name.contains("SONIX AUDIO", true) })
 
         val legacyList = listOf(
@@ -119,7 +128,7 @@ class AddonsSystemTest {
         )
         val cleaned = DefaultAddonsRegistry.ensureDefaults(legacyList)
         assertFalse(cleaned.any { it.id == "sonix.audio" || it.name == "SONIX AUDIO" })
-        assertEquals(3, cleaned.size)
+        assertEquals(4, cleaned.size)
         assertFalse(cleaned.first { it.id == "com.linvo.cinemeta" }.enabled)
     }
 
@@ -127,7 +136,7 @@ class AddonsSystemTest {
     fun `AddonPreferencesDataStore persists defaults, custom addons, toggles, and excludes legacy audio addon`() = runTest {
         val store = AddonPreferencesDataStore(context)
         val initial = store.getInstalledAddonsOnce()
-        assertEquals(3, initial.size)
+        assertEquals(4, initial.size)
 
         // Attempt to upsert legacy sonix.audio must be silently ignored
         store.upsertAddon(
@@ -148,7 +157,7 @@ class AddonsSystemTest {
             source = AddonSource.CUSTOM,
         )
         store.upsertAddon(custom)
-        assertEquals(4, store.getInstalledAddonsOnce().size)
+        assertEquals(5, store.getInstalledAddonsOnce().size)
 
         store.setAddonEnabled("org.custom.subs", false)
         assertFalse(store.getInstalledAddonsOnce().first { it.id == "org.custom.subs" }.enabled)
@@ -159,7 +168,7 @@ class AddonsSystemTest {
 
         // Custom addon can be removed
         store.removeAddon("org.custom.subs")
-        assertEquals(3, store.getInstalledAddonsOnce().size)
+        assertEquals(4, store.getInstalledAddonsOnce().size)
 
         // Language & style persistence
         store.setPreferredSubtitleSearchLanguage("en")
