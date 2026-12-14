@@ -261,7 +261,7 @@ class AudioAddonsIntegrationTest {
             types = listOf("tv"),
             resources = listOf("catalog", "meta", "stream"),
             enabled = true,
-            source = AddonSource.CUSTOM,
+            source = AddonSource.DEFAULT,
             catalogs = emptyList(),
         )
         val addonRepo = InMemoryAddonPreferencesRepository(
