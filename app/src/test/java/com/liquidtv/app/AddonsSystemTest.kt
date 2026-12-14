@@ -293,9 +293,9 @@ class AddonsSystemTest {
         // Normalized without trailing /manifest.json
         vm.onManifestUrlChanged("$baseUrl/my-addon")
         vm.installManualManifestUrl()
-        waitUntilCondition { vm.uiState.value.installedAddons.size == 4 }
+        waitUntilCondition { vm.uiState.value.installedAddons.size == 5 }
         val installed = vm.uiState.value.installedAddons
-        assertEquals(4, installed.size)
+        assertEquals(5, installed.size)
         val added = installed.first { it.id == "com.example.mysubs" }
         assertEquals("1.0.0", added.version)
 
@@ -303,7 +303,7 @@ class AddonsSystemTest {
         vm.onManifestUrlChanged("$baseUrl/my-addon/manifest.json")
         vm.installManualManifestUrl()
         waitUntilCondition { vm.uiState.value.statusMessage.orEmpty().contains("مسبقاً") }
-        assertEquals(4, vm.uiState.value.installedAddons.size)
+        assertEquals(5, vm.uiState.value.installedAddons.size)
         assertTrue(vm.uiState.value.statusMessage.orEmpty().contains("مسبقاً"))
 
         // Refresh updates manifest version
