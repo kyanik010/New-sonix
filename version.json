@@ -1,7 +1,7 @@
 {
-  "versionName": "1.1.1",
-  "versionCode": 5,
-  "releaseTitle": "SONIX IPTV v1.1.1",
+  "versionName": "1.1.2",
+  "versionCode": 6,
+  "releaseTitle": "SONIX IPTV v1.1.2",
   "changelog": "- توحيد مصدر تحديثات التطبيق مع مستودع New-sonix\n- إصلاح فحص التحديثات اليدوي والتلقائي\n- تحسين مسار بناء ونشر نسخة Release الموقعة وإلغاء التنزيل بأمان",
-  "apkUrl": "https://github.com/kyanik010/New-sonix/releases/download/v1.1.1/app-release.apk"
+  "apkUrl": "https://github.com/kyanik010/New-sonix/releases/download/v1.1.2/app-release.apk"
 }
