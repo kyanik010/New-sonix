@@ -225,7 +225,9 @@ class PlayerViewModel @Inject constructor(
     private val failedCandidateIndices: MutableSet<Int> = mutableSetOf()
     private val candidateRetryEligibility: MutableMap<Int, Boolean> = mutableMapOf()
     private var sessionStartedElapsedMs: Long = 0L
+    private var sessionUrlResolutionDurationMs: Long? = null
     private var attemptStartedElapsedMs: Long = 0L
+    private var fallbackAttemptCount: Int = 0
 
     private data class PendingStartRequest(
         val sessionId: Long,
@@ -402,10 +404,26 @@ class PlayerViewModel @Inject constructor(
             if (!isListenerEventForActiveSession(player)) return
             val nowMs = elapsedNowMs()
             val frameElapsed = (nowMs - attemptStartedElapsedMs).coerceAtLeast(0L)
+            val totalStartup = (nowMs - sessionStartedElapsedMs).coerceAtLeast(0L)
             updateCurrentMetrics { m ->
+                val busSnapshot = if (m.requestId > 0L) PlaybackTelemetryBus.peekForRequest(m.requestId) else null
                 m.copy(
+                    dnsStartMs = m.dnsStartMs ?: busSnapshot?.dnsStartMs,
+                    dnsDurationMs = m.dnsDurationMs ?: busSnapshot?.dnsDurationMs,
+                    requestStartMs = m.requestStartMs ?: busSnapshot?.requestStartMs,
+                    connectStartMs = m.connectStartMs ?: busSnapshot?.connectStartMs,
+                    connectDurationMs = m.connectDurationMs ?: busSnapshot?.connectDurationMs,
+                    responseHeadersMs = m.responseHeadersMs ?: busSnapshot?.responseHeadersMs,
+                    firstResponseDurationMs = m.firstResponseDurationMs ?: busSnapshot?.firstResponseDurationMs,
+                    manifestLoadedMs = m.manifestLoadedMs ?: busSnapshot?.manifestLoadedMs,
+                    manifestLoadDurationMs = m.manifestLoadDurationMs ?: busSnapshot?.manifestLoadDurationMs,
+                    firstSegmentMs = m.firstSegmentMs ?: busSnapshot?.firstSegmentMs,
+                    firstSegmentDurationMs = m.firstSegmentDurationMs ?: busSnapshot?.firstSegmentDurationMs,
+                    decoderInitDurationMs = m.decoderInitDurationMs ?: busSnapshot?.decoderInitDurationMs,
+                    httpStatusCode = busSnapshot?.httpStatusCode ?: m.httpStatusCode,
                     firstFrameMs = m.firstFrameMs ?: nowMs,
                     timeToFirstFrameMs = m.timeToFirstFrameMs ?: frameElapsed,
+                    totalStartupTimeMs = m.totalStartupTimeMs ?: totalStartup,
                     attemptDurationMs = frameElapsed,
                     videoState = VideoPlaybackState.RENDERING_FIRST_FRAME,
                     finalOutcomeReason = "first_frame_rendered",
@@ -436,14 +454,27 @@ class PlayerViewModel @Inject constructor(
     init {
         telemetryUnregister = PlaybackTelemetryBus.registerListener { transport ->
             if (activeSessionId == 0L) return@registerListener
+            val currentAttempt = activeAttemptToken
+            if (transport.requestId > 0L && currentAttempt > 0L && transport.requestId != currentAttempt) {
+                return@registerListener
+            }
             updateCurrentMetrics { current ->
+                if (current.requestId > 0L && transport.requestId > 0L && current.requestId != transport.requestId) {
+                    return@updateCurrentMetrics current
+                }
                 current.copy(
                     requestStartMs = current.requestStartMs ?: transport.requestStartMs,
+                    dnsStartMs = current.dnsStartMs ?: transport.dnsStartMs,
+                    dnsDurationMs = current.dnsDurationMs ?: transport.dnsDurationMs,
                     connectStartMs = current.connectStartMs ?: transport.connectStartMs,
                     connectDurationMs = current.connectDurationMs ?: transport.connectDurationMs,
                     responseHeadersMs = current.responseHeadersMs ?: transport.responseHeadersMs,
+                    firstResponseDurationMs = current.firstResponseDurationMs ?: transport.firstResponseDurationMs,
                     manifestLoadedMs = current.manifestLoadedMs ?: transport.manifestLoadedMs,
+                    manifestLoadDurationMs = current.manifestLoadDurationMs ?: transport.manifestLoadDurationMs,
                     firstSegmentMs = current.firstSegmentMs ?: transport.firstSegmentMs,
+                    firstSegmentDurationMs = current.firstSegmentDurationMs ?: transport.firstSegmentDurationMs,
+                    decoderInitDurationMs = current.decoderInitDurationMs ?: transport.decoderInitDurationMs,
                     httpStatusCode = transport.httpStatusCode ?: current.httpStatusCode,
                 )
             }
@@ -808,6 +839,8 @@ class PlayerViewModel @Inject constructor(
         transitionInFlight = false
         pendingStartRequest = null
         sessionStartedElapsedMs = elapsedNowMs()
+        sessionUrlResolutionDurationMs = null
+        fallbackAttemptCount = 0
 
         loadItemJob?.cancel()
         retryJob?.cancel()
@@ -837,19 +870,12 @@ class PlayerViewModel @Inject constructor(
                         return@launch
                     }
                     activeSeriesId = episode.seriesId
-                    val series = channelRepository.getSeriesById(episode.seriesId).firstOrNull()
-                    val siblings = channelRepository.getEpisodesForSeries(episode.seriesId).firstOrNull().orEmpty()
-                    val epIdx = siblings.indexOfFirst { it.id == episode.id }
-                    val prevEp = if (epIdx > 0) siblings[epIdx - 1].id else null
-                    val nextEp = if (epIdx in 0 until siblings.lastIndex) siblings[epIdx + 1].id else null
-
-                    val seriesDisplayName = series?.name?.takeIf { it.isNotBlank() }
                     val syntheticChannel = Channel(
                         id = episode.id,
                         subscriptionId = episode.subscriptionId,
                         externalId = episode.externalEpisodeId,
                         mediaType = MediaType.SERIES_EPISODE,
-                        name = "${seriesDisplayName ?: episode.title} • S${episode.seasonNumber}E${episode.episodeNumber}",
+                        name = "${episode.title} • S${episode.seasonNumber}E${episode.episodeNumber}",
                         streamUrl = episode.streamUrl,
                         logoUrl = episode.coverUrl,
                         groupTitle = "المسلسلات",
@@ -861,7 +887,7 @@ class PlayerViewModel @Inject constructor(
                     val subtitleMeta = SubtitleMediaMetadata(
                         title = episode.title,
                         mediaType = MediaType.SERIES_EPISODE,
-                        seriesName = seriesDisplayName ?: episode.title,
+                        seriesName = episode.title,
                         seasonNumber = episode.seasonNumber,
                         episodeNumber = episode.episodeNumber,
                     )
@@ -880,12 +906,48 @@ class PlayerViewModel @Inject constructor(
                             isBuffering = true,
                             errorMessage = null,
                             showControls = true,
-                            nextEpisodeId = nextEp,
-                            previousEpisodeId = prevEp,
+                            nextEpisodeId = null,
+                            previousEpisodeId = null,
                         )
                     }
+                    sessionUrlResolutionDurationMs = (elapsedNowMs() - sessionStartedElapsedMs).coerceAtLeast(0L)
                     startPlayback(syntheticChannel, resumeMs = episode.resumePositionMs, sessionId = sessionId)
-                    channelRepository.recordEpisodeWatch(episode.id, episode.resumePositionMs, (episode.durationSec ?: 0) * 1000L)
+                    launch {
+                        runCatching {
+                            channelRepository.recordEpisodeWatch(
+                                episode.id,
+                                episode.resumePositionMs,
+                                (episode.durationSec ?: 0) * 1000L,
+                            )
+                        }
+                    }
+                    launch {
+                        val series = runCatching { channelRepository.getSeriesById(episode.seriesId).firstOrNull() }.getOrNull()
+                        val siblings = runCatching { channelRepository.getEpisodesForSeries(episode.seriesId).firstOrNull().orEmpty() }
+                            .getOrDefault(emptyList())
+                        if (sessionId != activeSessionId) return@launch
+                        val epIdx = siblings.indexOfFirst { it.id == episode.id }
+                        val prevEp = if (epIdx > 0) siblings[epIdx - 1].id else null
+                        val nextEp = if (epIdx in 0 until siblings.lastIndex) siblings[epIdx + 1].id else null
+                        val seriesDisplayName = series?.name?.takeIf { it.isNotBlank() }
+                        _state.update { current ->
+                            val updatedChannel = current.channel?.let { ch ->
+                                if (ch.id == episode.id && seriesDisplayName != null) {
+                                    ch.copy(name = "$seriesDisplayName • S${episode.seasonNumber}E${episode.episodeNumber}")
+                                } else {
+                                    ch
+                                }
+                            }
+                            current.copy(
+                                channel = updatedChannel ?: current.channel,
+                                subtitleMetadata = current.subtitleMetadata?.copy(
+                                    seriesName = seriesDisplayName ?: current.subtitleMetadata.seriesName,
+                                ),
+                                nextEpisodeId = nextEp,
+                                previousEpisodeId = prevEp,
+                            )
+                        }
+                    }
                 }
                 MediaType.LIVE, MediaType.MOVIE -> {
                     // Clear stale EPG and track lists immediately before async lookup so old channel metadata never leaks.
@@ -947,8 +1009,13 @@ class PlayerViewModel @Inject constructor(
                         )
                     }
                     val startPos = if (channel.mediaType == MediaType.MOVIE) channel.resumePositionMs else 0L
+                    sessionUrlResolutionDurationMs = (elapsedNowMs() - sessionStartedElapsedMs).coerceAtLeast(0L)
                     startPlayback(channel, resumeMs = startPos, sessionId = sessionId)
-                    channelRepository.recordWatch(channel.id, startPos, (channel.durationSec ?: 0) * 1000L)
+                    launch {
+                        runCatching {
+                            channelRepository.recordWatch(channel.id, startPos, (channel.durationSec ?: 0) * 1000L)
+                        }
+                    }
                     if (channel.mediaType == MediaType.LIVE) {
                         observeEpgForChannel(channel)
                     } else {
@@ -1072,6 +1139,9 @@ class PlayerViewModel @Inject constructor(
             channelId = channel.id,
             mediaType = channel.mediaType.name,
             sessionStartedElapsedMs = sessionStartedElapsedMs,
+            requestId = attemptToken,
+            playbackRequestTimeMs = sessionStartedElapsedMs,
+            urlResolutionDurationMs = sessionUrlResolutionDurationMs,
             attemptStartedElapsedMs = nowMs,
             candidateIndex = candidateIndex,
             candidateTotal = activeCandidates.size.coerceAtLeast(1),
@@ -1080,6 +1150,7 @@ class PlayerViewModel @Inject constructor(
             selectedMimeType = resolvedMime,
             mediaSourceType = sourceTypeLabel,
             transitionReason = transitionReason,
+            fallbackAttemptCount = fallbackAttemptCount,
             retryCount = _state.value.retryAttempt,
             videoState = VideoPlaybackState.BUFFERING,
             sanitizedTargetHost = PlayerMediaHelper.redactTargetHost(candidate.url),
@@ -1102,6 +1173,7 @@ class PlayerViewModel @Inject constructor(
             val controller = activePlayer
             if (controller != null && sessionId == activeSessionId && attemptToken == activeAttemptToken) {
                 applyDefaultTrackSelectionForChannel(controller)
+                val itemCreateStartMs = elapsedNowMs()
                 val mediaItem = PlayerMediaHelper.buildMediaItem(
                     mediaId = channel.id,
                     title = channel.name,
@@ -1110,7 +1182,10 @@ class PlayerViewModel @Inject constructor(
                     explicitExtension = candidate.explicitExtension,
                     headers = candidate.headers,
                     forceAutoSniff = candidate.forceAutoSniff,
+                    requestId = attemptToken,
                 )
+                val itemCreateDurationMs = (elapsedNowMs() - itemCreateStartMs).coerceAtLeast(0L)
+                val prepareStartMs = elapsedNowMs()
                 controller.stop()
                 controller.clearMediaItems()
                 if (resumeMs > 5_000L && channel.mediaType != MediaType.LIVE) {
@@ -1120,6 +1195,17 @@ class PlayerViewModel @Inject constructor(
                 }
                 controller.prepare()
                 controller.playWhenReady = true
+                val prepareDurationMs = (elapsedNowMs() - prepareStartMs).coerceAtLeast(0L)
+                updateCurrentMetrics { current ->
+                    if (current.requestId == attemptToken) {
+                        current.copy(
+                            mediaItemCreationDurationMs = itemCreateDurationMs,
+                            playerPrepareDurationMs = prepareDurationMs,
+                        )
+                    } else {
+                        current
+                    }
+                }
             }
         }
 
@@ -1188,6 +1274,7 @@ class PlayerViewModel @Inject constructor(
                     activeCandidateIndex + 1 < activeCandidates.size
                 ) {
                     activeCandidateIndex++
+                    fallbackAttemptCount++
                     _state.update {
                         it.copy(
                             isRetrying = true,
@@ -1260,22 +1347,32 @@ class PlayerViewModel @Inject constructor(
                 PlaybackFailureCategory.HTTP_4XX_FORMAT_OR_HEADERS,
                 PlaybackFailureCategory.INVALID_MANIFEST_OR_CONTAINER,
                 PlaybackFailureCategory.VIDEO_TRACK_MISSING_OR_UNSELECTED,
-                PlaybackFailureCategory.HTTP_5XX_SERVER,
             )
         if (isFormatOrTrackIssue &&
             allowSameHost &&
-            failedCand != null &&
-            !failedCand.forceAutoSniff &&
-            PlayerMediaHelper.detectMimeType(failedCand.url, failedCand.explicitExtension) != null
+            failedCand != null
         ) {
-            addUnique(
-                failedCand.copy(
-                    explicitExtension = null,
-                    forceAutoSniff = true,
-                    kind = CandidateKind.AUTO_SNIFF_SAME_URL,
-                    addedReason = "auto_sniff_after_${classification?.category?.name ?: "video_fallback"}",
-                ),
-            )
+            val detectedMime = PlayerMediaHelper.detectMimeType(failedCand.url, failedCand.explicitExtension)
+            if (!failedCand.forceAutoSniff && detectedMime != null) {
+                addUnique(
+                    failedCand.copy(
+                        explicitExtension = null,
+                        forceAutoSniff = true,
+                        kind = CandidateKind.AUTO_SNIFF_SAME_URL,
+                        addedReason = "auto_sniff_after_${classification?.category?.name ?: "video_fallback"}",
+                    ),
+                )
+            } else if (detectedMime == null && failedCand.explicitExtension.isNullOrBlank()) {
+                // Extensionless URL that served an #EXTM3U HLS manifest -> retry explicitly as m3u8
+                addUnique(
+                    failedCand.copy(
+                        explicitExtension = "m3u8",
+                        forceAutoSniff = false,
+                        kind = CandidateKind.AUTO_SNIFF_SAME_URL,
+                        addedReason = "extensionless_hls_hint",
+                    ),
+                )
+            }
         }
 
         if (!candidatesResolvedFromRepo && classification?.shouldTryAlternateCandidate != false) {
@@ -1317,7 +1414,11 @@ class PlayerViewModel @Inject constructor(
                         }
                         // Add distinct non-redundant alternate URLs first, avoiding duplicate auto-sniff bloat
                         xtreamCandidates
-                            .filter { !it.forceAutoSniff || it.explicitExtension == null }
+                            .filter { xc ->
+                                val allowedAutoSniff = !xc.forceAutoSniff || xc.explicitExtension == null
+                                val skipSameUrlAutoSniff = !isFormatOrTrackIssue && xc.forceAutoSniff && xc.url == channel.streamUrl
+                                allowedAutoSniff && !skipSameUrlAutoSniff
+                            }
                             .forEach { xc ->
                                 val kind = when {
                                     xc.url == channel.streamUrl && xc.forceAutoSniff -> CandidateKind.AUTO_SNIFF_SAME_URL
@@ -1456,15 +1557,25 @@ class PlayerViewModel @Inject constructor(
         failedCandidateIndices += activeCandidateIndex
         candidateRetryEligibility[activeCandidateIndex] = classification.canRetrySameUrl
 
+        val sanitizedFailureCause = LogSanitizer.sanitizeMessage(PlayerMediaHelper.describeRootCause(error))
         updateCurrentMetrics { current ->
+            val busSnapshot = if (current.requestId > 0L) PlaybackTelemetryBus.peekForRequest(current.requestId) else null
             val updated = current.copy(
-                httpStatusCode = classification.httpStatusCode ?: current.httpStatusCode,
+                dnsStartMs = current.dnsStartMs ?: busSnapshot?.dnsStartMs,
+                dnsDurationMs = current.dnsDurationMs ?: busSnapshot?.dnsDurationMs,
+                requestStartMs = current.requestStartMs ?: busSnapshot?.requestStartMs,
+                connectStartMs = current.connectStartMs ?: busSnapshot?.connectStartMs,
+                connectDurationMs = current.connectDurationMs ?: busSnapshot?.connectDurationMs,
+                responseHeadersMs = current.responseHeadersMs ?: busSnapshot?.responseHeadersMs,
+                firstResponseDurationMs = current.firstResponseDurationMs ?: busSnapshot?.firstResponseDurationMs,
+                httpStatusCode = classification.httpStatusCode ?: busSnapshot?.httpStatusCode ?: current.httpStatusCode,
                 retryAfterMs = classification.retryAfterMs,
                 media3ErrorCode = classification.media3ErrorName,
                 failureCategory = classification.category,
                 attemptDurationMs = attemptElapsed,
                 videoState = failedVideoState,
                 finalOutcomeReason = "error_${classification.category.name}",
+                finalFailureReason = sanitizedFailureCause,
             )
             recordDiagnosticSnapshot(updated)
             updated
@@ -1475,7 +1586,7 @@ class PlayerViewModel @Inject constructor(
             "Playback failed: item=${activeChannel.id} session=$sessionId " +
                 "candidate=${activeCandidateIndex + 1}/${activeCandidates.size.coerceAtLeast(1)} " +
                 "category=${classification.category.name} http=${classification.httpStatusCode} " +
-                "url=${LogSanitizer.sanitizeUrl(lastSubmittedUrl)} cause=${PlayerMediaHelper.describeRootCause(error)}",
+                "url=${LogSanitizer.sanitizeUrl(lastSubmittedUrl)} cause=$sanitizedFailureCause",
         )
 
         val playerPos = activePlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
@@ -1504,6 +1615,7 @@ class PlayerViewModel @Inject constructor(
                         nextUntriedIdx != null
                     ) {
                         activeCandidateIndex = nextUntriedIdx
+                        fallbackAttemptCount++
                         _state.update {
                             it.copy(
                                 isRetrying = true,
@@ -1594,10 +1706,13 @@ class PlayerViewModel @Inject constructor(
                 } else {
                     transitionInFlight = false
                     if (sessionId == activeSessionId) {
+                        val terminalElapsed = (elapsedNowMs() - sessionStartedElapsedMs).coerceAtLeast(0L)
                         updateCurrentMetrics {
                             it.copy(
                                 videoState = failedVideoState,
+                                totalStartupTimeMs = terminalElapsed,
                                 finalOutcomeReason = "terminal_${classification.category.name}",
+                                finalFailureReason = sanitizedFailureCause,
                             )
                         }
                         _state.update {
@@ -1761,6 +1876,8 @@ class PlayerViewModel @Inject constructor(
         transitionInFlight = false
         pendingStartRequest = null
         sessionStartedElapsedMs = elapsedNowMs()
+        sessionUrlResolutionDurationMs = 0L
+        fallbackAttemptCount = 0
         retryJob?.cancel()
         _state.update {
             it.copy(

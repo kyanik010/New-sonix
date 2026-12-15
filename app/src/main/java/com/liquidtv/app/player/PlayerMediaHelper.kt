@@ -50,6 +50,7 @@ data class VideoTrackSummary(
 object PlayerMediaHelper {
 
     const val EXTRA_HEADERS_BUNDLE = "liquidtv.extra.headers"
+    const val EXTRA_REQUEST_ID = "liquidtv.extra.request_id"
     private const val MIN_RETRY_AFTER_MS = 1_000L
     private const val MAX_RETRY_AFTER_MS = 30_000L
     private const val DEFAULT_429_RETRY_AFTER_MS = 5_000L
@@ -136,6 +137,7 @@ object PlayerMediaHelper {
         externalSubtitleUrl: String? = null,
         externalSubtitleLang: String = "und",
         forceAutoSniff: Boolean = false,
+        requestId: Long = 0L,
     ): MediaItem {
         val mimeType = if (forceAutoSniff) null else detectMimeType(streamUrl, explicitExtension)
         val headersBundle = Bundle().apply {
@@ -144,6 +146,9 @@ object PlayerMediaHelper {
         val extras = Bundle().apply {
             if (headers.isNotEmpty()) {
                 putBundle(EXTRA_HEADERS_BUNDLE, headersBundle)
+            }
+            if (requestId > 0L) {
+                putLong(EXTRA_REQUEST_ID, requestId)
             }
         }
 
@@ -193,6 +198,11 @@ object PlayerMediaHelper {
             }
         }
         return map
+    }
+
+    fun extractRequestId(item: MediaItem?): Long {
+        val extras = item?.requestMetadata?.extras ?: return 0L
+        return extras.getLong(EXTRA_REQUEST_ID, 0L).coerceAtLeast(0L)
     }
 
     fun inspectVideoTracks(tracks: Tracks): VideoTrackSummary {

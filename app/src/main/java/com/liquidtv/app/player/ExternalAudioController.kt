@@ -215,13 +215,8 @@ class Media3ExternalAudioController internal constructor(
     )
 
     override fun startSession() {
-        runOnMain {
-            try {
-                ensurePlayer()
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to initialize external audio session", e)
-            }
-        }
+        // Defer secondary ExoPlayer/OkHttpClient allocation until attach() is actually triggered
+        // so opening or zapping Live TV, VOD, and Series channels pays zero main-thread setup cost.
     }
 
     override fun setAddonStreamRefresher(

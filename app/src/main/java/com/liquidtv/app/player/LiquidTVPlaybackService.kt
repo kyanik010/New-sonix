@@ -54,19 +54,30 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import androidx.media3.common.Timeline
 import okhttp3.Call
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
+import okhttp3.Dns
 import okhttp3.EventListener
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.logging.HttpLoggingInterceptor
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.net.ConnectException
+import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.ProtocolException
 import java.net.Proxy
+import java.net.UnknownHostException
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
+import javax.net.ssl.SSLException
 
 /**
  * Single ExoPlayer + MediaSession owner for LIQUID TV.
@@ -146,6 +157,18 @@ class LiquidTVPlaybackService : MediaSessionService() {
                 repeatMode = Player.REPEAT_MODE_OFF
                 addAnalyticsListener(
                     object : AnalyticsListener {
+                        private val tempWindow = Timeline.Window()
+
+                        private fun resolveRequestId(eventTime: AnalyticsListener.EventTime): Long =
+                            runCatching {
+                                if (eventTime.windowIndex in 0 until eventTime.timeline.windowCount) {
+                                    eventTime.timeline.getWindow(eventTime.windowIndex, tempWindow)
+                                    PlayerMediaHelper.extractRequestId(tempWindow.mediaItem)
+                                } else {
+                                    0L
+                                }
+                            }.getOrDefault(0L)
+
                         override fun onLoadCompleted(
                             eventTime: AnalyticsListener.EventTime,
                             loadEventInfo: LoadEventInfo,
@@ -155,6 +178,32 @@ class LiquidTVPlaybackService : MediaSessionService() {
                                 dataType = mediaLoadData.dataType,
                                 nowMs = SystemClock.elapsedRealtime(),
                                 rawUrl = loadEventInfo.uri.toString(),
+                                loadDurationMs = loadEventInfo.loadDurationMs,
+                                requestId = resolveRequestId(eventTime),
+                            )
+                        }
+
+                        override fun onVideoDecoderInitialized(
+                            eventTime: AnalyticsListener.EventTime,
+                            decoderName: String,
+                            initializedTimestampMs: Long,
+                            initializationDurationMs: Long,
+                        ) {
+                            PlaybackTelemetryBus.recordDecoderInitialized(
+                                initializationDurationMs = initializationDurationMs,
+                                requestId = resolveRequestId(eventTime),
+                            )
+                        }
+
+                        override fun onAudioDecoderInitialized(
+                            eventTime: AnalyticsListener.EventTime,
+                            decoderName: String,
+                            initializedTimestampMs: Long,
+                            initializationDurationMs: Long,
+                        ) {
+                            PlaybackTelemetryBus.recordDecoderInitialized(
+                                initializationDurationMs = initializationDurationMs,
+                                requestId = resolveRequestId(eventTime),
                             )
                         }
                     },
@@ -427,11 +476,13 @@ class LiquidTVPlaybackService : MediaSessionService() {
         private val minLoadableRetryCount: Int = DEFAULT_MIN_LOADABLE_RETRY_COUNT,
     ) : DefaultLoadErrorHandlingPolicy(minLoadableRetryCount) {
 
-        override fun getMinimumLoadableRetryCount(dataType: Int): Int = minLoadableRetryCount
+        override fun getMinimumLoadableRetryCount(dataType: Int): Int =
+            if (dataType == C.DATA_TYPE_MANIFEST) 1 else minLoadableRetryCount
 
         override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
             val exception = loadErrorInfo.exception
             val errorCount = loadErrorInfo.errorCount
+            val dataType = loadErrorInfo.mediaLoadData.dataType
 
             val httpErr = PlayerMediaHelper.findCause<HttpDataSource.InvalidResponseCodeException>(exception)
             if (httpErr != null) {
@@ -443,10 +494,14 @@ class LiquidTVPlaybackService : MediaSessionService() {
                     } else {
                         C.TIME_UNSET
                     }
-                    in 500..599 -> if (errorCount <= minLoadableRetryCount) {
-                        (1_000L * errorCount).coerceAtMost(2_500L)
-                    } else {
-                        C.TIME_UNSET
+                    in 500..599 -> {
+                        if (dataType == C.DATA_TYPE_MANIFEST) {
+                            if (errorCount <= 1) 300L else C.TIME_UNSET
+                        } else if (errorCount <= minLoadableRetryCount) {
+                            (1_000L * errorCount).coerceAtMost(2_500L)
+                        } else {
+                            C.TIME_UNSET
+                        }
                     }
                     in 400..499 -> C.TIME_UNSET
                     else -> if (errorCount <= minLoadableRetryCount) 1_000L else C.TIME_UNSET
@@ -467,6 +522,19 @@ class LiquidTVPlaybackService : MediaSessionService() {
                 return C.TIME_UNSET
             }
 
+            // Fail fast on unrecoverable socket/DNS/TLS errors instead of stalling multiple Media3 retry rounds
+            if (PlayerMediaHelper.findCause<UnknownHostException>(exception) != null ||
+                PlayerMediaHelper.findCause<ConnectException>(exception) != null ||
+                PlayerMediaHelper.findCause<SSLException>(exception) != null ||
+                PlayerMediaHelper.findCause<ProtocolException>(exception) != null
+            ) {
+                return C.TIME_UNSET
+            }
+
+            if (dataType == C.DATA_TYPE_MANIFEST) {
+                return if (errorCount <= 1) 300L else C.TIME_UNSET
+            }
+
             return if (errorCount <= minLoadableRetryCount) {
                 (1_000L * errorCount).coerceAtMost(2_500L)
             } else {
@@ -479,7 +547,79 @@ class LiquidTVPlaybackService : MediaSessionService() {
         }
     }
 
+    internal class PlaybackDns(
+        private val nowMs: () -> Long = { elapsedNowMs() },
+        private val lookupDelegate: (String) -> List<InetAddress> = { hostname -> Dns.SYSTEM.lookup(hostname) },
+    ) : Dns {
+        private data class CacheEntry(
+            val addresses: List<InetAddress>,
+            val expiresAtMs: Long,
+        )
+
+        private val cache = ConcurrentHashMap<String, CacheEntry>()
+
+        override fun lookup(hostname: String): List<InetAddress> {
+            val cleanHost = hostname.trim().lowercase(Locale.ROOT)
+            if (cleanHost.isEmpty()) return lookupDelegate(hostname)
+            val now = nowMs()
+            cache[cleanHost]?.takeIf { it.expiresAtMs > now }?.let { return it.addresses }
+
+            val raw = lookupDelegate(hostname)
+            val ordered = prioritizeIpv4First(raw)
+            if (ordered.isNotEmpty()) {
+                if (cache.size > MAX_CACHE_ENTRIES) {
+                    cache.clear()
+                }
+                cache[cleanHost] = CacheEntry(
+                    addresses = ordered,
+                    expiresAtMs = now + DNS_CACHE_TTL_MS,
+                )
+            }
+            return ordered
+        }
+
+        fun evict(hostname: String) {
+            cache.remove(hostname.trim().lowercase(Locale.ROOT))
+        }
+
+        fun clear() {
+            cache.clear()
+        }
+
+        companion object {
+            private const val DNS_CACHE_TTL_MS = 60_000L
+            private const val MAX_CACHE_ENTRIES = 64
+
+            internal fun prioritizeIpv4First(addresses: List<InetAddress>): List<InetAddress> {
+                if (addresses.size <= 1) return addresses
+                val v4 = ArrayList<InetAddress>(addresses.size)
+                val others = ArrayList<InetAddress>(addresses.size)
+                for (addr in addresses) {
+                    if (addr is Inet4Address) v4 += addr else others += addr
+                }
+                if (v4.isEmpty() || others.isEmpty()) return addresses
+                return ArrayList<InetAddress>(addresses.size).apply {
+                    addAll(v4)
+                    addAll(others)
+                }
+            }
+        }
+    }
+
     companion object {
+        private val sharedPlaybackDispatcher: Dispatcher by lazy {
+            Dispatcher().apply {
+                maxRequests = 32
+                maxRequestsPerHost = 12
+            }
+        }
+
+        private val sharedPlaybackConnectionPool: ConnectionPool by lazy {
+            ConnectionPool(8, 5, TimeUnit.MINUTES)
+        }
+
+        private val sharedPlaybackDns: PlaybackDns by lazy { PlaybackDns() }
+
         @VisibleForTesting
         internal fun buildPlaybackOkHttpClient(
             baseClient: OkHttpClient,
@@ -487,6 +627,7 @@ class LiquidTVPlaybackService : MediaSessionService() {
             scopedCookieJar: AudioHttpHeaderPolicy.ScopedAudioCookieJar,
             timeoutProviderMs: () -> Int = { 15_000 },
             allowLoopbackForTesting: Boolean = false,
+            dns: Dns = sharedPlaybackDns,
         ): OkHttpClient {
             val safeRedirectInterceptor = AudioHttpHeaderPolicy.SafeRedirectInterceptor(
                 allowLoopbackForTesting = allowLoopbackForTesting || isLocalPlaybackAllowed(),
@@ -494,14 +635,20 @@ class LiquidTVPlaybackService : MediaSessionService() {
                 scopedCookieJar = scopedCookieJar,
             )
 
-            return baseClient.newBuilder()
+            val builder = baseClient.newBuilder()
+            builder.interceptors().removeAll { it is HttpLoggingInterceptor }
+
+            return builder
+                .dispatcher(sharedPlaybackDispatcher)
+                .connectionPool(sharedPlaybackConnectionPool)
+                .dns(dns)
                 .cookieJar(scopedCookieJar)
                 .followRedirects(false)
                 .followSslRedirects(false)
                 .addInterceptor { chain ->
                     val baseTimeout = timeoutProviderMs().coerceIn(5_000, 60_000)
-                    val connectTimeoutMs = baseTimeout.coerceIn(5_000, 10_000)
-                    val readTimeoutMs = (baseTimeout + 5_000).coerceIn(15_000, 35_000)
+                    val connectTimeoutMs = (baseTimeout / 3).coerceIn(3_500, 6_000)
+                    val readTimeoutMs = (baseTimeout * 2 / 3).coerceIn(8_000, 20_000)
                     val req = chain.request()
                     val originUrl = req.url.toString()
                     val response = chain
@@ -515,8 +662,26 @@ class LiquidTVPlaybackService : MediaSessionService() {
                     response
                 }
                 .addInterceptor(safeRedirectInterceptor)
-                .eventListenerFactory {
+                .eventListenerFactory { call ->
+                    val callUrl = call.request().url.toString()
+                    val callRequestId = PlaybackTelemetryBus.resolveRequestKeyForUrl(callUrl)
                     object : EventListener() {
+                        override fun dnsStart(call: Call, domainName: String) {
+                            PlaybackTelemetryBus.recordDnsStart(
+                                nowMs = elapsedNowMs(),
+                                rawUrl = call.request().url.toString(),
+                                requestId = callRequestId,
+                            )
+                        }
+
+                        override fun dnsEnd(call: Call, domainName: String, inetAddressList: List<InetAddress>) {
+                            PlaybackTelemetryBus.recordDnsEnd(
+                                nowMs = elapsedNowMs(),
+                                rawUrl = call.request().url.toString(),
+                                requestId = callRequestId,
+                            )
+                        }
+
                         override fun connectStart(
                             call: Call,
                             inetSocketAddress: InetSocketAddress,
@@ -525,6 +690,7 @@ class LiquidTVPlaybackService : MediaSessionService() {
                             PlaybackTelemetryBus.recordConnectStart(
                                 nowMs = elapsedNowMs(),
                                 rawUrl = call.request().url.toString(),
+                                requestId = callRequestId,
                             )
                         }
 
@@ -537,7 +703,20 @@ class LiquidTVPlaybackService : MediaSessionService() {
                             PlaybackTelemetryBus.recordConnectEnd(
                                 nowMs = elapsedNowMs(),
                                 rawUrl = call.request().url.toString(),
+                                requestId = callRequestId,
                             )
+                        }
+
+                        override fun connectFailed(
+                            call: Call,
+                            inetSocketAddress: InetSocketAddress,
+                            proxy: Proxy,
+                            protocol: okhttp3.Protocol?,
+                            ioe: IOException,
+                        ) {
+                            if (dns is PlaybackDns) {
+                                dns.evict(call.request().url.host)
+                            }
                         }
 
                         override fun responseHeadersEnd(call: Call, response: Response) {
@@ -545,6 +724,7 @@ class LiquidTVPlaybackService : MediaSessionService() {
                                 nowMs = elapsedNowMs(),
                                 rawUrl = response.request.url.toString(),
                                 httpCode = response.code,
+                                requestId = callRequestId,
                             )
                         }
                     }
@@ -563,8 +743,8 @@ class LiquidTVPlaybackService : MediaSessionService() {
                 .setBufferDurationsMs(
                     if (isLowRam) 6_000 else 10_000,
                     if (isLowRam) 20_000 else 35_000,
-                    if (isLowRam) 1_000 else 1_250,
-                    if (isLowRam) 2_500 else 3_000,
+                    if (isLowRam) 450 else 500,
+                    if (isLowRam) 1_500 else 2_000,
                 )
             if (isLowRam) {
                 builder
@@ -621,6 +801,7 @@ class LiquidTVPlaybackService : MediaSessionService() {
             )
             val hlsFactory = HlsMediaSource.Factory(dataSourceFactory)
                 .setExtractorFactory(hlsExtractorFactory)
+                .setAllowChunklessPreparation(true)
                 .setLoadErrorHandlingPolicy(loadErrorPolicy)
 
             return object : MediaSource.Factory {
@@ -652,7 +833,8 @@ class LiquidTVPlaybackService : MediaSessionService() {
                         explicitMimeType = localConfig?.mimeType,
                     )
                     if (localConfig?.uri != null) {
-                        PlaybackTelemetryBus.beginMediaLoad(localConfig.uri.toString())
+                        val requestId = PlayerMediaHelper.extractRequestId(mediaItem)
+                        PlaybackTelemetryBus.beginMediaLoad(localConfig.uri.toString(), requestId)
                     }
                     return if (contentType == C.CONTENT_TYPE_HLS) {
                         hlsFactory.createMediaSource(mediaItem)
