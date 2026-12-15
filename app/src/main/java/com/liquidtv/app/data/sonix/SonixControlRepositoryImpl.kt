@@ -7,6 +7,7 @@ import android.content.res.Configuration
 import android.os.Build
 import com.liquidtv.app.BuildConfig
 import com.liquidtv.app.domain.model.SonixAudioSourceConfig
+import com.liquidtv.app.domain.repository.AddonPreferencesRepository
 import com.liquidtv.app.domain.repository.SonixControlRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
@@ -32,11 +33,39 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class SonixControlRepositoryImpl @Inject constructor(
-    @ApplicationContext private val context: Context,
+class SonixControlRepositoryImpl private constructor(
+    private val context: Context,
     private val api: SonixControlApi,
     private val identityStore: SonixDeviceIdentityStore,
+    private val addonPreferencesRepository: AddonPreferencesRepository?,
+    @Suppress("UNUSED_PARAMETER") marker: Unit,
 ) : SonixControlRepository {
+
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+        api: SonixControlApi,
+        identityStore: SonixDeviceIdentityStore,
+        addonPreferencesRepository: AddonPreferencesRepository,
+    ) : this(
+        context = context,
+        api = api,
+        identityStore = identityStore,
+        addonPreferencesRepository = addonPreferencesRepository,
+        marker = Unit,
+    )
+
+    constructor(
+        context: Context,
+        api: SonixControlApi,
+        identityStore: SonixDeviceIdentityStore,
+    ) : this(
+        context = context,
+        api = api,
+        identityStore = identityStore,
+        addonPreferencesRepository = null,
+        marker = Unit,
+    )
 
     private val json = Json { ignoreUnknownKeys = true }
     private val syncMutex = Mutex()
@@ -57,6 +86,11 @@ class SonixControlRepositoryImpl @Inject constructor(
                 return@launch
             }
             val cached = identityStore.loadCachedSnapshot()
+            if (cached?.sonixAddon != null && cached.sonixAddon.revision > 0L) {
+                runCatching {
+                    addonPreferencesRepository?.applySonixAddonControl(cached.sonixAddon.toControlState())
+                }
+            }
             _state.update { current ->
                 if (cached != null) {
                     current.copy(
@@ -73,6 +107,7 @@ class SonixControlRepositoryImpl @Inject constructor(
                         availableServers = cached.availableServers,
                         pendingMessages = cached.pendingMessages,
                         audioSource = cached.audioSource,
+                        sonixAddon = cached.sonixAddon,
                         lastSyncedAt = cached.lastSyncedAt,
                     )
                 } else {
@@ -395,6 +430,21 @@ class SonixControlRepositoryImpl @Inject constructor(
             ?.takeIf { it.toString() != "null" }
             ?.let { runCatching { json.decodeFromJsonElement<SonixAudioSourceConfig>(it) }.getOrNull() }
             ?: _state.value.audioSource
+        val parsedSonixAddon = data["sonix_addons"]
+            ?.takeIf { it.toString() != "null" }
+            ?.let { runCatching { json.decodeFromJsonElement<SonixAddonRemoteConfig>(it) }.getOrNull() }
+        val storedControlRevision = runCatching {
+            addonPreferencesRepository?.getSonixAddonControlStateOnce()?.revision ?: 0L
+        }.getOrDefault(0L)
+        val currentRevision = maxOf(_state.value.sonixAddon?.revision ?: 0L, storedControlRevision)
+        val effectiveSonixAddon = if (parsedSonixAddon != null && parsedSonixAddon.revision > 0L && parsedSonixAddon.revision >= currentRevision) {
+            runCatching {
+                addonPreferencesRepository?.applySonixAddonControl(parsedSonixAddon.toControlState())
+            }
+            parsedSonixAddon
+        } else {
+            _state.value.sonixAddon
+        }
 
         val now = System.currentTimeMillis()
         val next = SonixSyncState(
@@ -415,6 +465,7 @@ class SonixControlRepositoryImpl @Inject constructor(
             availableServers = _state.value.availableServers,
             pendingMessages = if (deviceStatus == SonixDeviceStatus.ACTIVE) messages else emptyList(),
             audioSource = if (accessAllowed) audioSource else SonixAudioSourceConfig(),
+            sonixAddon = effectiveSonixAddon,
             lastSyncedAt = now,
             lastError = null,
         )
@@ -444,6 +495,7 @@ class SonixControlRepositoryImpl @Inject constructor(
             accessAllowed = false,
             assignedServers = emptyList(),
             audioSource = SonixAudioSourceConfig(),
+            sonixAddon = current.sonixAddon,
             // Keep the public, URL-free server catalog visible even if this device
             // is blocked/revoked; server.resolve remains protected by device auth.
             lastError = localizeApiError(errorCode),
@@ -465,6 +517,7 @@ class SonixControlRepositoryImpl @Inject constructor(
         availableServers = availableServers,
         pendingMessages = pendingMessages,
         audioSource = audioSource,
+        sonixAddon = sonixAddon,
         lastSyncedAt = lastSyncedAt,
     )
 

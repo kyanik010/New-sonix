@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.liquidtv.app.data.remote.StremioAddonClient
 import com.liquidtv.app.domain.model.AddonSource
 import com.liquidtv.app.domain.model.DefaultAddonsRegistry
+import com.liquidtv.app.domain.model.SonixAddonControlState
 import com.liquidtv.app.domain.model.StremioAddon
 import com.liquidtv.app.domain.repository.AddonPreferencesRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -26,6 +27,7 @@ data class AddonsUiState(
     val searchQuery: String = "",
     val manifestUrlInput: String = "",
     val installedAddons: List<StremioAddon> = DefaultAddonsRegistry.defaultAddons,
+    val sonixControlState: SonixAddonControlState = SonixAddonControlState(),
     val officialMarket: List<StremioAddon> = emptyList(),
     val communityMarket: List<StremioAddon> = emptyList(),
     val isLoadingMarket: Boolean = false,
@@ -35,8 +37,15 @@ data class AddonsUiState(
     val errorMessage: String? = null,
     val pendingConfigureUrl: String? = null,
 ) {
+    fun isCentrallyManaged(addon: StremioAddon): Boolean =
+        addon.id.equals(DefaultAddonsRegistry.SONIX_ADDONS_ID, ignoreCase = true) &&
+            sonixControlState.isCentrallyManaged
+
     fun isInstalled(addon: StremioAddon): Boolean =
-        installedAddons.any { it.id == addon.id || it.url.equals(addon.url, ignoreCase = true) }
+        installedAddons.any {
+            it.id == addon.id ||
+                (addon.url.isNotBlank() && it.url.equals(addon.url, ignoreCase = true))
+        }
 
     fun visibleAddons(): List<StremioAddon> {
         val source = when (activeTab) {
@@ -67,6 +76,11 @@ class AddonsViewModel @Inject constructor(
         viewModelScope.launch {
             addonPreferencesRepository.installedAddons.collect { addons ->
                 _uiState.update { it.copy(installedAddons = addons) }
+            }
+        }
+        viewModelScope.launch {
+            addonPreferencesRepository.sonixAddonControlState.collect { control ->
+                _uiState.update { it.copy(sonixControlState = control) }
             }
         }
         loadMarket(force = false)
@@ -124,6 +138,10 @@ class AddonsViewModel @Inject constructor(
     }
 
     fun installFromMarket(addon: StremioAddon) {
+        if (_uiState.value.isCentrallyManaged(addon)) {
+            _uiState.update { it.copy(statusMessage = "تتم إدارة إضافة SONIX ADDONS مركزياً من لوحة التحكم.") }
+            return
+        }
         if (_uiState.value.isInstalled(addon)) {
             _uiState.update { it.copy(statusMessage = "الإضافة مثبّتة مسبقاً: ${addon.name}") }
             return
@@ -177,7 +195,7 @@ class AddonsViewModel @Inject constructor(
             return
         }
         val normalizedUrl = StremioAddonClient.normalizeManifestUrl(raw)
-        if (_uiState.value.installedAddons.any { it.url.equals(normalizedUrl, ignoreCase = true) }) {
+        if (_uiState.value.installedAddons.any { it.url.isNotBlank() && it.url.equals(normalizedUrl, ignoreCase = true) }) {
             _uiState.update { it.copy(statusMessage = "الإضافة مثبّتة مسبقاً") }
             return
         }
@@ -190,6 +208,15 @@ class AddonsViewModel @Inject constructor(
                     source = AddonSource.CUSTOM,
                 )
             }.onSuccess { verified ->
+                if (_uiState.value.isCentrallyManaged(verified)) {
+                    _uiState.update {
+                        it.copy(
+                            isInstallingManualUrl = false,
+                            errorMessage = "تتم إدارة إضافة SONIX ADDONS مركزياً من لوحة التحكم، لا يمكن تعديل رابطها محلياً.",
+                        )
+                    }
+                    return@onSuccess
+                }
                 addonPreferencesRepository.upsertAddon(verified.copy(enabled = true))
                 _uiState.update {
                     it.copy(
@@ -210,6 +237,12 @@ class AddonsViewModel @Inject constructor(
     }
 
     fun toggleAddonEnabled(addon: StremioAddon) {
+        if (_uiState.value.isCentrallyManaged(addon)) {
+            _uiState.update {
+                it.copy(statusMessage = "تتم إدارة تفعيل إضافة SONIX ADDONS مركزياً من لوحة التحكم.")
+            }
+            return
+        }
         viewModelScope.launch {
             val nextEnabled = !addon.enabled
             addonPreferencesRepository.setAddonEnabled(addon.id, nextEnabled)
@@ -222,6 +255,15 @@ class AddonsViewModel @Inject constructor(
     }
 
     fun refreshInstalledAddon(addon: StremioAddon) {
+        val control = _uiState.value.sonixControlState
+        if (addon.id.equals(DefaultAddonsRegistry.SONIX_ADDONS_ID, ignoreCase = true) &&
+            ((control.isCentrallyManaged && control.isCleared) || addon.url.isBlank())
+        ) {
+            _uiState.update {
+                it.copy(statusMessage = "تم إفراغ إضافة SONIX ADDONS وتعطيلها من لوحة التحكم.")
+            }
+            return
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(busyAddonId = addon.id, errorMessage = null) }
             runCatching {

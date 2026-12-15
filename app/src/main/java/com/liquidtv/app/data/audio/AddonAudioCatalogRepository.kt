@@ -89,6 +89,7 @@ class DefaultAddonAudioCatalogRepository(
 
     private data class CacheEntry(
         val manifestUrl: String,
+        val channelOrder: List<String>,
         val fetchedAtMs: Long,
         val outcome: AddonAudioCatalogOutcome,
     )
@@ -115,27 +116,51 @@ class DefaultAddonAudioCatalogRepository(
                 (DefaultAddonsRegistry.isDefaultAddon(it.id) &&
                     !it.id.equals(SONIX_ADDONS_ID, ignoreCase = true))
         }
-        return validAddons.firstOrNull { it.id.equals(SONIX_ADDONS_ID, ignoreCase = true) }
-            ?: validAddons.firstOrNull {
-                it.name.contains("sonix addons", ignoreCase = true) &&
-                    it.supportsResource("catalog") &&
-                    it.supportsResource("stream")
-            }
-            ?: validAddons.firstOrNull {
+        val explicitSonix = validAddons.firstOrNull { it.id.equals(SONIX_ADDONS_ID, ignoreCase = true) }
+        if (explicitSonix != null) {
+            return explicitSonix.takeIf { it.url.isNotBlank() }
+        }
+        return validAddons.firstOrNull {
+            it.name.contains("sonix addons", ignoreCase = true) &&
+                it.url.isNotBlank() &&
+                it.supportsResource("catalog") &&
+                it.supportsResource("stream")
+        } ?: validAddons.firstOrNull {
+            it.url.isNotBlank() &&
                 it.supportsType("tv") &&
-                    it.supportsResource("catalog") &&
-                    it.supportsResource("stream")
-            }
+                it.supportsResource("catalog") &&
+                it.supportsResource("stream")
+        }
     }
 
-    override fun peekCached(manifestUrl: String): AddonAudioCatalogOutcome? {
+    override fun peekCached(manifestUrl: String): AddonAudioCatalogOutcome? =
+        peekCachedForOrder(manifestUrl = manifestUrl, channelOrder = null)
+
+    private fun peekCachedForOrder(
+        manifestUrl: String,
+        channelOrder: List<String>?,
+    ): AddonAudioCatalogOutcome? {
         val entry = cachedEntry ?: return null
         if (!entry.manifestUrl.equals(manifestUrl, ignoreCase = true)) return null
+        if (channelOrder != null && entry.channelOrder != channelOrder) return null
         if ((clockMs() - entry.fetchedAtMs) > CACHE_TTL_MS) return null
         return entry.outcome.copy(fromCache = true)
     }
 
     override suspend fun loadCatalog(forceRefresh: Boolean): AddonAudioCatalogOutcome {
+        val initialControl = addonPreferencesRepository.getSonixAddonControlStateOnce().normalized()
+        if (initialControl.isCentrallyManaged && initialControl.isCleared) {
+            clearCache()
+            return AddonAudioCatalogOutcome(
+                addonInstalled = false,
+                addonEnabled = false,
+                addonId = SONIX_ADDONS_ID,
+                addonName = "SONIX ADDONS",
+                channels = emptyList(),
+                errorMessage = CLEARED_ADDON_MESSAGE_AR,
+            )
+        }
+
         val addons = addonPreferencesRepository.getInstalledAddonsOnce()
         val addon = findCandidateAddon(addons)
             ?: return AddonAudioCatalogOutcome(
@@ -146,13 +171,14 @@ class DefaultAddonAudioCatalogRepository(
             )
 
         if (!addon.enabled) {
+            clearCache()
             return AddonAudioCatalogOutcome(
                 addonInstalled = true,
                 addonEnabled = false,
                 addonId = addon.id,
                 addonName = addon.name,
                 channels = emptyList(),
-                errorMessage = "إضافة ${addon.name} معطّلة حالياً. فعّلها من شاشة الإضافات لاستخدام قنوات الصوت.",
+                errorMessage = "إضافة ${addon.name} معطّلة حالياً. فعّلها من لوحة التحكم لاستخدام قنوات الصوت.",
             )
         }
 
@@ -168,10 +194,22 @@ class DefaultAddonAudioCatalogRepository(
         }
 
         if (!forceRefresh) {
-            peekCached(addon.url)?.let { return it }
+            peekCachedForOrder(addon.url, initialControl.channelOrder)?.let { return it }
         }
 
         return loadMutex.withLock {
+            val controlState = addonPreferencesRepository.getSonixAddonControlStateOnce().normalized()
+            if (controlState.isCentrallyManaged && controlState.isCleared) {
+                clearCache()
+                return@withLock AddonAudioCatalogOutcome(
+                    addonInstalled = false,
+                    addonEnabled = false,
+                    addonId = SONIX_ADDONS_ID,
+                    addonName = "SONIX ADDONS",
+                    channels = emptyList(),
+                    errorMessage = CLEARED_ADDON_MESSAGE_AR,
+                )
+            }
             val latestAddons = addonPreferencesRepository.getInstalledAddonsOnce()
             val latestAddon = findCandidateAddon(latestAddons)
                 ?: return@withLock AddonAudioCatalogOutcome(
@@ -180,17 +218,18 @@ class DefaultAddonAudioCatalogRepository(
                     channels = emptyList(),
                 )
             if (!latestAddon.enabled) {
+                clearCache()
                 return@withLock AddonAudioCatalogOutcome(
                     addonInstalled = true,
                     addonEnabled = false,
                     addonId = latestAddon.id,
                     addonName = latestAddon.name,
                     channels = emptyList(),
-                    errorMessage = "إضافة ${latestAddon.name} معطّلة حالياً. فعّلها من شاشة الإضافات لاستخدام قنوات الصوت.",
+                    errorMessage = "إضافة ${latestAddon.name} معطّلة حالياً. فعّلها من لوحة التحكم لاستخدام قنوات الصوت.",
                 )
             }
             if (!forceRefresh) {
-                peekCached(latestAddon.url)?.let { return@withLock it }
+                peekCachedForOrder(latestAddon.url, controlState.channelOrder)?.let { return@withLock it }
             }
 
             try {
@@ -203,13 +242,14 @@ class DefaultAddonAudioCatalogRepository(
                     catalogId = targetCatalog.id,
                     type = targetCatalog.type,
                 )
-                val channels = extractBeinSportsChannels(
+                val channels = extractAudioAddonChannels(
                     addon = latestAddon,
                     catalogName = targetCatalog.name.ifBlank { "Arabia" },
                     metas = metas,
+                    channelOrder = controlState.channelOrder,
                 )
                 if (channels.isEmpty()) {
-                    throw IllegalStateException("لم يتم العثور على قنوات beIN SPORTS رياضية داخل كتالوج ${latestAddon.name}.")
+                    throw IllegalStateException("لم يتم العثور على قنوات beIN SPORTS أو ALWAN داخل كتالوج ${latestAddon.name}.")
                 }
 
                 val freshOutcome = AddonAudioCatalogOutcome(
@@ -223,6 +263,7 @@ class DefaultAddonAudioCatalogRepository(
                 )
                 cachedEntry = CacheEntry(
                     manifestUrl = latestAddon.url,
+                    channelOrder = controlState.channelOrder,
                     fetchedAtMs = clockMs(),
                     outcome = freshOutcome,
                 )
@@ -233,7 +274,12 @@ class DefaultAddonAudioCatalogRepository(
                 val stale = cachedEntry?.takeIf { it.manifestUrl.equals(latestAddon.url, ignoreCase = true) }
                 val message = e.message ?: "تعذّر جلب كتالوج الصوتيات من إضافة ${latestAddon.name}"
                 if (stale != null && stale.outcome.channels.isNotEmpty()) {
+                    val reorderedChannels = AudioSourceClassifier.applyAddonChannelOrder(
+                        stale.outcome.channels,
+                        controlState.channelOrder,
+                    )
                     stale.outcome.copy(
+                        channels = reorderedChannels,
                         fromCache = true,
                         errorMessage = message,
                     )
@@ -255,20 +301,27 @@ class DefaultAddonAudioCatalogRepository(
         channel: ExternalAudioChannel,
         forceRefresh: Boolean,
     ): Result<ExternalAudioChannel> {
+        val controlState = addonPreferencesRepository.getSonixAddonControlStateOnce().normalized()
+        if (controlState.isCentrallyManaged && controlState.isCleared) {
+            return Result.failure(IllegalStateException(CLEARED_ADDON_MESSAGE_AR))
+        }
         val addons = addonPreferencesRepository.getInstalledAddonsOnce()
         val addon = findAddonForChannel(addons, channel.addonId)
             ?: return Result.failure(
                 IllegalStateException("إضافة Audio Addons غير مثبتة حالياً."),
             )
+        if (addon.url.isBlank()) {
+            return Result.failure(IllegalStateException(CLEARED_ADDON_MESSAGE_AR))
+        }
         if (!addon.enabled) {
             return Result.failure(
-                IllegalStateException("إضافة ${addon.name} معطّلة حالياً. فعّلها من شاشة الإضافات."),
+                IllegalStateException("إضافة ${addon.name} معطّلة حالياً."),
             )
         }
         val itemId = channel.addonItemId?.trim().takeIf { !it.isNullOrEmpty() }
             ?: return Result.failure(IllegalStateException("معرّف القناة داخل الإضافة غير متاح."))
 
-        val cacheKey = "${addon.id}:$itemId"
+        val cacheKey = "${addon.id}:${addon.baseUrl()}:$itemId"
         if (!forceRefresh) {
             val cached = streamCache[cacheKey]
             val validCachedCandidates = if (cached != null &&
@@ -453,7 +506,7 @@ class DefaultAddonAudioCatalogRepository(
 
     private fun findAddonForChannel(addons: List<StremioAddon>, targetAddonId: String?): StremioAddon? {
         if (!targetAddonId.isNullOrBlank()) {
-            addons.firstOrNull { it.id == targetAddonId }?.let { return it }
+            addons.firstOrNull { it.id == targetAddonId && it.url.isNotBlank() }?.let { return it }
         }
         return findCandidateAddon(addons)
     }
@@ -478,12 +531,24 @@ class DefaultAddonAudioCatalogRepository(
         addon: StremioAddon,
         catalogName: String,
         metas: List<StremioCatalogMeta>,
+    ): List<ExternalAudioChannel> = extractAudioAddonChannels(
+        addon = addon,
+        catalogName = catalogName,
+        metas = metas,
+        channelOrder = emptyList(),
+    )
+
+    internal fun extractAudioAddonChannels(
+        addon: StremioAddon,
+        catalogName: String,
+        metas: List<StremioCatalogMeta>,
+        channelOrder: List<String> = emptyList(),
     ): List<ExternalAudioChannel> {
         val filtered = mutableListOf<ExternalAudioChannel>()
         val seenIds = HashSet<String>()
         var seq = 0
         for (meta in metas) {
-            if (!AudioSourceClassifier.isAddonBeinSportsChannel(meta.name, meta.genres)) continue
+            val brand = AudioSourceClassifier.classifyAddonAudioBrand(meta.name, meta.genres) ?: continue
             if (!seenIds.add(meta.id)) continue
             seq++
             val qRank = AudioSourceClassifier.qualityRank(meta.name, meta.genres.joinToString(" "))
@@ -492,7 +557,7 @@ class DefaultAddonAudioCatalogRepository(
                 name = meta.name,
                 number = seq.toString(),
                 streamUrl = "",
-                brand = AudioChannelBrand.BEIN_SPORTS,
+                brand = brand,
                 categoryName = "Audio Addons • $catalogName",
                 containerExtension = "m3u8",
                 qualityRank = qRank,
@@ -502,9 +567,7 @@ class DefaultAddonAudioCatalogRepository(
                 addonItemId = meta.id,
             )
         }
-        return AudioSourceClassifier.sortChannels(filtered).mapIndexed { idx, ch ->
-            ch.copy(number = (idx + 1).toString())
-        }
+        return AudioSourceClassifier.applyAddonChannelOrder(filtered, channelOrder)
     }
 
     private fun inferStreamExtension(url: String, probeDetectedExt: String? = null): String {
@@ -522,6 +585,7 @@ class DefaultAddonAudioCatalogRepository(
     companion object {
         private const val TAG = "AddonAudioCatalogRepo"
         const val SONIX_ADDONS_ID = "org.stremio.vavoo.clean"
+        const val CLEARED_ADDON_MESSAGE_AR = "تم إفراغ وتعطيل إضافة SONIX ADDONS من لوحة التحكم."
         private const val CACHE_TTL_MS = 5 * 60 * 1000L
         private const val STREAM_CACHE_TTL_MS = 25_000L
     }

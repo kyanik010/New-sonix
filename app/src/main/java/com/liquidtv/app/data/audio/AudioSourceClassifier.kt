@@ -312,6 +312,86 @@ object AudioSourceClassifier {
         }
     }
 
+    /**
+     * Strict filter for ALWAN channels coming from SONIX ADDONS catalog.
+     * Matches ALWAN brand terms while excluding VOD/series/movie/kids/drama/news entries.
+     */
+    fun isAddonAlwanChannel(name: String?, genres: List<String> = emptyList()): Boolean {
+        val normalizedName = normalize(name)
+        if (normalizedName.isBlank()) return false
+        val nameWords = splitNormalizedWords(normalizedName)
+        if (nameWords.isEmpty()) return false
+
+        if (episodePattern.containsMatchIn(normalizedName)) return false
+        if (addonNonSportsKeywords.any { hasPhraseWords(nameWords, it) }) return false
+
+        val normalizedGenres = genres.map(::normalize).filter { it.isNotBlank() }
+        if (normalizedGenres.isNotEmpty()) {
+            val hasExcludedGenre = normalizedGenres.any { g ->
+                splitNormalizedWords(g).any { it in addonExcludedGenres }
+            }
+            if (hasExcludedGenre) return false
+        }
+
+        return alwanPhraseWords.any { phrase ->
+            hasPhraseWords(nameWords, phrase) ||
+                (phrase.size == 1 && nameWords.any { word -> word.trimEnd { it.isDigit() } == phrase[0] })
+        }
+    }
+
+    fun classifyAddonAudioBrand(name: String?, genres: List<String> = emptyList()): AudioChannelBrand? = when {
+        isAddonBeinSportsChannel(name, genres) -> AudioChannelBrand.BEIN_SPORTS
+        isAddonAlwanChannel(name, genres) -> AudioChannelBrand.ALWAN
+        else -> null
+    }
+
+    /**
+     * Applies centralized ordering from SONIX CONTROL strictly to Audio Addons channels
+     * (beIN SPORTS & ALWAN from SONIX ADDONS). Legacy M3U channels are never altered.
+     */
+    fun applyAddonChannelOrder(
+        channels: List<ExternalAudioChannel>,
+        orderedEntries: List<String>,
+    ): List<ExternalAudioChannel> {
+        if (channels.isEmpty()) return emptyList()
+        val (addonChannels, nonAddonChannels) = channels.partition {
+            it.sourceType == com.liquidtv.app.domain.model.ExternalAudioSourceType.ADDON &&
+                (it.brand == AudioChannelBrand.BEIN_SPORTS || it.brand == AudioChannelBrand.ALWAN)
+        }
+        val cleanOrder = orderedEntries.asSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toList()
+
+        val orderedAddons = if (cleanOrder.isEmpty()) {
+            sortChannels(addonChannels)
+        } else {
+            val remaining = sortChannels(addonChannels).toMutableList()
+            val prioritized = ArrayList<ExternalAudioChannel>(addonChannels.size)
+            for (entry in cleanOrder) {
+                val normEntry = normalize(entry)
+                val matchIndex = remaining.indexOfFirst { ch ->
+                    (!ch.addonItemId.isNullOrBlank() && ch.addonItemId.equals(entry, ignoreCase = true)) ||
+                        ch.name.trim().equals(entry, ignoreCase = true) ||
+                        (normEntry.isNotEmpty() && normalize(ch.name) == normEntry)
+                }
+                if (matchIndex >= 0) {
+                    prioritized.add(remaining.removeAt(matchIndex))
+                }
+            }
+            prioritized.addAll(remaining)
+            prioritized
+        }.mapIndexed { idx, ch ->
+            ch.copy(number = (idx + 1).toString())
+        }
+
+        return if (nonAddonChannels.isEmpty()) {
+            orderedAddons
+        } else {
+            nonAddonChannels + orderedAddons
+        }
+    }
+
     private fun extractSortNumber(name: String, chNo: String): Int {
         val fromName = firstDigits.find(name)?.groupValues?.getOrNull(1)?.toIntOrNull()
         if (fromName != null) return fromName

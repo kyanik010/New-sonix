@@ -33,6 +33,7 @@ import com.liquidtv.app.domain.model.Language
 import com.liquidtv.app.domain.model.MediaType
 import com.liquidtv.app.domain.model.PlaylistInfo
 import com.liquidtv.app.domain.model.SeriesItem
+import com.liquidtv.app.domain.model.SonixAddonControlState
 import com.liquidtv.app.domain.model.StremioAddon
 import com.liquidtv.app.domain.model.StremioCatalogDescriptor
 import com.liquidtv.app.domain.model.Subscription
@@ -553,42 +554,83 @@ class InMemoryAddonPreferencesRepository(
     initialAddons: List<StremioAddon> = DefaultAddonsRegistry.defaultAddons,
     initialStyle: SubtitleStyleSettings = SubtitleStyleSettings(),
     initialLang: String = "ar",
+    initialControlState: SonixAddonControlState = SonixAddonControlState(),
 ) : AddonPreferencesRepository {
-    private val _addons = MutableStateFlow(DefaultAddonsRegistry.ensureDefaults(initialAddons))
+    private val _controlState = MutableStateFlow(initialControlState.normalized())
+    private val _addons = MutableStateFlow(
+        DefaultAddonsRegistry.ensureDefaults(initialAddons, _controlState.value),
+    )
     private val _style = MutableStateFlow(initialStyle.normalized())
     private val _lang = MutableStateFlow(initialLang)
 
     override val installedAddons: Flow<List<StremioAddon>> = _addons.asStateFlow()
+    override val sonixAddonControlState: Flow<SonixAddonControlState> = _controlState.asStateFlow()
     override val subtitleStyle: Flow<SubtitleStyleSettings> = _style.asStateFlow()
     override val preferredSubtitleSearchLanguage: Flow<String> = _lang.asStateFlow()
 
     override suspend fun getInstalledAddonsOnce(): List<StremioAddon> = _addons.value
+    override suspend fun getSonixAddonControlStateOnce(): SonixAddonControlState = _controlState.value
     override suspend fun getSubtitleStyleOnce(): SubtitleStyleSettings = _style.value
     override suspend fun getPreferredSubtitleSearchLanguageOnce(): String = _lang.value
 
     override suspend fun upsertAddon(addon: StremioAddon) {
         if (DefaultAddonsRegistry.isExcludedLegacyAddon(addon.id, addon.name)) return
+        val control = _controlState.value
         _addons.update { current ->
             val mutable = current.toMutableList()
-            val idx = mutable.indexOfFirst { it.id == addon.id || it.url == addon.url }
-            if (idx >= 0) mutable[idx] = addon else mutable.add(addon)
-            DefaultAddonsRegistry.ensureDefaults(mutable)
+            val isTargetSonix = addon.id.equals(DefaultAddonsRegistry.SONIX_ADDONS_ID, ignoreCase = true)
+            if (isTargetSonix && control.isCentrallyManaged) {
+                if (!control.isCleared && addon.url.trim().equals(control.manifestUrl, ignoreCase = true)) {
+                    val idx = mutable.indexOfFirst { it.id.equals(DefaultAddonsRegistry.SONIX_ADDONS_ID, ignoreCase = true) }
+                    val updatedMeta = addon.copy(
+                        id = DefaultAddonsRegistry.SONIX_ADDONS_ID,
+                        url = control.manifestUrl,
+                        enabled = control.isEnabled,
+                    )
+                    if (idx >= 0) mutable[idx] = updatedMeta else mutable.add(updatedMeta)
+                }
+            } else {
+                val idx = mutable.indexOfFirst {
+                    it.id.equals(addon.id, ignoreCase = true) ||
+                        (addon.url.isNotBlank() && it.url.equals(addon.url, ignoreCase = true))
+                }
+                if (idx >= 0) mutable[idx] = addon else mutable.add(addon)
+            }
+            DefaultAddonsRegistry.ensureDefaults(mutable, control)
         }
     }
 
     override suspend fun setAddonEnabled(addonId: String, enabled: Boolean) {
+        val control = _controlState.value
+        if (addonId.equals(DefaultAddonsRegistry.SONIX_ADDONS_ID, ignoreCase = true) && control.isCentrallyManaged) {
+            return
+        }
         _addons.update { current ->
-            current.map { if (it.id == addonId) it.copy(enabled = enabled) else it }
+            val updated = current.map { if (it.id == addonId) it.copy(enabled = enabled) else it }
+            DefaultAddonsRegistry.ensureDefaults(updated, control)
         }
     }
 
     override suspend fun removeAddon(addonId: String) {
         if (DefaultAddonsRegistry.isDefaultAddon(addonId)) return
-        _addons.update { current -> current.filterNot { it.id == addonId } }
+        _addons.update { current ->
+            DefaultAddonsRegistry.ensureDefaults(current.filterNot { it.id == addonId }, _controlState.value)
+        }
     }
 
     override suspend fun replaceAddons(addons: List<StremioAddon>) {
-        _addons.value = DefaultAddonsRegistry.ensureDefaults(addons)
+        _addons.value = DefaultAddonsRegistry.ensureDefaults(addons, _controlState.value)
+    }
+
+    override suspend fun applySonixAddonControl(state: SonixAddonControlState): Boolean {
+        if (state.revision <= 0L) return false
+        val incoming = state.normalized()
+        if (incoming.revision < _controlState.value.revision) return false
+        _controlState.value = incoming
+        _addons.update { current ->
+            DefaultAddonsRegistry.ensureDefaults(current, incoming)
+        }
+        return true
     }
 
     override suspend fun updateSubtitleStyle(transform: (SubtitleStyleSettings) -> SubtitleStyleSettings) {

@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.liquidtv.app.domain.model.DefaultAddonsRegistry
+import com.liquidtv.app.domain.model.SonixAddonControlState
 import com.liquidtv.app.domain.model.StremioAddon
 import com.liquidtv.app.domain.model.SubtitleStyleSettings
 import com.liquidtv.app.domain.repository.AddonPreferencesRepository
@@ -31,6 +32,7 @@ class AddonPreferencesDataStore @Inject constructor(
 
     private object Keys {
         val INSTALLED_ADDONS_JSON = stringPreferencesKey("installed_addons_json")
+        val SONIX_ADDON_CONTROL_JSON = stringPreferencesKey("sonix_addon_control_json")
         val SUBTITLE_STYLE_JSON = stringPreferencesKey("subtitle_style_json")
         val PREFERRED_SUBTITLE_LANG = stringPreferencesKey("preferred_subtitle_search_lang")
     }
@@ -46,9 +48,15 @@ class AddonPreferencesDataStore @Inject constructor(
         catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
             .map { prefs -> transform(prefs) }
 
+    override val sonixAddonControlState: Flow<SonixAddonControlState> =
+        store.data.safeMap { prefs ->
+            decodeControlState(prefs[Keys.SONIX_ADDON_CONTROL_JSON])
+        }
+
     override val installedAddons: Flow<List<StremioAddon>> =
         store.data.safeMap { prefs ->
-            decodeAddons(prefs[Keys.INSTALLED_ADDONS_JSON])
+            val controlState = decodeControlState(prefs[Keys.SONIX_ADDON_CONTROL_JSON])
+            decodeAddons(prefs[Keys.INSTALLED_ADDONS_JSON], controlState)
         }
 
     override val subtitleStyle: Flow<SubtitleStyleSettings> =
@@ -64,6 +72,9 @@ class AddonPreferencesDataStore @Inject constructor(
     override suspend fun getInstalledAddonsOnce(): List<StremioAddon> =
         installedAddons.first()
 
+    override suspend fun getSonixAddonControlStateOnce(): SonixAddonControlState =
+        sonixAddonControlState.first()
+
     override suspend fun getSubtitleStyleOnce(): SubtitleStyleSettings =
         subtitleStyle.first()
 
@@ -73,24 +84,45 @@ class AddonPreferencesDataStore @Inject constructor(
     override suspend fun upsertAddon(addon: StremioAddon) {
         if (DefaultAddonsRegistry.isExcludedLegacyAddon(addon.id, addon.name)) return
         store.editAddons { prefs ->
-            val current = decodeAddons(prefs[Keys.INSTALLED_ADDONS_JSON]).toMutableList()
-            val idx = current.indexOfFirst { it.id == addon.id || it.url == addon.url }
-            if (idx >= 0) {
-                current[idx] = addon
+            val controlState = decodeControlState(prefs[Keys.SONIX_ADDON_CONTROL_JSON])
+            val current = decodeAddons(prefs[Keys.INSTALLED_ADDONS_JSON], controlState).toMutableList()
+            val isTargetSonix = addon.id.equals(DefaultAddonsRegistry.SONIX_ADDONS_ID, ignoreCase = true)
+            if (isTargetSonix && controlState.isCentrallyManaged) {
+                if (!controlState.isCleared && addon.url.trim().equals(controlState.manifestUrl, ignoreCase = true)) {
+                    val idx = current.indexOfFirst { it.id.equals(DefaultAddonsRegistry.SONIX_ADDONS_ID, ignoreCase = true) }
+                    val updatedMeta = addon.copy(
+                        id = DefaultAddonsRegistry.SONIX_ADDONS_ID,
+                        url = controlState.manifestUrl,
+                        enabled = controlState.isEnabled,
+                    )
+                    if (idx >= 0) current[idx] = updatedMeta else current.add(updatedMeta)
+                }
             } else {
-                current.add(addon)
+                val idx = current.indexOfFirst {
+                    it.id.equals(addon.id, ignoreCase = true) ||
+                        (addon.url.isNotBlank() && it.url.equals(addon.url, ignoreCase = true))
+                }
+                if (idx >= 0) {
+                    current[idx] = addon
+                } else {
+                    current.add(addon)
+                }
             }
-            val normalized = DefaultAddonsRegistry.ensureDefaults(current)
+            val normalized = DefaultAddonsRegistry.ensureDefaults(current, controlState)
             prefs[Keys.INSTALLED_ADDONS_JSON] = json.encodeToString(normalized)
         }
     }
 
     override suspend fun setAddonEnabled(addonId: String, enabled: Boolean) {
         store.editAddons { prefs ->
-            val current = decodeAddons(prefs[Keys.INSTALLED_ADDONS_JSON]).map { addon ->
+            val controlState = decodeControlState(prefs[Keys.SONIX_ADDON_CONTROL_JSON])
+            if (addonId.equals(DefaultAddonsRegistry.SONIX_ADDONS_ID, ignoreCase = true) && controlState.isCentrallyManaged) {
+                return@editAddons
+            }
+            val current = decodeAddons(prefs[Keys.INSTALLED_ADDONS_JSON], controlState).map { addon ->
                 if (addon.id == addonId) addon.copy(enabled = enabled) else addon
             }
-            val normalized = DefaultAddonsRegistry.ensureDefaults(current)
+            val normalized = DefaultAddonsRegistry.ensureDefaults(current, controlState)
             prefs[Keys.INSTALLED_ADDONS_JSON] = json.encodeToString(normalized)
         }
     }
@@ -98,18 +130,39 @@ class AddonPreferencesDataStore @Inject constructor(
     override suspend fun removeAddon(addonId: String) {
         if (DefaultAddonsRegistry.isDefaultAddon(addonId)) return
         store.editAddons { prefs ->
-            val current = decodeAddons(prefs[Keys.INSTALLED_ADDONS_JSON])
+            val controlState = decodeControlState(prefs[Keys.SONIX_ADDON_CONTROL_JSON])
+            val current = decodeAddons(prefs[Keys.INSTALLED_ADDONS_JSON], controlState)
                 .filterNot { it.id == addonId }
-            val normalized = DefaultAddonsRegistry.ensureDefaults(current)
+            val normalized = DefaultAddonsRegistry.ensureDefaults(current, controlState)
             prefs[Keys.INSTALLED_ADDONS_JSON] = json.encodeToString(normalized)
         }
     }
 
     override suspend fun replaceAddons(addons: List<StremioAddon>) {
         store.editAddons { prefs ->
-            val normalized = DefaultAddonsRegistry.ensureDefaults(addons)
+            val controlState = decodeControlState(prefs[Keys.SONIX_ADDON_CONTROL_JSON])
+            val normalized = DefaultAddonsRegistry.ensureDefaults(addons, controlState)
             prefs[Keys.INSTALLED_ADDONS_JSON] = json.encodeToString(normalized)
         }
+    }
+
+    override suspend fun applySonixAddonControl(state: SonixAddonControlState): Boolean {
+        if (state.revision <= 0L) return false
+        val incoming = state.normalized()
+        var applied = false
+        store.editAddons { prefs ->
+            val currentControl = decodeControlState(prefs[Keys.SONIX_ADDON_CONTROL_JSON])
+            if (incoming.revision < currentControl.revision) {
+                applied = false
+                return@editAddons
+            }
+            prefs[Keys.SONIX_ADDON_CONTROL_JSON] = json.encodeToString(incoming)
+            val currentAddons = decodeAddons(prefs[Keys.INSTALLED_ADDONS_JSON], currentControl)
+            val updatedAddons = DefaultAddonsRegistry.ensureDefaults(currentAddons, incoming)
+            prefs[Keys.INSTALLED_ADDONS_JSON] = json.encodeToString(updatedAddons)
+            applied = true
+        }
+        return applied
     }
 
     override suspend fun updateSubtitleStyle(transform: (SubtitleStyleSettings) -> SubtitleStyleSettings) {
@@ -133,13 +186,27 @@ class AddonPreferencesDataStore @Inject constructor(
         }
     }
 
-    private fun decodeAddons(raw: String?): List<StremioAddon> {
-        if (raw.isNullOrBlank()) return DefaultAddonsRegistry.defaultAddons
+    private fun decodeControlState(raw: String?): SonixAddonControlState {
+        if (raw.isNullOrBlank()) return SonixAddonControlState()
+        return runCatching {
+            json.decodeFromString<SonixAddonControlState>(raw).normalized()
+        }.getOrElse {
+            SonixAddonControlState()
+        }
+    }
+
+    private fun decodeAddons(
+        raw: String?,
+        controlState: SonixAddonControlState,
+    ): List<StremioAddon> {
+        if (raw.isNullOrBlank()) {
+            return DefaultAddonsRegistry.ensureDefaults(DefaultAddonsRegistry.defaultAddons, controlState)
+        }
         return runCatching {
             val parsed = json.decodeFromString<List<StremioAddon>>(raw)
-            DefaultAddonsRegistry.ensureDefaults(parsed)
+            DefaultAddonsRegistry.ensureDefaults(parsed, controlState)
         }.getOrElse {
-            DefaultAddonsRegistry.defaultAddons
+            DefaultAddonsRegistry.ensureDefaults(DefaultAddonsRegistry.defaultAddons, controlState)
         }
     }
 

@@ -303,6 +303,37 @@ data class SubtitleMediaMetadata(
         }
 }
 
+@Serializable
+data class SonixAddonControlState(
+    val manifestUrl: String = "",
+    val isEnabled: Boolean = true,
+    val isCleared: Boolean = false,
+    val channelOrder: List<String> = emptyList(),
+    val revision: Long = 0L,
+    val updatedAt: String? = null,
+) {
+    val isCentrallyManaged: Boolean
+        get() = revision > 0L
+
+    fun normalized(): SonixAddonControlState {
+        val cleanUrl = if (isCleared) "" else manifestUrl.trim()
+        val effectiveCleared = isCleared || (revision > 0L && cleanUrl.isBlank())
+        val effectiveEnabled = if (effectiveCleared) false else isEnabled
+        val cleanedOrder = channelOrder.asSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinctBy { it.lowercase() }
+            .toList()
+        return copy(
+            manifestUrl = if (effectiveCleared) "" else cleanUrl,
+            isEnabled = effectiveEnabled,
+            isCleared = effectiveCleared,
+            channelOrder = cleanedOrder,
+            revision = revision.coerceAtLeast(0L),
+        )
+    }
+}
+
 /**
  * Canonical default Stremio addons migrated from SONIX, explicitly EXCLUDING `SONIX AUDIO`.
  */
@@ -377,9 +408,61 @@ object DefaultAddonsRegistry {
         return cleanId in EXCLUDED_LEGACY_IDS || cleanName == "sonix audio"
     }
 
-    fun ensureDefaults(stored: List<StremioAddon>): List<StremioAddon> {
+    fun ensureDefaults(stored: List<StremioAddon>): List<StremioAddon> =
+        ensureDefaults(stored = stored, sonixControlState = null)
+
+    fun ensureDefaults(
+        stored: List<StremioAddon>,
+        sonixControlState: SonixAddonControlState?,
+    ): List<StremioAddon> {
         val filtered = stored.filterNot { isExcludedLegacyAddon(it.id, it.name) }.toMutableList()
+        val normalizedControl = sonixControlState?.takeIf { it.revision > 0L }?.normalized()
+
         for (seed in defaultAddons) {
+            if (seed.id == SONIX_ADDONS_ID && normalizedControl != null) {
+                val idx = filtered.indexOfFirst { it.id.equals(seed.id, ignoreCase = true) }
+                val existing = if (idx >= 0) filtered[idx] else null
+                val controlledAddon = if (normalizedControl.isCleared || normalizedControl.manifestUrl.isBlank()) {
+                    (existing ?: seed).copy(
+                        id = seed.id,
+                        name = existing?.name?.ifBlank { seed.name } ?: seed.name,
+                        version = existing?.version?.ifBlank { seed.version } ?: seed.version,
+                        description = existing?.description?.ifBlank { seed.description } ?: seed.description,
+                        url = "",
+                        enabled = false,
+                        source = AddonSource.DEFAULT,
+                        configurationRequired = false,
+                        configureUrl = "",
+                        catalogs = emptyList(),
+                        types = existing?.types?.ifEmpty { seed.types } ?: seed.types,
+                        resources = existing?.resources?.ifEmpty { seed.resources } ?: seed.resources,
+                    )
+                } else {
+                    val targetUrl = normalizedControl.manifestUrl
+                    val urlChanged = existing == null || !existing.url.trim().equals(targetUrl, ignoreCase = true)
+                    (existing ?: seed).copy(
+                        id = seed.id,
+                        name = existing?.name?.ifBlank { seed.name } ?: seed.name,
+                        version = existing?.version?.ifBlank { seed.version } ?: seed.version,
+                        description = existing?.description?.ifBlank { seed.description } ?: seed.description,
+                        url = targetUrl,
+                        enabled = normalizedControl.isEnabled,
+                        source = AddonSource.DEFAULT,
+                        configurationRequired = targetUrl.contains("/[config]/"),
+                        configureUrl = if (urlChanged) "" else existing.configureUrl,
+                        catalogs = if (urlChanged) emptyList() else existing.catalogs,
+                        types = existing?.types?.ifEmpty { seed.types } ?: seed.types,
+                        resources = existing?.resources?.ifEmpty { seed.resources } ?: seed.resources,
+                    )
+                }
+                if (idx < 0) {
+                    filtered.add(controlledAddon)
+                } else {
+                    filtered[idx] = controlledAddon
+                }
+                continue
+            }
+
             val normalizedSeedUrl = seed.url.trim().trimEnd('/')
             val idx = filtered.indexOfFirst {
                 it.id.equals(seed.id, ignoreCase = true) ||

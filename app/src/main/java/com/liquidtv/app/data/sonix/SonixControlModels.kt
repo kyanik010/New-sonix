@@ -1,7 +1,8 @@
 package com.liquidtv.app.data.sonix
 
-import kotlinx.serialization.SerialName
+import com.liquidtv.app.domain.model.SonixAddonControlState
 import com.liquidtv.app.domain.model.SonixAudioSourceConfig
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 enum class SonixDeviceStatus {
@@ -88,6 +89,25 @@ data class SonixAppSettings(
 )
 
 @Serializable
+data class SonixAddonRemoteConfig(
+    @SerialName("manifest_url") val manifestUrl: String? = null,
+    @SerialName("is_enabled") val isEnabled: Boolean = true,
+    @SerialName("is_cleared") val isCleared: Boolean = false,
+    @SerialName("channel_order") val channelOrder: List<String> = emptyList(),
+    val revision: Long = 0L,
+    @SerialName("updated_at") val updatedAt: String? = null,
+) {
+    fun toControlState(): SonixAddonControlState = SonixAddonControlState(
+        manifestUrl = if (isCleared) "" else manifestUrl.orEmpty().trim(),
+        isEnabled = if (isCleared) false else isEnabled,
+        isCleared = isCleared,
+        channelOrder = channelOrder,
+        revision = revision,
+        updatedAt = updatedAt,
+    ).normalized()
+}
+
+@Serializable
 data class SonixReleaseUpdate(
     val id: String,
     val channel: String = "stable",
@@ -117,6 +137,7 @@ data class SonixSyncSnapshot(
     val availableServers: List<SonixAssignedServer> = emptyList(),
     val pendingMessages: List<SonixMessage> = emptyList(),
     @SerialName("audio_source") val audioSource: SonixAudioSourceConfig = SonixAudioSourceConfig(),
+    @SerialName("sonix_addons") val sonixAddon: SonixAddonRemoteConfig? = null,
     val lastSyncedAt: Long? = null,
 )
 
@@ -138,6 +159,7 @@ data class SonixSyncState(
     val availableServers: List<SonixAssignedServer> = emptyList(),
     val pendingMessages: List<SonixMessage> = emptyList(),
     val audioSource: SonixAudioSourceConfig = SonixAudioSourceConfig(),
+    val sonixAddon: SonixAddonRemoteConfig? = null,
     val lastSyncedAt: Long? = null,
     val lastError: String? = null,
 ) {

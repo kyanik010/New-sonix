@@ -52,6 +52,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.update
@@ -179,6 +180,7 @@ class PlayerViewModel @Inject constructor(
     @Volatile
     private var addonAudioSelectionGeneration: Long = 0L
     private var lastObservedAddonManifestUrl: String? = null
+    private var lastObservedAddonChannelOrder: List<String> = emptyList()
     private var activeSeriesId: String? = null
     private var activeItemKey: String? = null
     private var lastSubmittedUrl: String? = null
@@ -638,10 +640,39 @@ class PlayerViewModel @Inject constructor(
 
     private fun observeInstalledAudioAddon() {
         viewModelScope.launch {
-            addonPreferencesRepository.installedAddons.collect { addons ->
+            combine(
+                addonPreferencesRepository.installedAddons.distinctUntilChanged(),
+                addonPreferencesRepository.sonixAddonControlState.distinctUntilChanged(),
+            ) { addons, controlState ->
+                addons to controlState.normalized()
+            }.collect { (addons, controlState) ->
+                if (controlState.isCentrallyManaged && controlState.isCleared) {
+                    lastObservedAddonManifestUrl = null
+                    lastObservedAddonChannelOrder = controlState.channelOrder
+                    addonAudioCatalogJob?.cancel()
+                    addonAudioCatalogRepository.clearCache()
+                    if (_state.value.externalAudio.activeChannel?.sourceType == ExternalAudioSourceType.ADDON) {
+                        detachExternalAudio()
+                    }
+                    _state.update { current ->
+                        current.copy(
+                            externalAudio = current.externalAudio.copy(
+                                addonChannels = emptyList(),
+                                isLoadingAddonCatalog = false,
+                                addonAudioInstalled = false,
+                                addonAudioEnabled = false,
+                                activeAddonName = null,
+                                addonAudioError = DefaultAddonAudioCatalogRepository.CLEARED_ADDON_MESSAGE_AR,
+                            ),
+                        )
+                    }
+                    return@collect
+                }
+
                 val addon = addonAudioCatalogRepository.findCandidateAddon(addons)
                 if (addon == null) {
                     lastObservedAddonManifestUrl = null
+                    lastObservedAddonChannelOrder = emptyList()
                     addonAudioCatalogJob?.cancel()
                     addonAudioCatalogRepository.clearCache()
                     val activeAddonPlaying = _state.value.externalAudio.activeChannel?.sourceType == ExternalAudioSourceType.ADDON
@@ -664,7 +695,10 @@ class PlayerViewModel @Inject constructor(
                 }
 
                 if (!addon.enabled) {
+                    lastObservedAddonManifestUrl = addon.url
+                    lastObservedAddonChannelOrder = controlState.channelOrder
                     addonAudioCatalogJob?.cancel()
+                    addonAudioCatalogRepository.clearCache()
                     val activeAddonPlaying = _state.value.externalAudio.activeChannel?.sourceType == ExternalAudioSourceType.ADDON
                     if (activeAddonPlaying) {
                         detachExternalAudio()
@@ -677,18 +711,26 @@ class PlayerViewModel @Inject constructor(
                                 addonAudioInstalled = true,
                                 addonAudioEnabled = false,
                                 activeAddonName = addon.name,
-                                addonAudioError = "إضافة ${addon.name} معطّلة حالياً. فعّلها من شاشة الإضافات لاستخدام قنوات الصوت.",
+                                addonAudioError = "إضافة ${addon.name} معطّلة حالياً.",
                             ),
                         )
                     }
                     return@collect
                 }
 
-                val urlChanged = !addon.url.equals(lastObservedAddonManifestUrl, ignoreCase = true)
+                val previousUrl = lastObservedAddonManifestUrl
+                val urlChanged = !addon.url.equals(previousUrl, ignoreCase = true)
+                val orderChanged = controlState.channelOrder != lastObservedAddonChannelOrder
                 val wasDisabledOrEmpty = !_state.value.externalAudio.addonAudioEnabled ||
                     _state.value.externalAudio.addonChannels.isEmpty()
-                if (urlChanged) {
+                if (urlChanged && previousUrl != null &&
+                    _state.value.externalAudio.activeChannel?.sourceType == ExternalAudioSourceType.ADDON
+                ) {
+                    detachExternalAudio()
+                }
+                if (urlChanged || orderChanged) {
                     lastObservedAddonManifestUrl = addon.url
+                    lastObservedAddonChannelOrder = controlState.channelOrder
                     addonAudioCatalogRepository.clearCache()
                 }
                 _state.update { current ->
@@ -701,8 +743,8 @@ class PlayerViewModel @Inject constructor(
                         ),
                     )
                 }
-                if (urlChanged || (wasDisabledOrEmpty && _state.value.externalAudio.isSheetVisible)) {
-                    syncAddonAudioCatalog(forceRefresh = urlChanged)
+                if (urlChanged || orderChanged || (wasDisabledOrEmpty && _state.value.externalAudio.isSheetVisible)) {
+                    syncAddonAudioCatalog(forceRefresh = urlChanged || orderChanged)
                 }
             }
         }

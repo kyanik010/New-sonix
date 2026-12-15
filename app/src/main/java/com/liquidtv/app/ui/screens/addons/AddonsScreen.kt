@@ -403,11 +403,15 @@ fun AddonsScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(visibleList, key = { "${state.activeTab.name}_${it.id}_${it.url}" }) { addon ->
+                        val isManaged = state.isCentrallyManaged(addon)
+                        val isCleared = isManaged && (state.sonixControlState.isCleared || addon.url.isBlank())
                         AddonCard(
                             addon = addon,
                             isInstalledTab = state.activeTab == AddonsTab.INSTALLED,
                             alreadyInstalled = state.isInstalled(addon),
                             isBusy = state.busyAddonId == addon.id,
+                            isCentrallyManaged = isManaged,
+                            isCentrallyCleared = isCleared,
                             onToggleEnabled = { viewModel.toggleAddonEnabled(addon) },
                             onRefreshManifest = { viewModel.refreshInstalledAddon(addon) },
                             onRemove = { viewModel.removeAddon(addon) },
@@ -657,6 +661,8 @@ private fun AddonCard(
     isInstalledTab: Boolean,
     alreadyInstalled: Boolean,
     isBusy: Boolean,
+    isCentrallyManaged: Boolean = false,
+    isCentrallyCleared: Boolean = false,
     onToggleEnabled: () -> Unit,
     onRefreshManifest: () -> Unit,
     onRemove: () -> Unit,
@@ -713,6 +719,36 @@ private fun AddonCard(
                                 )
                             }
                         }
+                        if (isCentrallyManaged) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(colors.accent.copy(alpha = 0.16f))
+                                    .border(1.dp, colors.accent.copy(alpha = 0.55f), RoundedCornerShape(50))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
+                                Text(
+                                    text = "إدارة مركزية",
+                                    style = LiquidTypography.LabelSmall,
+                                    color = colors.accentText,
+                                )
+                            }
+                        }
+                        if (isCentrallyCleared) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(colors.danger.copy(alpha = 0.16f))
+                                    .border(1.dp, colors.danger.copy(alpha = 0.55f), RoundedCornerShape(50))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
+                                Text(
+                                    text = "فارغة ومعطّلة",
+                                    style = LiquidTypography.LabelSmall,
+                                    color = colors.danger,
+                                )
+                            }
+                        }
                         if (addon.configurationRequired || addon.url.contains("/[config]/")) {
                             Box(
                                 modifier = Modifier
@@ -731,9 +767,13 @@ private fun AddonCard(
                     }
 
                     Text(
-                        text = addon.description.ifBlank { "إضافة متوافقة مع البث والترجمة والمحتوى" },
+                        text = if (isCentrallyCleared) {
+                            "تم إفراغ وتعطيل الإضافة من لوحة التحكم."
+                        } else {
+                            addon.description.ifBlank { "إضافة متوافقة مع البث والترجمة والمحتوى" }
+                        },
                         style = LiquidTypography.BodySmall,
-                        color = colors.textSecondary,
+                        color = if (isCentrallyCleared) colors.danger else colors.textSecondary,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -742,6 +782,7 @@ private fun AddonCard(
                 if (isInstalledTab) {
                     Switch(
                         checked = addon.enabled,
+                        enabled = !isCentrallyManaged,
                         onCheckedChange = { onToggleEnabled() },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = colors.onAccent,
@@ -782,7 +823,7 @@ private fun AddonCard(
                     if (isInstalledTab) {
                         OutlinedButton(
                             onClick = onRefreshManifest,
-                            enabled = !isBusy,
+                            enabled = !isBusy && !isCentrallyCleared && addon.url.isNotBlank(),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                             modifier = Modifier
                                 .heightIn(min = 38.dp)

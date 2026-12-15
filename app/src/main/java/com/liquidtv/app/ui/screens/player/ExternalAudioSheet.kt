@@ -1029,7 +1029,7 @@ private fun ExternalAudioChannelListContent(
                 Spacer(Modifier.height(8.dp))
                 Text(
                     text = if (isAddonsTab) {
-                        "جارٍ جلب قنوات beIN SPORTS من الإضافة..."
+                        "جارٍ جلب قنوات الصوت من الإضافة..."
                     } else {
                         state.syncStageMessage?.takeIf { it.isNotBlank() }
                             ?: "جارٍ تحميل وتصنيف قنوات الصوت الخارجي..."
@@ -1049,13 +1049,13 @@ private fun ExternalAudioChannelListContent(
             }
             val emptyMessage = when {
                 isAddonsTab && !state.addonAudioInstalled ->
-                    "لم يتم تثبيت إضافة SONIX ADDONS. ثبّتها من شاشة الإضافات."
+                    state.addonAudioError ?: "إضافة SONIX ADDONS غير متاحة حالياً."
                 isAddonsTab && !state.addonAudioEnabled ->
-                    state.addonAudioError ?: "إضافة SONIX ADDONS معطّلة حالياً. فعّلها من شاشة الإضافات."
+                    state.addonAudioError ?: "إضافة SONIX ADDONS معطّلة حالياً من لوحة التحكم."
                 isAddonsTab && !state.addonAudioError.isNullOrBlank() ->
                     state.addonAudioError
                 isAddonsTab && state.addonChannels.isEmpty() ->
-                    "لا توجد قنوات beIN SPORTS رياضية متاحة في الإضافة."
+                    "لا توجد قنوات beIN SPORTS أو ALWAN متاحة في الإضافة."
                 activeSourceEmpty ->
                     "لا توجد قنوات صوت محفوظة حالياً."
                 else ->
