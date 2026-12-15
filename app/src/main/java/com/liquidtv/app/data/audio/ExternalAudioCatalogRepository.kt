@@ -11,7 +11,9 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -396,12 +398,17 @@ class DefaultExternalAudioCatalogRepository internal constructor(
      * timeouts (no artificial total callTimeout cutting off large IPTV playlists),
      * explicit gzip handling, manual redirect checking, and isolated per-layer errors.
      */
-    private fun downloadAndParseM3u(
+    private suspend fun downloadAndParseM3u(
         initialUrl: String,
         emitStage: (ExternalAudioSyncStage) -> Unit,
     ): List<ExternalAudioChannel> {
         val (connection, finalUrl) = openSafeM3uConnection(initialUrl)
+        @OptIn(InternalCoroutinesApi::class)
+        val cancelHandle = coroutineContext.job.invokeOnCompletion(onCancelling = true) {
+            runCatching { connection.disconnect() }
+        }
         try {
+            coroutineContext.ensureActive()
             val contentType = connection.contentType
                 ?.substringBefore(';')
                 ?.trim()
@@ -427,6 +434,7 @@ class DefaultExternalAudioCatalogRepository internal constructor(
             } catch (e: SocketTimeoutException) {
                 throw AudioCatalogSyncException.ReadTimeoutFailure(e)
             } catch (e: IOException) {
+                coroutineContext.ensureActive()
                 throw AudioCatalogSyncException.ConnectFailure("تعذّر فتح تدفق قراءة قائمة الصوت", e)
             }
 
@@ -440,6 +448,7 @@ class DefaultExternalAudioCatalogRepository internal constructor(
             } catch (e: SocketTimeoutException) {
                 throw AudioCatalogSyncException.ReadTimeoutFailure(e)
             } catch (e: IOException) {
+                coroutineContext.ensureActive()
                 throw AudioCatalogSyncException.ParseFailure("تعذّر فك ضغط تدفق قائمة M3U", e)
             }
 
@@ -448,20 +457,25 @@ class DefaultExternalAudioCatalogRepository internal constructor(
             } catch (e: SocketTimeoutException) {
                 throw AudioCatalogSyncException.ReadTimeoutFailure(e)
             } catch (e: EOFException) {
+                coroutineContext.ensureActive()
                 throw AudioCatalogSyncException.ParseFailure("انقطع تدفق قائمة الصوتيات قبل اكتمالها", e)
             } catch (e: ZipException) {
+                coroutineContext.ensureActive()
                 throw AudioCatalogSyncException.ParseFailure("ملف قائمة الصوتيات المضغوط غير مكتمل أو تالف", e)
             } catch (e: IOException) {
+                coroutineContext.ensureActive()
                 throw AudioCatalogSyncException.ParseFailure("انقطعت قراءة قائمة الصوتيات من الخادم", e)
             } catch (e: IllegalStateException) {
+                coroutineContext.ensureActive()
                 throw AudioCatalogSyncException.ParseFailure(e.message ?: "تنسيق قائمة الصوتيات غير صالح", e)
             }
         } finally {
+            cancelHandle.dispose()
             runCatching { connection.disconnect() }
         }
     }
 
-    private fun openSafeM3uConnection(rawUrl: String): Pair<HttpURLConnection, String> {
+    private suspend fun openSafeM3uConnection(rawUrl: String): Pair<HttpURLConnection, String> {
         var currentUrl = rawUrl
         var current = try {
             URL(currentUrl)
@@ -470,6 +484,7 @@ class DefaultExternalAudioCatalogRepository internal constructor(
         }
 
         repeat(MAX_REDIRECTS + 1) { redirectIndex ->
+            coroutineContext.ensureActive()
             validateDestinationSecurity(currentUrl, current)
 
             val connection = try {
@@ -488,29 +503,41 @@ class DefaultExternalAudioCatalogRepository internal constructor(
                 throw AudioCatalogSyncException.ConnectFailure("تعذّر إنشاء اتصال بخادم الصوت", e)
             }
 
+            @OptIn(InternalCoroutinesApi::class)
+            val openCancelHandle = coroutineContext.job.invokeOnCompletion(onCancelling = true) {
+                runCatching { connection.disconnect() }
+            }
             val status = try {
                 connection.responseCode
             } catch (e: UnknownHostException) {
+                coroutineContext.ensureActive()
                 runCatching { connection.disconnect() }
                 throw AudioCatalogSyncException.DnsFailure(e)
             } catch (e: SocketTimeoutException) {
+                coroutineContext.ensureActive()
                 runCatching { connection.disconnect() }
                 if (e.message?.contains("connect", ignoreCase = true) == true) {
                     throw AudioCatalogSyncException.ConnectFailure("انتهت مهلة الاتصال بخادم قائمة الصوت", e)
                 }
                 throw AudioCatalogSyncException.ReadTimeoutFailure(e)
             } catch (e: ConnectException) {
+                coroutineContext.ensureActive()
                 runCatching { connection.disconnect() }
                 throw AudioCatalogSyncException.ConnectFailure("تعذّر الاتصال بخادم قائمة الصوت", e)
             } catch (e: NoRouteToHostException) {
+                coroutineContext.ensureActive()
                 runCatching { connection.disconnect() }
                 throw AudioCatalogSyncException.ConnectFailure("تعذّر الوصول إلى مسار خادم قائمة الصوت", e)
             } catch (e: SSLException) {
+                coroutineContext.ensureActive()
                 runCatching { connection.disconnect() }
                 throw AudioCatalogSyncException.ConnectFailure("فشل التحقق الأمني SSL للاتصال بخادم الصوت", e)
             } catch (e: IOException) {
+                coroutineContext.ensureActive()
                 runCatching { connection.disconnect() }
                 throw AudioCatalogSyncException.ConnectFailure("فشل الاتصال بخادم قائمة الصوت", e)
+            } finally {
+                openCancelHandle.dispose()
             }
 
             if (status in 300..399) {

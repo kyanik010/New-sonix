@@ -17,7 +17,7 @@ import com.liquidtv.app.data.local.entity.*
         WatchHistoryEntity::class,
         EpgProgramEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class LiquidTVDatabase : RoomDatabase() {
@@ -315,6 +315,51 @@ abstract class LiquidTVDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE `series` ADD COLUMN `sourceOrder` INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_channels_subscriptionId_mediaType_sourceOrder` ON `channels` (`subscriptionId`, `mediaType`, `sourceOrder`)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_series_subscriptionId_sourceOrder` ON `series` (`subscriptionId`, `sourceOrder`)")
+            }
+        }
+
+        /**
+         * Safe migration from v4 to v5:
+         * - Removes orphaned watch_history rows whose subscription no longer exists
+         * - Rebuilds watch_history with ON DELETE CASCADE FK to subscriptions(id)
+         *   while preserving all valid user watch history entries and indices.
+         */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "DELETE FROM `watch_history` WHERE `subscriptionId` NOT IN (SELECT `id` FROM `subscriptions`)",
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `watch_history_new` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `subscriptionId` TEXT NOT NULL,
+                        `channelId` TEXT NOT NULL,
+                        `channelName` TEXT NOT NULL,
+                        `mediaType` TEXT NOT NULL,
+                        `watchedAt` INTEGER NOT NULL,
+                        `positionMs` INTEGER NOT NULL,
+                        `durationMs` INTEGER NOT NULL,
+                        FOREIGN KEY(`subscriptionId`) REFERENCES `subscriptions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `watch_history_new` (
+                        `id`, `subscriptionId`, `channelId`, `channelName`,
+                        `mediaType`, `watchedAt`, `positionMs`, `durationMs`
+                    )
+                    SELECT
+                        `id`, `subscriptionId`, `channelId`, `channelName`,
+                        `mediaType`, `watchedAt`, `positionMs`, `durationMs`
+                    FROM `watch_history`
+                    """.trimIndent(),
+                )
+                db.execSQL("DROP TABLE `watch_history`")
+                db.execSQL("ALTER TABLE `watch_history_new` RENAME TO `watch_history`")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_watch_history_subscriptionId_watchedAt` ON `watch_history` (`subscriptionId`, `watchedAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_watch_history_channelId` ON `watch_history` (`channelId`)")
             }
         }
     }

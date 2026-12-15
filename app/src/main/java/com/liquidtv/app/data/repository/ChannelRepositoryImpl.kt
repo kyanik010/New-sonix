@@ -9,13 +9,20 @@ import com.liquidtv.app.domain.repository.SubscriptionRepository
 import com.liquidtv.app.domain.repository.UserPreferencesRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
+@OptIn(ExperimentalCoroutinesApi::class)
 class ChannelRepositoryImpl @Inject constructor(
     private val subscriptionDao: SubscriptionDao,
     private val channelDao: ChannelDao,
@@ -27,6 +34,9 @@ class ChannelRepositoryImpl @Inject constructor(
     private val xtreamApi: XtreamApiService,
     private val prefs: UserPreferencesRepository,
 ) : ChannelRepository {
+
+    internal var clockMs: () -> Long = { System.currentTimeMillis() }
+    private val resumeWriteMutexes = ConcurrentHashMap<String, Mutex>()
 
     private fun activeSubIdFlow(): Flow<String?> =
         subscriptionDao.getActiveSubscription().map { it?.id }.distinctUntilChanged()
@@ -365,30 +375,58 @@ class ChannelRepositoryImpl @Inject constructor(
     }
 
     override suspend fun updateResumePosition(itemId: String, mediaType: MediaType, positionMs: Long) {
-        when (mediaType) {
-            MediaType.SERIES_EPISODE -> seriesDao.updateEpisodeProgress(itemId, System.currentTimeMillis(), positionMs)
-            else -> channelDao.updateResumePosition(itemId, positionMs)
+        val lock = resumeWriteMutexes.computeIfAbsent("${mediaType.name}:$itemId") { Mutex() }
+        withContext(NonCancellable + Dispatchers.IO) {
+            lock.withLock {
+                when (mediaType) {
+                    MediaType.SERIES_EPISODE -> seriesDao.updateEpisodeProgress(itemId, clockMs(), positionMs)
+                    else -> channelDao.updateResumePosition(itemId, positionMs)
+                }
+            }
         }
     }
 
     override fun observeChannelEpg(channel: Channel): Flow<ChannelEpgSummary> {
         val tvgKey = channel.tvgId?.takeIf { it.isNotBlank() } ?: return flowOf(ChannelEpgSummary())
-        val queryStartMs = System.currentTimeMillis()
-        return epgDao.observeCurrentAndNext(channel.subscriptionId, tvgKey, queryStartMs).map { list ->
-            val now = System.currentTimeMillis()
-            val current = list.firstOrNull { it.startTimeMs <= now && it.endTimeMs > now }
-            val next = list.firstOrNull { it.startTimeMs > now }
-            ChannelEpgSummary(
-                current = current?.toDomain(),
-                next = next?.toDomain(),
-            )
-        }
+        val refreshTrigger = MutableStateFlow(clockMs())
+        return refreshTrigger
+            .flatMapLatest { queryStartMs ->
+                epgDao.observeUpcomingPrograms(channel.subscriptionId, tvgKey, queryStartMs)
+            }
+            .transformLatest { list ->
+                while (true) {
+                    val now = clockMs()
+                    if (list.any { it.endTimeMs <= now }) {
+                        val currentTrigger = refreshTrigger.value
+                        refreshTrigger.value = maxOf(now, currentTrigger + 1L)
+                        return@transformLatest
+                    }
+                    val current = list.firstOrNull { it.startTimeMs <= now && it.endTimeMs > now }
+                    val next = list.firstOrNull { it.startTimeMs > now }
+                    emit(
+                        ChannelEpgSummary(
+                            current = current?.toDomain(),
+                            next = next?.toDomain(),
+                        ),
+                    )
+                    val nextBoundaryMs = list
+                        .asSequence()
+                        .flatMap { sequenceOf(it.startTimeMs, it.endTimeMs) }
+                        .filter { it > now }
+                        .minOrNull()
+                        ?: return@transformLatest
+                    val delayMs = (nextBoundaryMs - now + EPG_BOUNDARY_SLACK_MS)
+                        .coerceIn(MIN_EPG_DELAY_MS, MAX_EPG_DELAY_MS)
+                    delay(delayMs)
+                }
+            }
+            .distinctUntilChanged()
     }
 
     override suspend fun fetchShortEpgIfNeeded(channel: Channel): ChannelEpgSummary = withContext(Dispatchers.IO) {
         val tvgKey = channel.tvgId?.takeIf { it.isNotBlank() } ?: channel.externalId
         if (tvgKey.isNullOrBlank()) return@withContext ChannelEpgSummary()
-        val now = System.currentTimeMillis()
+        val now = clockMs()
         val cached = epgDao.getUpcomingPrograms(channel.subscriptionId, tvgKey, now)
         if (cached.isNotEmpty()) {
             return@withContext ChannelEpgSummary(
@@ -572,6 +610,10 @@ class ChannelRepositoryImpl @Inject constructor(
     }
 
     companion object {
+        private const val EPG_BOUNDARY_SLACK_MS = 25L
+        private const val MIN_EPG_DELAY_MS = 50L
+        private const val MAX_EPG_DELAY_MS = 86_400_000L
+
         private val COUNTRY_TO_CODE = mapOf(
             "united states" to "US", "united kingdom" to "GB", "india" to "IN",
             "germany" to "DE", "france" to "FR", "spain" to "ES", "italy" to "IT",

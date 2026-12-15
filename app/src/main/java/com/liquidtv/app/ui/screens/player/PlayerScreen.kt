@@ -938,7 +938,22 @@ private fun PlayerVodTimelineBar(
 private fun PlayerTracksSheetHost(
     viewModel: PlayerViewModel,
 ) {
-    val sheetUiState by viewModel.state.collectAsStateWithLifecycle()
+    val slicedFlow = remember(viewModel) {
+        viewModel.state
+            .map {
+                it.copy(
+                    currentPositionMs = 0L,
+                    durationMs = 0L,
+                    activeExternalCueText = null,
+                    showControls = false,
+                    isPlaying = false,
+                    isBuffering = false,
+                    epgSummary = ChannelEpgSummary(),
+                )
+            }
+            .distinctUntilChanged()
+    }
+    val sheetUiState by slicedFlow.collectAsStateWithLifecycle(initialValue = viewModel.state.value)
     PlayerSubtitlesAndTracksSheet(
         uiState = sheetUiState,
         onSelectAudio = { viewModel.selectAudioTrack(it) },
@@ -960,7 +975,21 @@ private fun PlayerTracksSheetHost(
 private fun PlayerChannelGuideHost(
     viewModel: PlayerViewModel,
 ) {
-    val guideState by viewModel.state.collectAsStateWithLifecycle()
+    val slicedFlow = remember(viewModel) {
+        viewModel.state
+            .map {
+                it.copy(
+                    currentPositionMs = 0L,
+                    durationMs = 0L,
+                    activeExternalCueText = null,
+                    showControls = false,
+                    isPlaying = false,
+                    isBuffering = false,
+                )
+            }
+            .distinctUntilChanged()
+    }
+    val guideState by slicedFlow.collectAsStateWithLifecycle(initialValue = viewModel.state.value)
     MiniChannelGuideOverlay(
         uiState = guideState,
         onSelectGroup = { viewModel.selectGuideGroup(it) },

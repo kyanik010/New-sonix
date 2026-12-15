@@ -16,10 +16,15 @@ import com.liquidtv.app.domain.model.SubtitleLanguageCatalog
 import com.liquidtv.app.domain.model.SubtitleMediaMetadata
 import com.liquidtv.app.domain.model.TimedSubtitleCue
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -100,10 +105,14 @@ class StremioAddonClient @Inject constructor(
         val community = try {
             val primaryJson = fetchText(endpoints.communityCatalogPrimaryUrl)
             parseCatalogList(primaryJson, AddonSource.COMMUNITY)
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (_: Exception) {
             try {
                 val fallbackJson = fetchText(endpoints.communityCatalogFallbackUrl)
                 parseCatalogList(fallbackJson, AddonSource.COMMUNITY)
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: Exception) {
                 warning = "تعذر تحميل إضافات المجتمع حالياً؛ تم عرض السوق الرسمي فقط."
                 emptyList()
@@ -170,10 +179,14 @@ class StremioAddonClient @Inject constructor(
         val candidates = mutableListOf<CatalogCandidate>()
 
         for (query in titleQueries) {
+            currentCoroutineContext().ensureActive()
             val cinemetaUrl = "${endpoints.cinemetaBaseUrl.trimEnd('/')}/catalog/$type/top/search=${encodePathParam(query)}.json"
-            runCatching {
+            try {
                 val jsonText = fetchText(cinemetaUrl)
                 extractMetas(jsonText).forEach { candidates += it }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
             }
             if (candidates.any { IMDB_REGEX.matches(it.imdbId) }) break
         }
@@ -187,9 +200,13 @@ class StremioAddonClient @Inject constructor(
                 val base = addon.baseUrl()
                 for (catalogId in catalogIds) {
                     for (query in titleQueries) {
+                        currentCoroutineContext().ensureActive()
                         val url = "$base/catalog/$type/${encodePathParam(catalogId)}/search=${encodePathParam(query)}.json"
-                        runCatching {
+                        try {
                             extractMetas(fetchText(url)).forEach { candidates += it }
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (_: Exception) {
                         }
                     }
                 }
@@ -257,8 +274,14 @@ class StremioAddonClient @Inject constructor(
                 async {
                     val base = addon.baseUrl()
                     val url = "$base/subtitles/${identity.type}/$encodedResourceId.json"
+                    val payload = try {
+                        fetchText(url)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Exception) {
+                        return@async emptyList()
+                    }
                     runCatching {
-                        val payload = fetchText(url)
                         val root = JSONObject(payload)
                         val rows = root.optJSONArray("subtitles") ?: return@runCatching emptyList()
                         buildList {
@@ -415,10 +438,16 @@ class StremioAddonClient @Inject constructor(
             .header("Accept", "text/plain, text/vtt, application/x-subrip, application/zip, application/octet-stream, */*")
             .build()
 
-        okHttpClient.newCall(req).execute().use { response ->
-            if (!response.isSuccessful) {
-                throw IllegalStateException("تعذر تنزيل الترجمة من الخادم حالياً")
-            }
+        currentCoroutineContext().ensureActive()
+        val call = okHttpClient.newCall(req)
+        @OptIn(InternalCoroutinesApi::class)
+        val cancelHandle = currentCoroutineContext().job.invokeOnCompletion(onCancelling = true) { call.cancel() }
+        try {
+            call.execute().use { response ->
+                currentCoroutineContext().ensureActive()
+                if (!response.isSuccessful) {
+                    throw IllegalStateException("تعذر تنزيل الترجمة من الخادم حالياً")
+                }
             val body = response.body ?: throw IllegalStateException("استجابة فارغة من خادم الترجمة")
             val contentLength = body.contentLength()
             require(contentLength <= SubtitlePipeline.MAX_SUBTITLE_BYTES) {
@@ -450,6 +479,14 @@ class StremioAddonClient @Inject constructor(
                 extension = parsed.decoded.extension,
                 cues = parsed.cues,
             )
+        }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            currentCoroutineContext().ensureActive()
+            throw t
+        } finally {
+            cancelHandle.dispose()
         }
     }
 
@@ -506,15 +543,20 @@ class StremioAddonClient @Inject constructor(
         return file
     }
 
-    private fun discoverSearchCatalogIds(addon: StremioAddon, type: String): List<String> {
+    private suspend fun discoverSearchCatalogIds(addon: StremioAddon, type: String): List<String> {
         addon.searchCatalogIdsByType[type]?.takeIf { it.isNotEmpty() }?.let { return it }
-        return runCatching {
+        return try {
             val manifestJson = JSONObject(fetchText(addon.url))
             extractSearchCatalogIds(manifestJson)[type].orEmpty()
-        }.getOrElse { emptyList() }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            emptyList()
+        }
     }
 
-    private fun fetchText(url: String, callTimeoutMs: Long? = null): String {
+    private suspend fun fetchText(url: String, callTimeoutMs: Long? = null): String {
+        currentCoroutineContext().ensureActive()
         val req = Request.Builder()
             .url(url)
             .header("Accept", "application/json, text/plain, */*")
@@ -528,20 +570,33 @@ class StremioAddonClient @Inject constructor(
         } else {
             okHttpClient
         }
-        client.newCall(req).execute().use { response ->
-            if (!response.isSuccessful) {
-                val msg = when (response.code) {
-                    401, 403 -> "تم رفض الوصول من خادم الإضافة (HTTP ${response.code})"
-                    404, 410 -> "مسار البث غير متوفر في الإضافة (HTTP ${response.code})"
-                    429 -> "تم تجاوز حد الطلبات على خادم الإضافة (HTTP 429)"
-                    in 500..599 -> "خادم الإضافة غير متاح مؤقتاً (HTTP ${response.code})"
-                    else -> "تعذر الاتصال بخادم الإضافة حالياً (HTTP ${response.code})"
+        val call = client.newCall(req)
+        @OptIn(InternalCoroutinesApi::class)
+        val cancelHandle = currentCoroutineContext().job.invokeOnCompletion(onCancelling = true) { call.cancel() }
+        return try {
+            call.execute().use { response ->
+                currentCoroutineContext().ensureActive()
+                if (!response.isSuccessful) {
+                    val msg = when (response.code) {
+                        401, 403 -> "تم رفض الوصول من خادم الإضافة (HTTP ${response.code})"
+                        404, 410 -> "مسار البث غير متوفر في الإضافة (HTTP ${response.code})"
+                        429 -> "تم تجاوز حد الطلبات على خادم الإضافة (HTTP 429)"
+                        in 500..599 -> "خادم الإضافة غير متاح مؤقتاً (HTTP ${response.code})"
+                        else -> "تعذر الاتصال بخادم الإضافة حالياً (HTTP ${response.code})"
+                    }
+                    throw AddonHttpStatusException(response.code, msg)
                 }
-                throw AddonHttpStatusException(response.code, msg)
+                val body = response.body ?: throw IllegalStateException("استجابة فارغة من خادم الإضافة")
+                val bytes = readStreamBounded(body.byteStream(), MAX_JSON_BYTES)
+                bytes.toString(Charsets.UTF_8)
             }
-            val body = response.body ?: throw IllegalStateException("استجابة فارغة من خادم الإضافة")
-            val bytes = readStreamBounded(body.byteStream(), MAX_JSON_BYTES)
-            return bytes.toString(Charsets.UTF_8)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            currentCoroutineContext().ensureActive()
+            throw t
+        } finally {
+            cancelHandle.dispose()
         }
     }
 

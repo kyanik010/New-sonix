@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Process
 import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.annotation.VisibleForTesting
@@ -174,6 +175,11 @@ class LiquidTVPlaybackService : MediaSessionService() {
                 controller: MediaSession.ControllerInfo,
                 mediaItems: MutableList<MediaItem>,
             ): ListenableFuture<MutableList<MediaItem>> {
+                if (!isTrustedMediaMutationCaller(controller.packageName, controller.uid)) {
+                    return Futures.immediateFailedFuture(
+                        SecurityException("Untrusted caller cannot add media items"),
+                    )
+                }
                 headerRegistry.registerMediaItems(mediaItems, clearPrevious = false)
                 return Futures.immediateFuture(mediaItems)
             }
@@ -185,6 +191,11 @@ class LiquidTVPlaybackService : MediaSessionService() {
                 startIndex: Int,
                 startPositionMs: Long,
             ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+                if (!isTrustedMediaMutationCaller(controller.packageName, controller.uid)) {
+                    return Futures.immediateFailedFuture(
+                        SecurityException("Untrusted caller cannot replace media items"),
+                    )
+                }
                 headerRegistry.registerMediaItems(mediaItems, clearPrevious = true)
                 return super.onSetMediaItems(mediaSession, controller, mediaItems, startIndex, startPositionMs)
             }
@@ -249,6 +260,16 @@ class LiquidTVPlaybackService : MediaSessionService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
         mediaSession
+
+    internal fun isTrustedMediaMutationCaller(
+        callerPackageName: String,
+        callerUid: Int,
+    ): Boolean = isTrustedCaller(
+        appPackageName = packageName,
+        myUid = Process.myUid(),
+        callerPackageName = callerPackageName,
+        callerUid = callerUid,
+    )
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         val activePlayer = player
@@ -641,5 +662,12 @@ class LiquidTVPlaybackService : MediaSessionService() {
                 }
             }
         }
+
+        internal fun isTrustedCaller(
+            appPackageName: String,
+            myUid: Int,
+            callerPackageName: String,
+            callerUid: Int,
+        ): Boolean = callerUid == myUid || callerPackageName == appPackageName
     }
 }

@@ -9,11 +9,16 @@ import com.liquidtv.app.domain.model.UserPreferences
 import com.liquidtv.app.domain.repository.UserPreferencesRepository
 import com.liquidtv.app.ui.theme.AppThemeCatalog
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -23,6 +28,7 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
 class UserPreferencesDataStore @Inject constructor(
     @ApplicationContext private val context: Context,
 ) : UserPreferencesRepository {
+    private val failedPinAttempts = AtomicInteger(0)
 
     private object Keys {
         val GLASS_INTENSITY = floatPreferencesKey("glass_intensity")
@@ -102,11 +108,7 @@ class UserPreferencesDataStore @Inject constructor(
 
     override val searchHistory: Flow<List<String>> =
         store.data.safeMap(emptyList()) { prefs ->
-            prefs[Keys.SEARCH_HISTORY]
-                ?.split("|")
-                ?.filter { it.isNotBlank() }
-                ?.take(20)
-                ?: emptyList()
+            decodeSearchHistory(prefs[Keys.SEARCH_HISTORY]).take(MAX_SEARCH_HISTORY)
         }
 
     override fun getGlassIntensity(): Flow<Float> =
@@ -228,7 +230,10 @@ class UserPreferencesDataStore @Inject constructor(
         store.edit { it[Keys.PARENTAL_CONTROL] = enabled }
 
     override suspend fun setParentalPin(pin: String) {
-        val hash = PinHasher.hashPin(pin)
+        val hash = withContext(Dispatchers.Default) {
+            PinHasher.hashPin(pin)
+        }
+        failedPinAttempts.set(0)
         store.edit {
             it[Keys.PARENTAL_PIN_HASH] = hash
             it[Keys.PARENTAL_CONTROL] = true
@@ -236,11 +241,26 @@ class UserPreferencesDataStore @Inject constructor(
     }
 
     override suspend fun verifyParentalPin(pin: String): Boolean {
+        val consecutiveFailures = failedPinAttempts.get()
+        if (consecutiveFailures >= PIN_BACKOFF_THRESHOLD) {
+            val shift = (consecutiveFailures - PIN_BACKOFF_THRESHOLD).coerceAtMost(4)
+            val penaltyMs = (PIN_BACKOFF_BASE_MS shl shift).coerceAtMost(MAX_PIN_BACKOFF_MS)
+            delay(penaltyMs)
+        }
         val storedHash = store.data.first()[Keys.PARENTAL_PIN_HASH]
-        return PinHasher.verifyPin(pin, storedHash)
+        val matched = withContext(Dispatchers.Default) {
+            PinHasher.verifyPin(pin, storedHash)
+        }
+        if (matched) {
+            failedPinAttempts.set(0)
+        } else {
+            failedPinAttempts.incrementAndGet()
+        }
+        return matched
     }
 
     override suspend fun clearParentalPin() {
+        failedPinAttempts.set(0)
         store.edit {
             it.remove(Keys.PARENTAL_PIN_HASH)
             it[Keys.PARENTAL_CONTROL] = false
@@ -254,27 +274,58 @@ class UserPreferencesDataStore @Inject constructor(
         store.edit { it[Keys.AUTO_CHECK_UPDATES] = enabled }
 
     override suspend fun addSearchHistory(query: String) {
+        val normalized = query.trim()
+        if (normalized.isBlank()) return
         store.edit { prefs ->
-            val history = (prefs[Keys.SEARCH_HISTORY] ?: "")
-                .split("|")
-                .filter { it.isNotBlank() && it != query }
+            val history = decodeSearchHistory(prefs[Keys.SEARCH_HISTORY])
+                .filter { it != normalized }
                 .toMutableList()
-            history.add(0, query)
-            prefs[Keys.SEARCH_HISTORY] = history.take(20).joinToString("|")
+            history.add(0, normalized)
+            prefs[Keys.SEARCH_HISTORY] = encodeSearchHistory(history.take(MAX_SEARCH_HISTORY))
         }
     }
 
     override suspend fun removeSearchHistory(query: String) {
         store.edit { prefs ->
-            val history = (prefs[Keys.SEARCH_HISTORY] ?: "")
-                .split("|")
-                .filter { it.isNotBlank() && it != query }
-            prefs[Keys.SEARCH_HISTORY] = history.joinToString("|")
+            val history = decodeSearchHistory(prefs[Keys.SEARCH_HISTORY])
+                .filter { it != query }
+            prefs[Keys.SEARCH_HISTORY] = encodeSearchHistory(history)
         }
     }
 
     override suspend fun clearSearchHistory() =
         store.edit { it.remove(Keys.SEARCH_HISTORY) }
+
+    private fun decodeSearchHistory(raw: String?): List<String> {
+        if (raw.isNullOrBlank()) return emptyList()
+        val trimmed = raw.trim()
+        if (trimmed.startsWith("[")) {
+            val parsed = runCatching {
+                val arr = JSONArray(trimmed)
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optString(i, "")
+                        if (item.isNotBlank()) add(item)
+                    }
+                }
+            }.getOrNull()
+            if (parsed != null) return parsed
+        }
+        return raw.split("|").filter { it.isNotBlank() }
+    }
+
+    private fun encodeSearchHistory(items: List<String>): String {
+        val arr = JSONArray()
+        items.forEach { if (it.isNotBlank()) arr.put(it) }
+        return arr.toString()
+    }
+
+    private companion object {
+        const val MAX_SEARCH_HISTORY = 20
+        const val PIN_BACKOFF_THRESHOLD = 5
+        const val PIN_BACKOFF_BASE_MS = 250L
+        const val MAX_PIN_BACKOFF_MS = 4_000L
+    }
 }
 
 private suspend fun DataStore<Preferences>.edit(transform: (MutablePreferences) -> Unit) {

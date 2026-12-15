@@ -5,15 +5,17 @@
 -->
 <data-extraction-rules>
     <cloud-backup>
-        <!-- TODO: Use <include> and <exclude> to control what is backed up.
-        <include .../>
-        <exclude .../>
-        -->
+        <exclude domain="database" path="liquid_tv.db" />
+        <exclude domain="database" path="liquid_tv.db-wal" />
+        <exclude domain="database" path="liquid_tv.db-shm" />
+        <exclude domain="file" path="liquidtv_external_audio_catalog_v1.enc" />
+        <exclude domain="file" path="datastore/sonix_control_device.preferences_pb" />
     </cloud-backup>
-    <!--
     <device-transfer>
-        <include .../>
-        <exclude .../>
+        <exclude domain="database" path="liquid_tv.db" />
+        <exclude domain="database" path="liquid_tv.db-wal" />
+        <exclude domain="database" path="liquid_tv.db-shm" />
+        <exclude domain="file" path="liquidtv_external_audio_catalog_v1.enc" />
+        <exclude domain="file" path="datastore/sonix_control_device.preferences_pb" />
     </device-transfer>
-    -->
 </data-extraction-rules>

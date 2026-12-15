@@ -110,7 +110,7 @@ class AppUpdateManager @Inject constructor(
         }
     }
 
-    private fun checkGithubReleaseApi(repo: String): Result<AppUpdateInfo?> {
+    private suspend fun checkGithubReleaseApi(repo: String): Result<AppUpdateInfo?> {
         val url = "https://api.github.com/repos/$repo/releases/latest"
         val request = Request.Builder()
             .url(url)
@@ -118,8 +118,13 @@ class AppUpdateManager @Inject constructor(
             .header("User-Agent", "SONIX/${BuildConfig.VERSION_NAME}")
             .build()
 
+        currentCoroutineContext().ensureActive()
+        val call = okHttpClient.newCall(request)
+        @OptIn(InternalCoroutinesApi::class)
+        val cancelHandle = currentCoroutineContext().job.invokeOnCompletion(onCancelling = true) { call.cancel() }
         return try {
-            okHttpClient.newCall(request).execute().use { response ->
+            call.execute().use { response ->
+                currentCoroutineContext().ensureActive()
                 if (!response.isSuccessful) {
                     runCatching { android.util.Log.w("AppUpdateManager", "Release check returned ${response.code}") }
                     return Result.failure(Exception("تعذّر التحقق من توفر تحديثات جديدة حالياً"))
@@ -169,21 +174,29 @@ class AppUpdateManager @Inject constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
             Result.failure(e)
+        } finally {
+            cancelHandle.dispose()
         }
     }
 
-    private fun checkRawVersionJson(repo: String): Result<AppUpdateInfo?> {
+    private suspend fun checkRawVersionJson(repo: String): Result<AppUpdateInfo?> {
         val branches = listOf("main", "master")
         for (branch in branches) {
+            currentCoroutineContext().ensureActive()
             val url = "https://raw.githubusercontent.com/$repo/$branch/version.json"
             val request = Request.Builder()
                 .url(url)
                 .header("User-Agent", "SONIX/${BuildConfig.VERSION_NAME}")
                 .build()
 
+            val call = okHttpClient.newCall(request)
+            @OptIn(InternalCoroutinesApi::class)
+            val cancelHandle = currentCoroutineContext().job.invokeOnCompletion(onCancelling = true) { call.cancel() }
             try {
-                okHttpClient.newCall(request).execute().use { response ->
+                call.execute().use { response ->
+                    currentCoroutineContext().ensureActive()
                     if (response.isSuccessful) {
                         val body = response.body?.string() ?: return@use
                         val json = JSONObject(body)
@@ -208,7 +221,10 @@ class AppUpdateManager @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
                 // Try the next supported default branch when a metadata request fails.
+            } finally {
+                cancelHandle.dispose()
             }
         }
         return Result.failure(Exception("لا توجد تحديثات جديدة متاحة حالياً"))

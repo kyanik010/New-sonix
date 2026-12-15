@@ -180,6 +180,14 @@ data class CategoryEntity(
 
 @Entity(
     tableName = "watch_history",
+    foreignKeys = [
+        ForeignKey(
+            entity = SubscriptionEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["subscriptionId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
     indices = [
         Index(value = ["subscriptionId", "watchedAt"]),
         Index(value = ["channelId"]),

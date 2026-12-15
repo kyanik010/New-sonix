@@ -132,27 +132,39 @@ class LiveTVViewModel @Inject constructor(
         )
     }
 
-    val uiState: StateFlow<LiveTVUiState> = baseStateFlow
-        .flatMapLatest { base ->
-            val selected = base.selectedChannel
+    private val selectedChannelFlow: Flow<Channel?> = baseStateFlow
+        .map { it.selectedChannel }
+        .distinctUntilChangedBy { channel ->
+            if (channel == null) null else "${channel.subscriptionId}|${channel.id}|${channel.tvgId}"
+        }
+
+    private val selectedEpgFlow: Flow<ChannelEpgSummary> = selectedChannelFlow
+        .flatMapLatest { selected ->
             if (selected == null) {
-                flowOf(base)
+                flowOf(ChannelEpgSummary())
             } else {
                 combine(
                     channelRepository.observeChannelEpg(selected),
                     _shortEpgOverride,
                 ) { dbEpg, quick ->
-                    val resolved = if (dbEpg.current != null || dbEpg.next != null) {
+                    if (dbEpg.current != null || dbEpg.next != null) {
                         dbEpg
                     } else if (quick != null && quick.first == selected.id) {
                         quick.second
                     } else {
                         dbEpg
                     }
-                    base.copy(selectedEpg = resolved)
                 }
             }
         }
+        .distinctUntilChanged()
+
+    val uiState: StateFlow<LiveTVUiState> = combine(
+        baseStateFlow,
+        selectedEpgFlow,
+    ) { base, epg ->
+        base.copy(selectedEpg = epg)
+    }
         .catch { throwable ->
             if (throwable is CancellationException) throw throwable
             emit(

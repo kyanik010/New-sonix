@@ -323,6 +323,18 @@ interface EpgDao {
     )
     fun observeCurrentAndNext(subscriptionId: String, channelTvgId: String, nowMs: Long): Flow<List<EpgProgramEntity>>
 
+    @Query(
+        """
+        SELECT * FROM epg_programs
+        WHERE subscriptionId = :subscriptionId
+          AND LOWER(channelTvgId) = LOWER(:channelTvgId)
+          AND endTimeMs > :nowMs
+        ORDER BY startTimeMs ASC
+        LIMIT 6
+        """,
+    )
+    fun observeUpcomingPrograms(subscriptionId: String, channelTvgId: String, nowMs: Long): Flow<List<EpgProgramEntity>>
+
     @Insert
     suspend fun insertPrograms(programs: List<EpgProgramEntity>)
 

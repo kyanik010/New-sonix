@@ -6,8 +6,9 @@
    See https://developer.android.com/about/versions/12/backup-restore
 -->
 <full-backup-content>
-    <!--
-   <include domain="sharedpref" path="."/>
-   <exclude domain="sharedpref" path="device.xml"/>
--->
+    <exclude domain="database" path="liquid_tv.db" />
+    <exclude domain="database" path="liquid_tv.db-wal" />
+    <exclude domain="database" path="liquid_tv.db-shm" />
+    <exclude domain="file" path="liquidtv_external_audio_catalog_v1.enc" />
+    <exclude domain="file" path="datastore/sonix_control_device.preferences_pb" />
 </full-backup-content>

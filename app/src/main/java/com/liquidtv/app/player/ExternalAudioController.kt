@@ -44,10 +44,13 @@ import com.liquidtv.app.domain.model.ExternalAudioChannel
 import com.liquidtv.app.domain.model.ExternalAudioSourceType
 import com.liquidtv.app.domain.model.ExternalAudioStatus
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -198,6 +201,8 @@ class Media3ExternalAudioController internal constructor(
     private var watchdogRunnable: Runnable? = null
     private var stabilityResetRunnable: Runnable? = null
     private var holdResumeRunnable: Runnable? = null
+    private var validationJob: Job? = null
+    private var addonRenewalJob: Job? = null
 
     @VisibleForTesting
     internal data class AudioStreamCandidate(
@@ -472,6 +477,7 @@ class Media3ExternalAudioController internal constructor(
             retryAttempt = 0
             channelSelectionRealtimeMs = 0L
             cancelAllRunnables()
+            cancelIoJobs()
             stopCurrentSourceInternal()
             _engineState.value = ExternalAudioEngineState()
         }
@@ -488,16 +494,25 @@ class Media3ExternalAudioController internal constructor(
             retryAttempt = 0
             channelSelectionRealtimeMs = 0L
             cancelAllRunnables()
+            cancelIoJobs()
             releasePlayerInternal()
             _engineState.value = ExternalAudioEngineState()
         }
+    }
+
+    private fun cancelIoJobs() {
+        validationJob?.cancel()
+        validationJob = null
+        addonRenewalJob?.cancel()
+        addonRenewalJob = null
     }
 
     private fun startPlayer(activeGen: Long, channel: ExternalAudioChannel) {
         if (!isCurrentGeneration(activeGen)) return
         val attemptGen = ++startAttemptGen
         val url = (currentCandidate()?.url ?: channel.streamUrl).trim()
-        ioScope.launch {
+        validationJob?.cancel()
+        validationJob = ioScope.launch {
             val validationStartedAtMs = SystemClock.elapsedRealtime()
             logDiagnostic(
                 "validation_started channelId=${channel.id}, " +
@@ -509,10 +524,13 @@ class Media3ExternalAudioController internal constructor(
                 try {
                     AudioNetworkSecurityValidator.assertSafeUrl(url)
                     null
+                } catch (ce: CancellationException) {
+                    throw ce
                 } catch (e: Exception) {
                     e
                 }
             }
+            if (!isActive || !isCurrentGeneration(activeGen)) return@launch
             val validationFinishedAtMs = SystemClock.elapsedRealtime()
             logDiagnostic(
                 "validation_finished channelId=${channel.id}, " +
@@ -1399,8 +1417,16 @@ class Media3ExternalAudioController internal constructor(
                 activeSourceLabel = currentCandidate()?.sourceLabel?.takeIf { it.isNotBlank() },
                 failureCategory = failureCategory,
             )
-            ioScope.launch {
-                val renewResult = runCatching { refresher.invoke(channel) }.getOrElse { Result.failure(it) }
+            addonRenewalJob?.cancel()
+            addonRenewalJob = ioScope.launch {
+                val renewResult = try {
+                    refresher.invoke(channel)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    Result.failure(t)
+                }
+                if (!isActive || !isCurrentGeneration(activeGen)) return@launch
                 runOnMain {
                     if (!isCurrentGeneration(activeGen)) return@runOnMain
                     val rawRenewed = renewResult.getOrNull()
@@ -1570,6 +1596,7 @@ class Media3ExternalAudioController internal constructor(
 
     private fun stopCurrentSourceInternal() {
         startAttemptGen++
+        cancelIoJobs()
         activeNetworkProbe = null
         activeAudioHeaders = emptyMap()
         activeCandidateOriginUrl = ""

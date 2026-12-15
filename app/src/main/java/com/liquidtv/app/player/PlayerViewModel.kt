@@ -46,8 +46,14 @@ import com.liquidtv.app.domain.repository.UserPreferencesRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -60,6 +66,7 @@ import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.net.URI
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 
@@ -790,6 +797,9 @@ class PlayerViewModel @Inject constructor(
         val key = "${mediaType.name}:$itemId"
         if (activeItemKey == key && !_state.value.isError && lastSubmittedUrl != null) {
             return
+        }
+        if (activeItemKey != null && activeItemKey != key) {
+            persistResumePosition()
         }
         val sessionId = sessionIdGenerator.incrementAndGet()
         activeSessionId = sessionId
@@ -2607,9 +2617,9 @@ class PlayerViewModel @Inject constructor(
         externalAudioCatalogJob?.cancel()
         addonAudioCatalogJob?.cancel()
         addonAudioSelectJob?.cancel()
+        persistResumePosition()
         detachExternalAudio()
         externalAudioController.release()
-        persistResumePosition()
         activePlayer?.let { controller ->
             controller.volume = 1f
             controller.stop()
@@ -2682,14 +2692,38 @@ class PlayerViewModel @Inject constructor(
         val currentChannel = _state.value.channel ?: return
         if (currentChannel.mediaType == MediaType.LIVE) return
         val pos = activePlayer?.currentPosition?.coerceAtLeast(0L) ?: return
-        if (pos > 0L) {
-            viewModelScope.launch {
-                channelRepository.updateResumePosition(currentChannel.id, currentChannel.mediaType, pos)
+        if (pos <= 0L) return
+
+        val itemId = currentChannel.id
+        val mediaType = currentChannel.mediaType
+        val itemKey = "${mediaType.name}:$itemId"
+        val seq = resumeWriteSeq.incrementAndGet()
+        val repo = channelRepository
+        val job = resumeWriteScope.launch {
+            val mutex = resumeWriteMutexes.computeIfAbsent(itemKey) { Mutex() }
+            mutex.withLock {
+                val lastWritten = lastWrittenResumeSeq[itemKey] ?: 0L
+                if (seq > lastWritten) {
+                    lastWrittenResumeSeq[itemKey] = seq
+                    repo.updateResumePosition(itemId, mediaType, pos)
+                }
             }
+        }
+        inFlightResumeJobs.add(job)
+        job.invokeOnCompletion { inFlightResumeJobs.remove(job) }
+    }
+
+    @VisibleForTesting
+    internal suspend fun flushResumeWritesForTesting() {
+        while (true) {
+            val snapshot = inFlightResumeJobs.toList()
+            if (snapshot.isEmpty()) break
+            snapshot.joinAll()
         }
     }
 
     override fun onCleared() {
+        persistResumePosition()
         telemetryUnregister?.invoke()
         telemetryUnregister = null
         activeSessionId = sessionIdGenerator.incrementAndGet()
@@ -2722,5 +2756,11 @@ class PlayerViewModel @Inject constructor(
         private const val SURFACE_ATTACH_WAIT_MS = 250L
         private const val FALLBACK_IPTV_USER_AGENT = "VLC/3.0.20 LibVLC/3.0.20"
         const val GUIDE_GROUP_FAVORITES = "__favorites__"
+
+        private val resumeWriteScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private val resumeWriteSeq = AtomicLong(0L)
+        private val resumeWriteMutexes = ConcurrentHashMap<String, Mutex>()
+        private val lastWrittenResumeSeq = ConcurrentHashMap<String, Long>()
+        private val inFlightResumeJobs = ConcurrentHashMap.newKeySet<Job>()
     }
 }

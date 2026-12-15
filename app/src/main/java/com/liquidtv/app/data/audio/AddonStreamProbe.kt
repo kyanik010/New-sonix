@@ -2,8 +2,13 @@ package com.liquidtv.app.data.audio
 
 import com.liquidtv.app.data.remote.StremioStreamItem
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
@@ -326,7 +331,7 @@ class OkHttpAddonStreamProbe internal constructor(
         )
     }
 
-    private fun probeSingle(item: StremioStreamItem): AddonStreamProbeResult {
+    private suspend fun probeSingle(item: StremioStreamItem): AddonStreamProbeResult {
         val kind = AddonStreamProbe.classifySourceKind(item)
         val startedMs = System.currentTimeMillis()
         val normalizedHeaders = AudioHttpHeaderPolicy.normalizeHeaders(item.headers)
@@ -527,7 +532,7 @@ class OkHttpAddonStreamProbe internal constructor(
         return if (candidate.verdict.priorityTier < current.verdict.priorityTier) candidate else current
     }
 
-    private fun inspectHlsPlaylist(
+    private suspend fun inspectHlsPlaylist(
         client: OkHttpClient,
         originUrl: String,
         baseUrl: String,
@@ -637,8 +642,9 @@ class OkHttpAddonStreamProbe internal constructor(
                 when (sub.verdict) {
                     AddonStreamProbeVerdict.VERIFIED_AUDIO -> return sub
                     AddonStreamProbeVerdict.MANIFEST_OK_UNCONFIRMED -> {
-                        // A valid HLS variant playlist is playable even if segment head inspection is inconclusive.
-                        return sub
+                        if (bestVariantUnconfirmed == null) {
+                            bestVariantUnconfirmed = sub
+                        }
                     }
                     else -> bestVariantFailure = pickBetterHlsFailure(bestVariantFailure, sub)
                 }
@@ -758,7 +764,7 @@ class OkHttpAddonStreamProbe internal constructor(
      * Probes an HLS encryption key (#EXT-X-KEY) URI.
      * Returns null when the key is reachable and non-empty binary; returns an explicit failure HlsCheckResult otherwise.
      */
-    private fun probeHlsKeyUrl(
+    private suspend fun probeHlsKeyUrl(
         client: OkHttpClient,
         originUrl: String,
         targetUrl: String,
@@ -817,7 +823,7 @@ class OkHttpAddonStreamProbe internal constructor(
         return null
     }
 
-    private fun probeHlsSegmentUrl(
+    private suspend fun probeHlsSegmentUrl(
         client: OkHttpClient,
         originUrl: String,
         targetUrl: String,
@@ -940,7 +946,7 @@ class OkHttpAddonStreamProbe internal constructor(
         }
     }
 
-    private fun fetchAndInspectChildPlaylistOrSegment(
+    private suspend fun fetchAndInspectChildPlaylistOrSegment(
         client: OkHttpClient,
         originUrl: String,
         url: String,
@@ -1017,7 +1023,7 @@ class OkHttpAddonStreamProbe internal constructor(
         val error: Throwable? = null,
     )
 
-    private fun executeGet(
+    private suspend fun executeGet(
         client: OkHttpClient,
         url: String,
         originUrl: String,
@@ -1025,6 +1031,7 @@ class OkHttpAddonStreamProbe internal constructor(
         maxBytes: Int,
         rangeHeader: String?,
     ): RawGetResult {
+        currentCoroutineContext().ensureActive()
         val started = System.currentTimeMillis()
         val scopedHeaders = AudioHttpHeaderPolicy.filterHeadersForTargetUrl(
             headers = headers,
@@ -1048,8 +1055,12 @@ class OkHttpAddonStreamProbe internal constructor(
                 reqBuilder.header(k, v)
             }
         }
+        val call = client.newCall(reqBuilder.build())
+        @OptIn(InternalCoroutinesApi::class)
+        val cancelHandle = currentCoroutineContext().job.invokeOnCompletion(onCancelling = true) { call.cancel() }
         return try {
-            client.newCall(reqBuilder.build()).execute().use { resp ->
+            call.execute().use { resp ->
+                currentCoroutineContext().ensureActive()
                 val ttfb = (System.currentTimeMillis() - started).coerceAtLeast(0L)
                 val body = resp.body
                 val bytes = if (body != null && (resp.isSuccessful || resp.code == 206)) {
@@ -1065,11 +1076,18 @@ class OkHttpAddonStreamProbe internal constructor(
                     finalUrl = resp.request.url.toString(),
                 )
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (t: Throwable) {
+            if (!currentCoroutineContext().isActive) {
+                throw CancellationException("Probe cancelled", t)
+            }
             RawGetResult(
                 ttfbMs = (System.currentTimeMillis() - started).coerceAtLeast(0L),
                 error = t,
             )
+        } finally {
+            cancelHandle.dispose()
         }
     }
 
