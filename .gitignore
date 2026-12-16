@@ -19,3 +19,6 @@ debug.keystore
 
 .build-outputs/
 debug.keystore.base64
+node_modules/
+dist/
+dist-server/
