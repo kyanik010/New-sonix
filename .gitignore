@@ -22,3 +22,5 @@ debug.keystore.base64
 node_modules/
 dist/
 dist-server/
+bun.lock
+bun.lockb
