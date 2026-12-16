@@ -358,7 +358,7 @@ object DefaultAddonsRegistry {
             name = "SONIX ADDONS",
             version = "5.1.0",
             description = "إضافة قنوات البث المباشر والصوت الخارجي",
-            url = "https://sonix-addons-docker.baby-beamup.club/manifest.json",
+            url = "https://28f6c7afa502-sonix-addons-docker.baby-beamup.club/manifest.json",
             types = listOf("tv"),
             resources = listOf("catalog", "meta", "stream"),
             enabled = true,
