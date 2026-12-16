@@ -326,22 +326,41 @@ app.get('/api/stream/proxy', async (req: Request, res: Response) => {
 
     const reader = response.body.getReader();
     let clientClosed = false;
-    res.on('close', () => {
+    const onClientAbort = () => {
       clientClosed = true;
       reader.cancel().catch(() => {});
-    });
+    };
+    res.once('close', onClientAbort);
+    res.once('error', onClientAbort);
 
     while (!clientClosed) {
       const { done, value } = await reader.read();
-      if (done) break;
+      if (done || clientClosed) break;
       if (value) {
         const canContinue = res.write(Buffer.from(value));
-        if (!canContinue) {
-          await new Promise<void>((resolve) => res.once('drain', resolve));
+        if (!canContinue && !clientClosed) {
+          await new Promise<void>((resolve) => {
+            const cleanup = () => {
+              res.off('drain', onFinish);
+              res.off('close', onFinish);
+              res.off('error', onFinish);
+            };
+            const onFinish = () => {
+              cleanup();
+              resolve();
+            };
+            res.once('drain', onFinish);
+            res.once('close', onFinish);
+            res.once('error', onFinish);
+          });
         }
       }
     }
-    res.end();
+    res.off('close', onClientAbort);
+    res.off('error', onClientAbort);
+    if (!res.writableEnded) {
+      res.end();
+    }
   } catch (err) {
     if (!res.headersSent) {
       res.status(502).json({
@@ -354,7 +373,8 @@ app.get('/api/stream/proxy', async (req: Request, res: Response) => {
 });
 
 async function startServer() {
-  const isProd = process.env.NODE_ENV === 'production';
+  const isBundledServer = path.basename(__filename) === 'server.mjs';
+  const isProd = process.env.NODE_ENV === 'production' || isBundledServer;
 
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
@@ -369,25 +389,58 @@ async function startServer() {
       path.resolve(__dirname, '..', 'dist'),
       path.resolve(process.cwd(), 'dist'),
     ];
-    const distDir = candidates.find((p) => fs.existsSync(path.join(p, 'index.html'))) || candidates[0];
+    const distDir = candidates.find((p) => fs.existsSync(path.join(p, 'index.html')));
+    if (!distDir) {
+      throw new Error(
+        `Production build missing (dist/index.html not found in: ${candidates.join(', ')}). Run "npm run build" first.`,
+      );
+    }
+
     app.use(express.static(distDir, { maxAge: '1d' }));
     app.use((req: Request, res: Response, next) => {
-      if (req.method !== 'GET' || req.path.startsWith('/api/')) {
-        if (req.path.startsWith('/api/')) {
-          res.status(404).json({ error: 'Not Found' });
-          return;
-        }
+      if (req.path.startsWith('/api/')) {
+        res.status(404).json({ error: 'Not Found' });
+        return;
+      }
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
         next();
         return;
       }
-      res.sendFile(path.join(distDir, 'index.html'));
+      res.sendFile(path.join(distDir, 'index.html'), (err) => {
+        if (err && !res.headersSent) {
+          res.status(500).json({ error: 'تعذر تحميل الصفحة الرئيسية.' });
+        }
+      });
     });
   }
 
-  const port = Number(process.env.PORT) || 3000;
-  app.listen(port, '0.0.0.0', () => {
-    console.log(`SONIX WEB server listening on http://0.0.0.0:${port} (${isProd ? 'production' : 'development'})`);
+  const parsedPort = Number(process.env.PORT);
+  const port =
+    Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort <= 65535
+      ? parsedPort
+      : 3000;
+
+  const server = app.listen(port, '0.0.0.0', () => {
+    console.log(
+      `SONIX WEB server listening on http://0.0.0.0:${port} (${isProd ? 'production' : 'development'})`,
+    );
   });
+
+  server.on('error', (err) => {
+    console.error('SONIX WEB HTTP server error:', err);
+    process.exit(1);
+  });
+
+  const shutdown = (signal: string) => {
+    console.log(`Received ${signal}, shutting down SONIX WEB server...`);
+    server.close(() => {
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(0), 3000).unref();
+  };
+
+  process.once('SIGTERM', () => shutdown('SIGTERM'));
+  process.once('SIGINT', () => shutdown('SIGINT'));
 }
 
 startServer().catch((err) => {

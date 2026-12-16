@@ -11,7 +11,7 @@ export interface StreamProxySession {
   allowedUrls: Set<string>;
 }
 
-const MAX_SESSIONS = 400;
+const MAX_SESSIONS = 150;
 const SESSION_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
 const sessions = new Map<string, StreamProxySession>();
 
@@ -90,7 +90,7 @@ export async function assertTargetAllowedForSession(
   }
   // Allow same trusted origin / CDN subdomains of the registered stream origin
   if (isSameTrustedOrigin(session.originUrl, clean)) {
-    if (session.allowedUrls.size < 2000) {
+    if (session.allowedUrls.size < 1000) {
       session.allowedUrls.add(clean);
     }
     return clean;
@@ -99,7 +99,7 @@ export async function assertTargetAllowedForSession(
 }
 
 function addAllowedUrl(session: StreamProxySession, resolvedUrl: string): void {
-  if (session.allowedUrls.size < 3000) {
+  if (session.allowedUrls.size < 1500) {
     session.allowedUrls.add(resolvedUrl);
   }
 }
