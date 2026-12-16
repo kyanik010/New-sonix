@@ -418,7 +418,7 @@ async function startServer() {
   const port =
     Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort <= 65535
       ? parsedPort
-      : 3000;
+      : 13060;
 
   const server = app.listen(port, '0.0.0.0', () => {
     console.log(
