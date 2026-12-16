@@ -35,9 +35,9 @@ import javax.inject.Singleton
  * Removes GitHub-generated comparison changelog lines while preserving ordinary release notes.
  */
 internal fun sanitizeUpdateReleaseNotes(raw: String): String {
-    val fullChangelogLine = Regex("""(?i)full\\s+changelog""")
+    val fullChangelogLine = Regex("""(?i)full\s+changelog""")
     val githubCompareUrl = Regex(
-        """(?i)https?://(?:www\\.)?github\\.com/[^/\\s)]+/[^/\\s)]+/compare(?:/|[?#\\s)]|$)"""
+        """(?i)https?://(?:www\.)?github\.com/[^/\s)]+/[^/\s)]+/compare(?:/|[?#\s)]|$)"""
     )
 
     return raw.lineSequence()
@@ -45,7 +45,7 @@ internal fun sanitizeUpdateReleaseNotes(raw: String): String {
             fullChangelogLine.containsMatchIn(line) || githubCompareUrl.containsMatchIn(line)
         }
         .joinToString("\n")
-        .replace(Regex("""\\n{3,}"""), "\n\n")
+        .replace(Regex("""\n{3,}"""), "\n\n")
         .trim()
 }
 
