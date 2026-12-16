@@ -103,6 +103,7 @@ private fun UpdateAvailableContent(
     onDismiss: () -> Unit,
 ) {
     val colors = AppTheme.colors
+    val visibleReleaseNotes = sanitizeUpdateReleaseNotes(info.releaseNotes)
     val updateButtonRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         try { updateButtonRequester.requestFocus() } catch (_: Exception) {}
@@ -199,7 +200,7 @@ private fun UpdateAvailableContent(
                 }
             }
 
-            if (info.releaseNotes.isNotBlank()) {
+            if (visibleReleaseNotes.isNotBlank()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -211,7 +212,7 @@ private fun UpdateAvailableContent(
                         .verticalScroll(rememberScrollState()),
                 ) {
                     Text(
-                        text = info.releaseNotes,
+                        text = visibleReleaseNotes,
                         style = LiquidTypography.BodySmall,
                         color = colors.textSecondary,
                     )
