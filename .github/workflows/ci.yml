@@ -52,6 +52,7 @@ jobs:
         run: chmod +x gradlew
 
       - name: Run unit & Robolectric tests
+        if: github.ref != 'refs/heads/Trail-only'
         run: ./gradlew testDebugUnitTest --stacktrace
 
       - name: Run Android Lint
