@@ -10,11 +10,20 @@ const rootDir = path.resolve(__dirname, '..');
 const distIndexPath = path.join(rootDir, 'dist', 'index.html');
 const serverBundlePath = path.join(rootDir, 'dist-server', 'server.mjs');
 const buildScriptPath = path.join(__dirname, 'build.mjs');
+const serverSourcePath = path.join(rootDir, 'server.ts');
+
+function awaitStat(filePath) {
+  return (await import('node:fs')).statSync(filePath).mtimeMs;
+}
 
 function ensureProductionBuild() {
   const hasFrontend = existsSync(distIndexPath);
   const hasServer = existsSync(serverBundlePath);
-  if (hasFrontend && hasServer) {
+  const sourceIsNewer =
+    existsSync(serverSourcePath) &&
+    existsSync(serverBundlePath) &&
+    (awaitStat(serverSourcePath) > awaitStat(serverBundlePath));
+  if (hasFrontend && hasServer && !sourceIsNewer) {
     return;
   }
 
