@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -12,27 +12,23 @@ const serverBundlePath = path.join(rootDir, 'dist-server', 'server.mjs');
 const buildScriptPath = path.join(__dirname, 'build.mjs');
 const serverSourcePath = path.join(rootDir, 'server.ts');
 
-function awaitStat(filePath) {
-  return (await import('node:fs')).statSync(filePath).mtimeMs;
-}
-
 function ensureProductionBuild() {
   const hasFrontend = existsSync(distIndexPath);
   const hasServer = existsSync(serverBundlePath);
   const sourceIsNewer =
     existsSync(serverSourcePath) &&
     existsSync(serverBundlePath) &&
-    (awaitStat(serverSourcePath) > awaitStat(serverBundlePath));
+    (statSync(serverSourcePath).mtimeMs > statSync(serverBundlePath).mtimeMs);
   if (hasFrontend && hasServer && !sourceIsNewer) {
     return;
   }
 
   console.log(
-    '[start] Missing production build artifacts (' +
+    '[start] Production build artifacts are missing or stale (' +
       [!hasFrontend && 'dist/index.html', !hasServer && 'dist-server/server.mjs']
         .filter(Boolean)
         .join(', ') +
-      '). Running initial production build...'
+      '). Rebuilding production output...'
   );
 
   const buildResult = spawnSync(process.execPath, [buildScriptPath], {
@@ -45,7 +41,7 @@ function ensureProductionBuild() {
     throw buildResult.error;
   }
   if (buildResult.status !== 0) {
-    throw new Error(`Initial production build failed with exit code ${buildResult.status ?? 1}`);
+    throw new Error(`Production build failed with exit code ${buildResult.status ?? 1}`);
   }
 
   if (!existsSync(distIndexPath) || !existsSync(serverBundlePath)) {
