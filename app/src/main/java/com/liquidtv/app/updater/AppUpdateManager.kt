@@ -31,6 +31,24 @@ import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/**
+ * Removes GitHub-generated comparison changelog lines while preserving ordinary release notes.
+ */
+internal fun sanitizeUpdateReleaseNotes(raw: String): String {
+    val fullChangelogLine = Regex("""(?i)full\\s+changelog""")
+    val githubCompareUrl = Regex(
+        """(?i)https?://(?:www\\.)?github\\.com/[^/\\s)]+/[^/\\s)]+/compare(?:/|[?#\\s)]|$)"""
+    )
+
+    return raw.lineSequence()
+        .filterNot { line ->
+            fullChangelogLine.containsMatchIn(line) || githubCompareUrl.containsMatchIn(line)
+        }
+        .joinToString("\n")
+        .replace(Regex("""\\n{3,}"""), "\n\n")
+        .trim()
+}
+
 @Singleton
 class AppUpdateManager @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -56,7 +74,7 @@ class AppUpdateManager @Inject constructor(
                                 versionName = panelRelease.versionName,
                                 versionCode = panelRelease.versionCode,
                                 releaseTitle = "الإصدار ${panelRelease.versionName}",
-                                releaseNotes = panelRelease.releaseNotes,
+                                releaseNotes = sanitizeUpdateReleaseNotes(panelRelease.releaseNotes),
                                 apkDownloadUrl = downloadUrl,
                                 apkSize = panelRelease.apkSizeBytes ?: 0L,
                                 sha256 = panelRelease.sha256.takeIf { it.isNotBlank() },
@@ -136,7 +154,7 @@ class AppUpdateManager @Inject constructor(
                 val rawTag = json.optString("tag_name", "").trim()
                 val versionName = rawTag.removePrefix("v").removePrefix("V").trim()
                 val releaseTitle = json.optString("name", "Version $versionName")
-                val releaseNotes = json.optString("body", "")
+                val releaseNotes = sanitizeUpdateReleaseNotes(json.optString("body", ""))
                 val publishedAt = if (json.has("published_at")) json.optString("published_at") else null
 
                 val assets: JSONArray = json.optJSONArray("assets") ?: JSONArray()
@@ -209,7 +227,7 @@ class AppUpdateManager @Inject constructor(
                                     versionName = versionName,
                                     versionCode = json.optInt("versionCode", 0).takeIf { it > 0 },
                                     releaseTitle = json.optString("releaseTitle", "Version $versionName"),
-                                    releaseNotes = json.optString("changelog", json.optString("releaseNotes", "")),
+                                    releaseNotes = sanitizeUpdateReleaseNotes(json.optString("changelog", json.optString("releaseNotes", ""))),
                                     apkDownloadUrl = apkUrl,
                                     apkSize = json.optLong("apkSize", 0L),
                                     sha256 = sha256,
