@@ -2248,11 +2248,17 @@ class PlayerViewModel @Inject constructor(
             )
         }
 
-        if (_state.value.externalAudio.addonAudioEnabled &&
-            _state.value.externalAudio.addonChannels.isEmpty() &&
-            !_state.value.externalAudio.isLoadingAddonCatalog
-        ) {
-            syncAddonAudioCatalog(forceRefresh = false)
+        // Audio Addons is an independent Stremio source. Never request the legacy
+        // device_audio_sources endpoint while the centrally managed addon is enabled.
+        // Its catalog is loaded from the encrypted local cache first, then refreshed
+        // from the addon only when the cache is missing or stale.
+        if (_state.value.externalAudio.addonAudioEnabled) {
+            if (_state.value.externalAudio.addonChannels.isEmpty() &&
+                !_state.value.externalAudio.isLoadingAddonCatalog
+            ) {
+                syncAddonAudioCatalog(forceRefresh = false)
+            }
+            return
         }
 
         // Local catalog is decoupled from panel network sync:
