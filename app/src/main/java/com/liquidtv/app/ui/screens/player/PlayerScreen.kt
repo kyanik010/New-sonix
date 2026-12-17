@@ -675,13 +675,8 @@ fun PlayerScreen(
                 state = uiState.externalAudio,
                 onSelectChannel = { viewModel.selectExternalAudioChannel(it) },
                 onDetachAudio = { viewModel.detachExternalAudio() },
-                onRefreshCatalog = {
-                    if (uiState.externalAudio.selectedBrandFilter == AudioBrandFilter.AUDIO_ADDONS) {
-                        viewModel.syncAddonAudioCatalog(forceRefresh = true)
-                    } else {
-                        viewModel.syncExternalAudioCatalog()
-                    }
-                },
+                onSyncAddonAudio = { viewModel.syncAddonAudioCatalog(forceRefresh = true) },
+                onSyncM3uAudio = { viewModel.syncExternalAudioCatalog(forceRefresh = true) },
                 onSearchQueryChange = { viewModel.setExternalAudioSearchQuery(it) },
                 onSelectBrandFilter = { viewModel.setExternalAudioBrandFilter(it) },
                 onVolumeChange = { viewModel.setExternalAudioVolume(it) },

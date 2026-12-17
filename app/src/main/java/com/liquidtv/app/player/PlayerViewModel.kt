@@ -178,6 +178,8 @@ class PlayerViewModel @Inject constructor(
     @Volatile
     private var externalAudioCatalogGeneration: Long = 0L
     @Volatile
+    private var addonAudioCatalogGeneration: Long = 0L
+    @Volatile
     private var addonAudioSelectionGeneration: Long = 0L
     private var lastObservedAddonManifestUrl: String? = null
     private var lastObservedAddonChannelOrder: List<String> = emptyList()
@@ -659,6 +661,9 @@ class PlayerViewModel @Inject constructor(
                             externalAudio = current.externalAudio.copy(
                                 addonChannels = emptyList(),
                                 isLoadingAddonCatalog = false,
+                                addonSyncStage = ExternalAudioSyncStage.IDLE,
+                                addonSyncStageMessage = null,
+                                addonLastSyncedAtMs = null,
                                 addonAudioInstalled = false,
                                 addonAudioEnabled = false,
                                 activeAddonName = null,
@@ -684,6 +689,9 @@ class PlayerViewModel @Inject constructor(
                             externalAudio = current.externalAudio.copy(
                                 addonChannels = emptyList(),
                                 isLoadingAddonCatalog = false,
+                                addonSyncStage = ExternalAudioSyncStage.IDLE,
+                                addonSyncStageMessage = null,
+                                addonLastSyncedAtMs = null,
                                 addonAudioInstalled = false,
                                 addonAudioEnabled = false,
                                 activeAddonName = null,
@@ -708,6 +716,9 @@ class PlayerViewModel @Inject constructor(
                             externalAudio = current.externalAudio.copy(
                                 addonChannels = emptyList(),
                                 isLoadingAddonCatalog = false,
+                                addonSyncStage = ExternalAudioSyncStage.IDLE,
+                                addonSyncStageMessage = null,
+                                addonLastSyncedAtMs = null,
                                 addonAudioInstalled = true,
                                 addonAudioEnabled = false,
                                 activeAddonName = addon.name,
@@ -731,7 +742,9 @@ class PlayerViewModel @Inject constructor(
                 if (urlChanged || orderChanged) {
                     lastObservedAddonManifestUrl = addon.url
                     lastObservedAddonChannelOrder = controlState.channelOrder
-                    addonAudioCatalogRepository.clearCache()
+                    if (previousUrl != null) {
+                        addonAudioCatalogRepository.clearCache()
+                    }
                 }
                 _state.update { current ->
                     current.copy(
@@ -743,45 +756,125 @@ class PlayerViewModel @Inject constructor(
                         ),
                     )
                 }
-                if (urlChanged || orderChanged || (wasDisabledOrEmpty && _state.value.externalAudio.isSheetVisible)) {
-                    syncAddonAudioCatalog(forceRefresh = urlChanged || orderChanged)
+                val configChanged = previousUrl != null && (urlChanged || orderChanged)
+                if (configChanged || (wasDisabledOrEmpty && (previousUrl == null || _state.value.externalAudio.isSheetVisible))) {
+                    syncAddonAudioCatalogInternal(
+                        forceRefresh = configChanged,
+                        replaceInFlight = configChanged,
+                    )
                 }
             }
         }
     }
 
     fun syncAddonAudioCatalog(forceRefresh: Boolean = true) {
-        if (addonAudioCatalogJob?.isActive == true && !forceRefresh) {
-            return
-        }
-        addonAudioCatalogJob?.cancel()
-        addonAudioCatalogJob = viewModelScope.launch {
-            _state.update { current ->
-                current.copy(
-                    externalAudio = current.externalAudio.copy(
-                        isLoadingAddonCatalog = true,
-                        addonAudioError = null,
-                    ),
-                )
+        syncAddonAudioCatalogInternal(
+            forceRefresh = forceRefresh,
+            replaceInFlight = false,
+        )
+    }
+
+    private fun syncAddonAudioCatalogInternal(
+        forceRefresh: Boolean,
+        replaceInFlight: Boolean,
+    ) {
+        // Prevent duplicate concurrent Audio Addons syncs on rapid double-taps,
+        // without interfering with M3U sync (externalAudioCatalogJob).
+        if (addonAudioCatalogJob?.isActive == true) {
+            if (!replaceInFlight) {
+                return
             }
-            val outcome = addonAudioCatalogRepository.loadCatalog(forceRefresh = forceRefresh)
-            _state.update { current ->
-                current.copy(
-                    externalAudio = current.externalAudio.copy(
-                        isLoadingAddonCatalog = false,
-                        addonAudioInstalled = outcome.addonInstalled,
-                        addonAudioEnabled = outcome.addonEnabled,
-                        activeAddonName = outcome.addonName ?: current.externalAudio.activeAddonName,
-                        addonChannels = if (outcome.addonEnabled) {
-                            outcome.channels.ifEmpty {
-                                if (outcome.errorMessage == null) emptyList() else current.externalAudio.addonChannels
-                            }
+            addonAudioCatalogJob?.cancel()
+        }
+        val generation = ++addonAudioCatalogGeneration
+        addonAudioCatalogJob = viewModelScope.launch {
+            try {
+                _state.update { current ->
+                    current.copy(
+                        externalAudio = current.externalAudio.copy(
+                            isLoadingAddonCatalog = true,
+                            addonSyncStage = ExternalAudioSyncStage.DOWNLOADING_PLAYLIST,
+                            addonSyncStageMessage = "جارٍ مزامنة Audio Addons...",
+                            addonAudioError = null,
+                        ),
+                    )
+                }
+                val outcome = addonAudioCatalogRepository.loadCatalog(forceRefresh = forceRefresh)
+                val succeeded = outcome.addonInstalled &&
+                    outcome.addonEnabled &&
+                    outcome.errorMessage == null &&
+                    outcome.channels.isNotEmpty()
+                val resolvedSyncedAtMs = if (succeeded) {
+                    outcome.lastSyncedAtMs
+                        ?: _state.value.externalAudio.addonLastSyncedAtMs
+                        ?: System.currentTimeMillis()
+                } else {
+                    _state.value.externalAudio.addonLastSyncedAtMs ?: outcome.lastSyncedAtMs
+                }
+                val failureReason = if (!succeeded) {
+                    outcome.errorMessage
+                        ?: if (!outcome.addonInstalled) {
+                            "إضافة Audio Addons غير مثبتة حالياً."
+                        } else if (!outcome.addonEnabled) {
+                            "إضافة Audio Addons معطّلة حالياً."
                         } else {
-                            emptyList()
-                        },
-                        addonAudioError = outcome.errorMessage,
-                    ),
-                )
+                            "تعذّر تحميل قنوات Audio Addons."
+                        }
+                } else {
+                    null
+                }
+                _state.update { current ->
+                    val nextChannels = if (outcome.addonEnabled) {
+                        outcome.channels.ifEmpty {
+                            if (outcome.errorMessage == null) emptyList() else current.externalAudio.addonChannels
+                        }
+                    } else {
+                        emptyList()
+                    }
+                    current.copy(
+                        externalAudio = current.externalAudio.copy(
+                            addonAudioInstalled = outcome.addonInstalled,
+                            addonAudioEnabled = outcome.addonEnabled,
+                            activeAddonName = outcome.addonName ?: current.externalAudio.activeAddonName,
+                            addonChannels = nextChannels,
+                            addonLastSyncedAtMs = resolvedSyncedAtMs,
+                            addonSyncStage = if (succeeded) {
+                                ExternalAudioSyncStage.SUCCEEDED
+                            } else {
+                                ExternalAudioSyncStage.FAILED
+                            },
+                            addonSyncStageMessage = if (succeeded) {
+                                "تمت مزامنة Audio Addons بنجاح"
+                            } else if (failureReason.orEmpty().startsWith("فشلت")) {
+                                failureReason
+                            } else {
+                                "فشلت مزامنة Audio Addons: ${failureReason.orEmpty()}"
+                            },
+                            addonAudioError = failureReason,
+                        ),
+                    )
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                val reason = e.message ?: "تعذّر مزامنة Audio Addons"
+                _state.update { current ->
+                    current.copy(
+                        externalAudio = current.externalAudio.copy(
+                            addonSyncStage = ExternalAudioSyncStage.FAILED,
+                            addonSyncStageMessage = "فشلت مزامنة Audio Addons: $reason",
+                            addonAudioError = reason,
+                        ),
+                    )
+                }
+            } finally {
+                if (addonAudioCatalogGeneration == generation) {
+                    _state.update { current ->
+                        current.copy(
+                            externalAudio = current.externalAudio.copy(isLoadingAddonCatalog = false),
+                        )
+                    }
+                }
             }
         }
     }
@@ -2099,6 +2192,27 @@ class PlayerViewModel @Inject constructor(
                 }
             }
         }
+        viewModelScope.launch {
+            val cachedAddon = addonAudioCatalogRepository.preloadCached()
+            if (cachedAddon != null && cachedAddon.addonEnabled && cachedAddon.channels.isNotEmpty()) {
+                _state.update { current ->
+                    val seeded = if (current.externalAudio.addonChannels.isEmpty()) {
+                        cachedAddon.channels
+                    } else {
+                        current.externalAudio.addonChannels
+                    }
+                    current.copy(
+                        externalAudio = current.externalAudio.copy(
+                            addonAudioInstalled = cachedAddon.addonInstalled,
+                            addonAudioEnabled = cachedAddon.addonEnabled,
+                            activeAddonName = cachedAddon.addonName ?: current.externalAudio.activeAddonName,
+                            addonChannels = seeded,
+                            addonLastSyncedAtMs = current.externalAudio.addonLastSyncedAtMs ?: cachedAddon.lastSyncedAtMs,
+                        ),
+                    )
+                }
+            }
+        }
     }
 
     fun openExternalAudioSheet() {
@@ -2121,16 +2235,51 @@ class PlayerViewModel @Inject constructor(
             )
         }
 
-        if (_state.value.externalAudio.addonAudioEnabled &&
-            _state.value.externalAudio.addonChannels.isEmpty() &&
-            !_state.value.externalAudio.isLoadingAddonCatalog
-        ) {
-            syncAddonAudioCatalog(forceRefresh = false)
+        val currentExt = _state.value.externalAudio
+        val activeTab = currentExt.selectedBrandFilter
+
+        if (activeTab == AudioBrandFilter.AUDIO_ADDONS) {
+            if (currentExt.addonAudioEnabled &&
+                currentExt.addonChannels.isEmpty() &&
+                !currentExt.isLoadingAddonCatalog
+            ) {
+                syncAddonAudioCatalog(forceRefresh = false)
+            }
+            // Passively load saved M3U cache from disk without triggering M3U network sync.
+            if (currentExt.channels.isEmpty()) {
+                viewModelScope.launch {
+                    val diskCached = externalAudioCatalogRepository.preload()
+                    if (diskCached.channels.isNotEmpty()) {
+                        _state.update { current ->
+                            val seeded = if (current.externalAudio.channels.isEmpty()) {
+                                diskCached.channels
+                            } else {
+                                current.externalAudio.channels
+                            }
+                            current.copy(
+                                externalAudio = current.externalAudio.copy(
+                                    channels = seeded,
+                                    lastUpdatedAt = diskCached.updatedAt ?: current.externalAudio.lastUpdatedAt,
+                                    lastSyncedAtMs = current.externalAudio.lastSyncedAtMs ?: diskCached.lastSyncedAtMs,
+                                    catalogWarning = current.externalAudio.catalogWarning ?: diskCached.warning,
+                                    catalogError = null,
+                                ),
+                            )
+                        }
+                    } else if (!_state.value.externalAudio.addonAudioEnabled &&
+                        _state.value.externalAudio.channels.isEmpty()
+                    ) {
+                        // First-time open on M3U-only device (Audio Addons disabled/unavailable): initial M3U sync.
+                        syncExternalAudioCatalog(forceRefresh = false)
+                    }
+                }
+            }
+            return
         }
 
         // Local catalog is decoupled from panel network sync:
         // if channels already exist locally, display them immediately without triggering network I/O.
-        if (_state.value.externalAudio.channels.isNotEmpty()) {
+        if (currentExt.channels.isNotEmpty()) {
             return
         }
 
@@ -2153,9 +2302,6 @@ class PlayerViewModel @Inject constructor(
                         ),
                     )
                 }
-            } else if (_state.value.externalAudio.channels.isEmpty() && !_state.value.externalAudio.addonAudioEnabled) {
-                // First-time open with no saved local cache yet: perform initial sync automatically.
-                syncExternalAudioCatalog(forceRefresh = false)
             } else if (_state.value.externalAudio.channels.isEmpty()) {
                 syncExternalAudioCatalog(forceRefresh = false)
             }
@@ -2169,10 +2315,8 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun syncExternalAudioCatalog(forceRefresh: Boolean = true) {
-        if (_state.value.externalAudio.addonAudioEnabled) {
-            syncAddonAudioCatalog(forceRefresh = forceRefresh)
-        }
-        // Prevent duplicate concurrent syncs on rapid double-taps.
+        // Strict separation: syncExternalAudioCatalog() syncs M3U ONLY and never triggers Audio Addons.
+        // Prevent duplicate concurrent M3U syncs on rapid double-taps.
         if (externalAudioCatalogJob?.isActive == true) {
             return
         }
@@ -2298,7 +2442,8 @@ class PlayerViewModel @Inject constructor(
         if (filter == AudioBrandFilter.AUDIO_ADDONS &&
             _state.value.externalAudio.addonAudioEnabled &&
             _state.value.externalAudio.addonChannels.isEmpty() &&
-            !_state.value.externalAudio.isLoadingAddonCatalog
+            !_state.value.externalAudio.isLoadingAddonCatalog &&
+            _state.value.externalAudio.addonSyncStage == ExternalAudioSyncStage.IDLE
         ) {
             syncAddonAudioCatalog(forceRefresh = false)
         }

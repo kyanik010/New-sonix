@@ -73,7 +73,8 @@ class ExternalAudioSheetUiTest {
                     ),
                     onSelectChannel = { clickedChannelId = it.id },
                     onDetachAudio = { detachedCalled = true },
-                    onRefreshCatalog = {},
+                    onSyncAddonAudio = {},
+                    onSyncM3uAudio = {},
                     onSearchQueryChange = {},
                     onSelectBrandFilter = { selectedFilter = it },
                     onVolumeChange = { latestVolume = it },
@@ -91,7 +92,8 @@ class ExternalAudioSheetUiTest {
         composeRule.onNodeWithText("مصدر الصوت الخارجي").assertIsDisplayed()
         composeRule.onNodeWithTag("external_audio_count_badge").assertIsDisplayed()
         composeRule.onNodeWithTag("external_audio_connection_badge").assertIsDisplayed()
-        composeRule.onNodeWithTag("external_audio_sync_catalog_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("external_audio_sync_addons_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("external_audio_sync_m3u_button").assertIsDisplayed()
         composeRule.onNodeWithTag("external_audio_close_button").assertIsDisplayed()
 
         // Control panel sections
@@ -167,7 +169,8 @@ class ExternalAudioSheetUiTest {
                     ),
                     onSelectChannel = {},
                     onDetachAudio = {},
-                    onRefreshCatalog = {},
+                    onSyncAddonAudio = {},
+                    onSyncM3uAudio = {},
                     onSearchQueryChange = {},
                     onSelectBrandFilter = {},
                     onVolumeChange = {},
@@ -216,7 +219,8 @@ class ExternalAudioSheetUiTest {
                         state = audioUiState,
                         onSelectChannel = {},
                         onDetachAudio = {},
-                        onRefreshCatalog = {},
+                        onSyncAddonAudio = {},
+                        onSyncM3uAudio = {},
                         onSearchQueryChange = {},
                         onSelectBrandFilter = {},
                         onVolumeChange = {},
@@ -288,7 +292,8 @@ class ExternalAudioSheetUiTest {
                     ),
                     onSelectChannel = {},
                     onDetachAudio = {},
-                    onRefreshCatalog = {},
+                    onSyncAddonAudio = {},
+                    onSyncM3uAudio = {},
                     onSearchQueryChange = { latestQuery = it },
                     onSelectBrandFilter = {},
                     onVolumeChange = {},
@@ -311,7 +316,8 @@ class ExternalAudioSheetUiTest {
             ExternalAudioChannel("1", "beIN SPORTS 1 HD", "1", "http://ex/1.m3u8", AudioChannelBrand.BEIN_SPORTS, "beIN SPORTS", qualityLabel = "HD"),
             ExternalAudioChannel("2", "ALWAN 2 FHD", "2", "http://ex/2.m3u8", AudioChannelBrand.ALWAN, "ALWAN", qualityLabel = "FHD"),
         )
-        var syncClicks = 0
+        var addonSyncClicks = 0
+        var m3uSyncClicks = 0
         var loadingState by mutableStateOf(false)
         var stage by mutableStateOf(ExternalAudioSyncStage.SUCCEEDED)
         var stageMsg by mutableStateOf("تمت المزامنة بنجاح")
@@ -330,7 +336,8 @@ class ExternalAudioSheetUiTest {
                     ),
                     onSelectChannel = {},
                     onDetachAudio = {},
-                    onRefreshCatalog = { syncClicks++ },
+                    onSyncAddonAudio = { addonSyncClicks++ },
+                    onSyncM3uAudio = { m3uSyncClicks++ },
                     onSearchQueryChange = {},
                     onSelectBrandFilter = {},
                     onVolumeChange = {},
@@ -343,22 +350,25 @@ class ExternalAudioSheetUiTest {
         }
 
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("external_audio_sync_catalog_button").assertIsDisplayed()
-        composeRule.onNodeWithText("مزامنة الصوتيات").assertIsDisplayed()
+        composeRule.onNodeWithTag("external_audio_sync_addons_button").assertIsDisplayed()
+        composeRule.onNodeWithText("مزامنة Audio Addons").assertIsDisplayed()
+        composeRule.onNodeWithTag("external_audio_sync_m3u_button").assertIsDisplayed()
+        composeRule.onNodeWithText("مزامنة M3U").assertIsDisplayed()
         composeRule.onNodeWithTag("external_audio_sync_status_bar").assertIsDisplayed()
         composeRule.onNodeWithTag("external_audio_last_synced_text").assertIsDisplayed()
         composeRule.onNodeWithText("تمت المزامنة بنجاح").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("external_audio_sync_catalog_button").performClick()
-        assertEquals(1, syncClicks)
+        composeRule.onNodeWithTag("external_audio_sync_m3u_button").performClick()
+        assertEquals(1, m3uSyncClicks)
+        assertEquals(0, addonSyncClicks)
 
         loadingState = true
         stage = ExternalAudioSyncStage.DOWNLOADING_PLAYLIST
         stageMsg = ExternalAudioSyncStage.DOWNLOADING_PLAYLIST.defaultMessageAr
         composeRule.waitForIdle()
         composeRule.onNodeWithText("جارٍ تنزيل قوائم الصوتيات...").assertIsDisplayed()
-        composeRule.onNodeWithTag("external_audio_sync_catalog_button").performClick()
-        assertEquals(1, syncClicks)
+        composeRule.onNodeWithTag("external_audio_sync_m3u_button").performClick()
+        assertEquals(1, m3uSyncClicks)
         composeRule.onNodeWithText("beIN SPORTS 1 HD").assertIsDisplayed()
 
         loadingState = false
@@ -414,7 +424,8 @@ class ExternalAudioSheetUiTest {
                     ),
                     onSelectChannel = {},
                     onDetachAudio = {},
-                    onRefreshCatalog = {},
+                    onSyncAddonAudio = {},
+                    onSyncM3uAudio = {},
                     onSearchQueryChange = {},
                     onSelectBrandFilter = {},
                     onVolumeChange = {},
@@ -469,7 +480,8 @@ class ExternalAudioSheetUiTest {
                     ),
                     onSelectChannel = {},
                     onDetachAudio = {},
-                    onRefreshCatalog = {},
+                    onSyncAddonAudio = {},
+                    onSyncM3uAudio = {},
                     onSearchQueryChange = {},
                     onSelectBrandFilter = {},
                     onVolumeChange = {},
@@ -516,7 +528,8 @@ class ExternalAudioSheetUiTest {
                     ),
                     onSelectChannel = {},
                     onDetachAudio = {},
-                    onRefreshCatalog = {},
+                    onSyncAddonAudio = {},
+                    onSyncM3uAudio = {},
                     onSearchQueryChange = {},
                     onSelectBrandFilter = {},
                     onVolumeChange = {},

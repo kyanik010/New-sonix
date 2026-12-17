@@ -1,5 +1,6 @@
 package com.liquidtv.app.ui.screens.player
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -64,9 +65,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -95,7 +98,8 @@ fun ExternalAudioSheet(
     state: ExternalAudioUiState,
     onSelectChannel: (ExternalAudioChannel) -> Unit,
     onDetachAudio: () -> Unit,
-    onRefreshCatalog: () -> Unit,
+    onSyncAddonAudio: () -> Unit,
+    onSyncM3uAudio: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onSelectBrandFilter: (AudioBrandFilter) -> Unit,
     onVolumeChange: (Int) -> Unit,
@@ -106,6 +110,9 @@ fun ExternalAudioSheet(
 ) {
     val colors = AppTheme.colors
     val initialFilterFocus = remember { FocusRequester() }
+    val syncAddonsFocus = remember { FocusRequester() }
+    val syncM3uFocus = remember { FocusRequester() }
+    val closeButtonFocus = remember { FocusRequester() }
     val allCombinedChannels = remember(state.channels, state.addonChannels) {
         (state.channels + state.addonChannels).distinctBy { it.id }
     }
@@ -204,14 +211,19 @@ fun ExternalAudioSheet(
                     .padding(horizontal = outerHPad, vertical = outerVPad),
                 verticalArrangement = Arrangement.spacedBy(sectionGap),
             ) {
-                // 1. Top Header Bar (waveform icon + title + count badge | status pill + sync button + close)
+                // 1. Top Header Bar (waveform icon + title + count badge | status pill + independent sync buttons + close)
             Column(modifier = Modifier.fillMaxWidth()) {
                 BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                     ExternalAudioTopHeaderBar(
                         state = state,
-                        showConnectionPill = maxWidth >= 460.dp,
+                        availableWidth = maxWidth,
                         compact = isShortViewport,
-                        onSyncCatalog = onRefreshCatalog,
+                        syncAddonsFocus = syncAddonsFocus,
+                        syncM3uFocus = syncM3uFocus,
+                        closeButtonFocus = closeButtonFocus,
+                        bodyDownFocus = initialFilterFocus,
+                        onSyncAddonAudio = onSyncAddonAudio,
+                        onSyncM3uAudio = onSyncM3uAudio,
                         onClose = onClose,
                     )
                 }
@@ -288,6 +300,8 @@ fun ExternalAudioSheet(
                             beinCount = beinCount,
                             alwanCount = alwanCount,
                             initialFocusRequester = initialFilterFocus,
+                            upAddonsFocusRequester = syncAddonsFocus,
+                            upM3uFocusRequester = syncM3uFocus,
                             onSearchQueryChange = onSearchQueryChange,
                             onSelectBrandFilter = onSelectBrandFilter,
                         )
@@ -302,7 +316,8 @@ fun ExternalAudioSheet(
                                 rowHeight = rowHeight,
                                 rowSpacing = rowSpacing,
                                 onSelectChannel = onSelectChannel,
-                                onRefreshCatalog = onRefreshCatalog,
+                                onSyncAddonAudio = onSyncAddonAudio,
+                                onSyncM3uAudio = onSyncM3uAudio,
                             )
                         }
                     }
@@ -326,6 +341,8 @@ fun ExternalAudioSheet(
                         beinCount = beinCount,
                         alwanCount = alwanCount,
                         initialFocusRequester = initialFilterFocus,
+                        upAddonsFocusRequester = syncAddonsFocus,
+                        upM3uFocusRequester = syncM3uFocus,
                         onSearchQueryChange = onSearchQueryChange,
                         onSelectBrandFilter = onSelectBrandFilter,
                     )
@@ -344,7 +361,8 @@ fun ExternalAudioSheet(
                             rowHeight = portraitRowHeight,
                             rowSpacing = portraitRowSpacing,
                             onSelectChannel = onSelectChannel,
-                            onRefreshCatalog = onRefreshCatalog,
+                            onSyncAddonAudio = onSyncAddonAudio,
+                            onSyncM3uAudio = onSyncM3uAudio,
                         )
                     }
                     Column(
@@ -395,113 +413,290 @@ fun ExternalAudioSheet(
 @Composable
 private fun ExternalAudioTopHeaderBar(
     state: ExternalAudioUiState,
-    showConnectionPill: Boolean,
+    availableWidth: Dp,
     compact: Boolean,
-    onSyncCatalog: () -> Unit,
+    syncAddonsFocus: FocusRequester,
+    syncM3uFocus: FocusRequester,
+    closeButtonFocus: FocusRequester,
+    bodyDownFocus: FocusRequester,
+    onSyncAddonAudio: () -> Unit,
+    onSyncM3uAudio: () -> Unit,
     onClose: () -> Unit,
 ) {
     val colors = AppTheme.colors
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(if (compact) 32.dp else 38.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        // Start (Right in RTL): Waveform icon + Title + Count Pill
+    val isWideHeader = availableWidth >= 560.dp
+    val showConnectionPill = availableWidth >= 660.dp
+    val badgeCount = remember(state.channels, state.addonChannels) {
+        (state.channels + state.addonChannels).distinctBy { it.id }.size
+    }
+
+    if (isWideHeader) {
         Row(
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = if (compact) 34.dp else 40.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Box(
-                modifier = Modifier.size(30.dp),
-                contentAlignment = Alignment.Center,
+            // Start (Right in RTL): Waveform icon + Title + Count Pill
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(colors.accent.copy(alpha = 0.18f)),
-                )
-                Icon(
-                    imageVector = Icons.Filled.GraphicEq,
-                    contentDescription = "مصدر الصوت الخارجي",
-                    tint = colors.accent,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .width(1.dp)
-                    .height(16.dp)
-                    .background(colors.border.copy(alpha = 0.45f)),
-            )
-            Text(
-                text = "مصدر الصوت الخارجي",
-                style = LiquidTypography.TitleMedium.copy(
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
-                ),
-                color = colors.text,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(colors.surface.copy(alpha = 0.56f))
-                    .border(1.dp, colors.border.copy(alpha = 0.50f), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 9.dp, vertical = 2.dp)
-                    .testTag("external_audio_count_badge"),
-                contentAlignment = Alignment.Center,
-            ) {
-                val badgeCount = remember(state.channels, state.addonChannels) {
-                    (state.channels + state.addonChannels).distinctBy { it.id }.size
+                    modifier = Modifier.size(30.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(colors.accent.copy(alpha = 0.18f)),
+                    )
+                    Icon(
+                        imageVector = Icons.Filled.GraphicEq,
+                        contentDescription = "مصدر الصوت الخارجي",
+                        tint = colors.accent,
+                        modifier = Modifier.size(20.dp),
+                    )
                 }
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(16.dp)
+                        .background(colors.border.copy(alpha = 0.45f)),
+                )
                 Text(
-                    text = badgeCount.toString(),
-                    style = LiquidTypography.LabelSmall.copy(
+                    text = "مصدر الصوت الخارجي",
+                    style = LiquidTypography.TitleMedium.copy(
                         fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp,
+                        fontSize = 15.sp,
                     ),
                     color = colors.text,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.surface.copy(alpha = 0.56f))
+                        .border(1.dp, colors.border.copy(alpha = 0.50f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 9.dp, vertical = 2.dp)
+                        .testTag("external_audio_count_badge"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = badgeCount.toString(),
+                        style = LiquidTypography.LabelSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                        ),
+                        color = colors.text,
+                        maxLines = 1,
+                    )
+                }
             }
-        }
 
-        // End (Left in RTL): Connection status badge + Sync button + Close button
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (showConnectionPill) {
-                ConnectionStatusPill(state = state)
-            }
-            SyncCatalogPillButton(
-                isSyncing = if (state.selectedBrandFilter == AudioBrandFilter.AUDIO_ADDONS) {
-                    state.isLoadingAddonCatalog
-                } else {
-                    state.isLoadingCatalog
-                },
-                onClick = onSyncCatalog,
-                modifier = Modifier.testTag("external_audio_sync_catalog_button"),
-            )
-            IconButton(
-                onClick = onClose,
-                modifier = Modifier
-                    .size(36.dp)
-                    .testTag("external_audio_close_button"),
+            // End (Left in RTL): Connection status badge + 2 independent sync buttons + Close button
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Filled.Close,
-                    contentDescription = "إغلاق",
-                    tint = colors.text,
-                    modifier = Modifier.size(18.dp),
+                if (showConnectionPill) {
+                    ConnectionStatusPill(state = state)
+                }
+                AudioSourceSyncButton(
+                    label = "مزامنة Audio Addons",
+                    isSyncing = state.isLoadingAddonCatalog,
+                    syncStage = state.addonSyncStage,
+                    compact = compact,
+                    focusRequester = syncAddonsFocus,
+                    focusNavigationModifier = Modifier.focusProperties {
+                        left = syncM3uFocus
+                        down = bodyDownFocus
+                    },
+                    onClick = onSyncAddonAudio,
+                    modifier = Modifier.testTag("external_audio_sync_addons_button"),
+                )
+                AudioSourceSyncButton(
+                    label = "مزامنة M3U",
+                    isSyncing = state.isLoadingCatalog,
+                    syncStage = state.syncStage,
+                    compact = compact,
+                    focusRequester = syncM3uFocus,
+                    focusNavigationModifier = Modifier.focusProperties {
+                        right = syncAddonsFocus
+                        left = closeButtonFocus
+                        down = bodyDownFocus
+                    },
+                    onClick = onSyncM3uAudio,
+                    modifier = Modifier.testTag("external_audio_sync_m3u_button"),
+                )
+                HeaderCloseButton(
+                    compact = compact,
+                    focusRequester = closeButtonFocus,
+                    focusNavigationModifier = Modifier.focusProperties {
+                        right = syncM3uFocus
+                        down = bodyDownFocus
+                    },
+                    onClick = onClose,
                 )
             }
         }
+    } else {
+        // Portrait / narrow fallback: Keep title + close on row 1 and both sync rectangles spacious on row 2
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 34.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        modifier = Modifier.size(28.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(colors.accent.copy(alpha = 0.18f)),
+                        )
+                        Icon(
+                            imageVector = Icons.Filled.GraphicEq,
+                            contentDescription = "مصدر الصوت الخارجي",
+                            tint = colors.accent,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Text(
+                        text = "مصدر الصوت الخارجي",
+                        style = LiquidTypography.TitleMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                        ),
+                        color = colors.text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colors.surface.copy(alpha = 0.56f))
+                            .border(1.dp, colors.border.copy(alpha = 0.50f), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                            .testTag("external_audio_count_badge"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = badgeCount.toString(),
+                            style = LiquidTypography.LabelSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                            ),
+                            color = colors.text,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                HeaderCloseButton(
+                    compact = compact,
+                    focusRequester = closeButtonFocus,
+                    focusNavigationModifier = Modifier.focusProperties {
+                        down = syncAddonsFocus
+                    },
+                    onClick = onClose,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AudioSourceSyncButton(
+                    label = "مزامنة Audio Addons",
+                    isSyncing = state.isLoadingAddonCatalog,
+                    syncStage = state.addonSyncStage,
+                    compact = true,
+                    focusRequester = syncAddonsFocus,
+                    focusNavigationModifier = Modifier.focusProperties {
+                        left = syncM3uFocus
+                        up = closeButtonFocus
+                        down = bodyDownFocus
+                    },
+                    onClick = onSyncAddonAudio,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("external_audio_sync_addons_button"),
+                )
+                AudioSourceSyncButton(
+                    label = "مزامنة M3U",
+                    isSyncing = state.isLoadingCatalog,
+                    syncStage = state.syncStage,
+                    compact = true,
+                    focusRequester = syncM3uFocus,
+                    focusNavigationModifier = Modifier.focusProperties {
+                        right = syncAddonsFocus
+                        up = closeButtonFocus
+                        down = bodyDownFocus
+                    },
+                    onClick = onSyncM3uAudio,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("external_audio_sync_m3u_button"),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeaderCloseButton(
+    compact: Boolean,
+    focusRequester: FocusRequester,
+    focusNavigationModifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val colors = AppTheme.colors
+    val interactionSource = remember { MutableInteractionSource() }
+    val isFocused by interactionSource.collectIsFocusedAsState()
+    val sizeDp = if (compact) 34.dp else 38.dp
+    Box(
+        modifier = Modifier
+            .size(sizeDp)
+            .clip(CircleShape)
+            .background(if (isFocused) colors.accent.copy(alpha = 0.24f) else colors.surface.copy(alpha = 0.48f))
+            .border(
+                width = if (isFocused) 2.dp else 1.dp,
+                color = if (isFocused) colors.focus else colors.border.copy(alpha = 0.45f),
+                shape = CircleShape,
+            )
+            .then(focusNavigationModifier)
+            .focusRequester(focusRequester)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            )
+            .testTag("external_audio_close_button"),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Close,
+            contentDescription = "إغلاق",
+            tint = colors.text,
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 
@@ -558,6 +753,8 @@ private fun SourcesToolbarRow(
     beinCount: Int,
     alwanCount: Int,
     initialFocusRequester: FocusRequester,
+    upAddonsFocusRequester: FocusRequester,
+    upM3uFocusRequester: FocusRequester,
     onSearchQueryChange: (String) -> Unit,
     onSelectBrandFilter: (AudioBrandFilter) -> Unit,
 ) {
@@ -579,11 +776,17 @@ private fun SourcesToolbarRow(
                     AudioBrandFilter.ALWAN -> "ALWAN"
                     AudioBrandFilter.ALL -> filter.labelAr
                 }
+                val baseModifier = if (filter == AudioBrandFilter.AUDIO_ADDONS) {
+                    Modifier.focusRequester(initialFocusRequester)
+                } else {
+                    Modifier
+                }
                 FilterPillButton(
                     label = pillLabel,
                     selected = selectedFilter == filter,
                     onClick = { onSelectBrandFilter(filter) },
-                    modifier = (if (filter == AudioBrandFilter.AUDIO_ADDONS) Modifier.focusRequester(initialFocusRequester) else Modifier)
+                    modifier = baseModifier
+                        .focusProperties { up = upAddonsFocusRequester }
                         .testTag("external_audio_filter_${filter.name.lowercase()}"),
                 )
             }
@@ -593,7 +796,9 @@ private fun SourcesToolbarRow(
         CompactAudioSearchInput(
             value = searchQuery,
             onValueChange = onSearchQueryChange,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .focusProperties { up = upM3uFocusRequester },
         )
     }
 }
@@ -976,23 +1181,71 @@ private fun AudioSheetAlerts(state: ExternalAudioUiState) {
     state.connectionLimitWarning?.let { warning ->
         StatusBanner(text = warning, accent = colors.warning)
     }
-    if (state.selectedBrandFilter != AudioBrandFilter.AUDIO_ADDONS &&
-        state.syncStage != ExternalAudioSyncStage.FAILED
-    ) {
-        state.catalogWarning?.let { warning ->
-            StatusBanner(text = warning, accent = colors.warning)
+
+    // Independent Audio Addons status / error banner (never polluted by M3U errors)
+    val addonStatus: Pair<String, Color>? = when {
+        state.isLoadingAddonCatalog -> {
+            val msg = state.addonSyncStageMessage?.takeIf { it.isNotBlank() }
+                ?: "جارٍ مزامنة Audio Addons..."
+            "Audio Addons: $msg" to colors.accent
         }
+        state.addonSyncStage == ExternalAudioSyncStage.FAILED -> {
+            val msg = state.addonSyncStageMessage?.takeIf { it.isNotBlank() }
+                ?: state.addonAudioError?.takeIf { it.isNotBlank() }
+                ?: "فشلت مزامنة Audio Addons"
+            "Audio Addons: $msg" to colors.danger
+        }
+        !state.addonAudioError.isNullOrBlank() -> {
+            "Audio Addons: ${state.addonAudioError}" to colors.danger
+        }
+        state.addonSyncStage == ExternalAudioSyncStage.SUCCEEDED -> {
+            "Audio Addons: تمت المزامنة بنجاح (${state.addonChannels.size})" to colors.success
+        }
+        else -> null
     }
-    val activeError = state.errorMessage
-        ?: if (state.selectedBrandFilter == AudioBrandFilter.AUDIO_ADDONS) {
-            state.addonAudioError?.takeIf { state.addonChannels.isNotEmpty() }
-        } else if (state.syncStage != ExternalAudioSyncStage.FAILED) {
-            state.catalogError
-        } else {
-            null
+    addonStatus?.let { (text, accent) ->
+        StatusBanner(
+            text = text,
+            accent = accent,
+            modifier = Modifier.testTag("external_audio_addons_sync_status"),
+        )
+    }
+
+    // Independent M3U status / warning / error banner (never polluted by Audio Addons errors)
+    val m3uStatus: Pair<String, Color>? = when {
+        state.isLoadingCatalog -> {
+            val msg = state.syncStageMessage?.takeIf { it.isNotBlank() }
+                ?: "جارٍ مزامنة M3U..."
+            "M3U: $msg" to colors.accent
         }
-    if (activeError != null) {
-        StatusBanner(text = activeError, accent = colors.danger)
+        state.syncStage == ExternalAudioSyncStage.FAILED -> {
+            val msg = state.syncStageMessage?.takeIf { it.isNotBlank() }
+                ?: state.catalogError?.takeIf { it.isNotBlank() }
+                ?: state.catalogWarning?.takeIf { it.isNotBlank() }
+                ?: "فشلت مزامنة M3U"
+            "M3U: $msg" to colors.danger
+        }
+        !state.catalogError.isNullOrBlank() -> {
+            "M3U: ${state.catalogError}" to colors.danger
+        }
+        !state.catalogWarning.isNullOrBlank() -> {
+            "M3U: ${state.catalogWarning}" to colors.warning
+        }
+        state.syncStage == ExternalAudioSyncStage.SUCCEEDED -> {
+            "M3U: تمت المزامنة بنجاح (${state.channels.size})" to colors.success
+        }
+        else -> null
+    }
+    m3uStatus?.let { (text, accent) ->
+        StatusBanner(
+            text = text,
+            accent = accent,
+            modifier = Modifier.testTag("external_audio_m3u_sync_status"),
+        )
+    }
+
+    state.errorMessage?.let { playbackError ->
+        StatusBanner(text = playbackError, accent = colors.danger)
     }
 }
 
@@ -1003,7 +1256,8 @@ private fun ExternalAudioChannelListContent(
     rowHeight: Dp,
     rowSpacing: Dp,
     onSelectChannel: (ExternalAudioChannel) -> Unit,
-    onRefreshCatalog: () -> Unit,
+    onSyncAddonAudio: () -> Unit,
+    onSyncM3uAudio: () -> Unit,
 ) {
     val colors = AppTheme.colors
     val isAddonsTab = state.selectedBrandFilter == AudioBrandFilter.AUDIO_ADDONS
@@ -1029,10 +1283,11 @@ private fun ExternalAudioChannelListContent(
                 Spacer(Modifier.height(8.dp))
                 Text(
                     text = if (isAddonsTab) {
-                        "جارٍ جلب قنوات الصوت من الإضافة..."
+                        state.addonSyncStageMessage?.takeIf { it.isNotBlank() }
+                            ?: "جارٍ جلب قنوات الصوت من Audio Addons..."
                     } else {
                         state.syncStageMessage?.takeIf { it.isNotBlank() }
-                            ?: "جارٍ تحميل وتصنيف قنوات الصوت الخارجي..."
+                            ?: "جارٍ تحميل وتصنيف قنوات M3U..."
                     },
                     style = LiquidTypography.BodySmall,
                     color = colors.textSecondary,
@@ -1056,6 +1311,8 @@ private fun ExternalAudioChannelListContent(
                     state.addonAudioError
                 isAddonsTab && state.addonChannels.isEmpty() ->
                     "لا توجد قنوات beIN SPORTS أو ALWAN متاحة في الإضافة."
+                !isAddonsTab && activeSourceEmpty && !state.catalogError.isNullOrBlank() ->
+                    state.catalogError
                 activeSourceEmpty ->
                     "لا توجد قنوات صوت محفوظة حالياً."
                 else ->
@@ -1084,9 +1341,13 @@ private fun ExternalAudioChannelListContent(
                 )
                 if (activeSourceEmpty && (!isAddonsTab || state.addonAudioEnabled)) {
                     Spacer(Modifier.height(6.dp))
+                    val emptySyncBusy = if (isAddonsTab) state.isLoadingAddonCatalog else state.isLoadingCatalog
                     OutlinedButton(
-                        onClick = onRefreshCatalog,
-                        enabled = if (isAddonsTab) !state.isLoadingAddonCatalog else !state.isLoadingCatalog,
+                        onClick = {
+                            if (!emptySyncBusy) {
+                                if (isAddonsTab) onSyncAddonAudio() else onSyncM3uAudio()
+                            }
+                        },
                         modifier = Modifier
                             .height(40.dp)
                             .testTag("external_audio_empty_sync_button"),
@@ -1094,7 +1355,7 @@ private fun ExternalAudioChannelListContent(
                         Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = if (isAddonsTab) "تحديث الإضافة" else "مزامنة الصوتيات",
+                            text = if (isAddonsTab) "مزامنة Audio Addons" else "مزامنة M3U",
                             style = LiquidTypography.LabelMedium,
                         )
                     }
@@ -1342,9 +1603,13 @@ private fun CompactAudioSearchInput(
 }
 
 @Composable
-private fun StatusBanner(text: String, accent: Color) {
+private fun StatusBanner(
+    text: String,
+    accent: Color,
+    modifier: Modifier = Modifier,
+) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
             .background(accent.copy(alpha = 0.14f))
@@ -1479,67 +1744,102 @@ private fun VolumeIconStepButton(
 }
 
 @Composable
-private fun SyncCatalogPillButton(
+private fun AudioSourceSyncButton(
+    label: String,
     isSyncing: Boolean,
+    syncStage: ExternalAudioSyncStage,
+    compact: Boolean,
+    focusRequester: FocusRequester,
+    focusNavigationModifier: Modifier = Modifier,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = AppTheme.colors
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
+    val focusScale by animateFloatAsState(
+        targetValue = if (isFocused) 1.04f else 1f,
+        label = "external_audio_sync_button_scale",
+    )
+    val shape = RoundedCornerShape(12.dp)
     val bgColor = when {
+        isFocused -> colors.accent.copy(alpha = 0.34f)
         isSyncing -> colors.accent.copy(alpha = 0.22f)
-        isFocused -> colors.accent.copy(alpha = 0.30f)
-        else -> colors.accent.copy(alpha = 0.16f)
+        syncStage == ExternalAudioSyncStage.FAILED -> colors.danger.copy(alpha = 0.16f)
+        syncStage == ExternalAudioSyncStage.SUCCEEDED -> colors.success.copy(alpha = 0.16f)
+        else -> colors.surface.copy(alpha = 0.62f)
     }
     val borderColor = when {
         isFocused -> colors.focus
-        else -> colors.accent.copy(alpha = 0.72f)
+        syncStage == ExternalAudioSyncStage.FAILED -> colors.danger.copy(alpha = 0.78f)
+        syncStage == ExternalAudioSyncStage.SUCCEEDED -> colors.success.copy(alpha = 0.78f)
+        else -> colors.accent.copy(alpha = 0.68f)
     }
+
     Row(
         modifier = modifier
-            .minimumInteractiveComponentSize()
-            .height(30.dp)
-            .clip(RoundedCornerShape(15.dp))
+            .height(if (compact) 34.dp else 40.dp)
+            .graphicsLayer {
+                scaleX = focusScale
+                scaleY = focusScale
+            }
+            .clip(shape)
             .background(bgColor)
             .border(
-                width = if (isFocused) 2.dp else 1.dp,
+                width = if (isFocused) 2.2.dp else 1.dp,
                 color = borderColor,
-                shape = RoundedCornerShape(15.dp),
+                shape = shape,
             )
+            .then(focusNavigationModifier)
+            .focusRequester(focusRequester)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
-                enabled = !isSyncing,
-                onClick = onClick,
-            )
-            .focusable(interactionSource = interactionSource)
-            .padding(horizontal = 9.dp),
+                enabled = true,
+            ) {
+                if (!isSyncing) {
+                    onClick()
+                }
+            }
+            .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.Center,
     ) {
-        if (isSyncing) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(12.dp),
+        when {
+            isSyncing -> CircularProgressIndicator(
+                modifier = Modifier.size(13.dp),
                 strokeWidth = 2.dp,
                 color = colors.accent,
             )
-        } else {
-            Icon(
+            syncStage == ExternalAudioSyncStage.FAILED -> Icon(
+                imageVector = Icons.Filled.Warning,
+                contentDescription = null,
+                tint = colors.danger,
+                modifier = Modifier.size(14.dp),
+            )
+            syncStage == ExternalAudioSyncStage.SUCCEEDED -> Icon(
+                imageVector = Icons.Filled.CheckCircle,
+                contentDescription = null,
+                tint = colors.success,
+                modifier = Modifier.size(14.dp),
+            )
+            else -> Icon(
                 imageVector = Icons.Filled.Sync,
                 contentDescription = null,
-                tint = colors.accent,
-                modifier = Modifier.size(13.dp),
+                tint = if (isFocused) colors.focus else colors.accent,
+                modifier = Modifier.size(14.dp),
             )
         }
+        Spacer(Modifier.width(5.dp))
         Text(
-            text = "مزامنة الصوتيات",
+            text = label,
             style = LiquidTypography.LabelSmall.copy(
                 fontWeight = FontWeight.Bold,
-                fontSize = 10.sp,
+                fontSize = if (compact) 10.sp else 11.sp,
             ),
             color = colors.text,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -1547,7 +1847,14 @@ private fun SyncCatalogPillButton(
 @Composable
 private fun ExternalAudioSyncStatusBadge(state: ExternalAudioUiState) {
     val colors = AppTheme.colors
-    val accentColor = when (state.syncStage) {
+    val isAddonsTab = state.selectedBrandFilter == AudioBrandFilter.AUDIO_ADDONS
+    val activeStage = if (isAddonsTab) state.addonSyncStage else state.syncStage
+    val activeStageMessage = if (isAddonsTab) state.addonSyncStageMessage else state.syncStageMessage
+    val hasSourceChannels = if (isAddonsTab) state.addonChannels.isNotEmpty() else state.channels.isNotEmpty()
+    val lastSyncedAtMs = if (isAddonsTab) state.addonLastSyncedAtMs else state.lastSyncedAtMs
+    val fallbackUpdatedAt = if (isAddonsTab) null else state.lastUpdatedAt
+
+    val accentColor = when (activeStage) {
         ExternalAudioSyncStage.FAILED -> colors.danger
         ExternalAudioSyncStage.SUCCEEDED -> colors.success
         ExternalAudioSyncStage.CONNECTING_PANEL,
@@ -1557,14 +1864,14 @@ private fun ExternalAudioSyncStatusBadge(state: ExternalAudioUiState) {
         ExternalAudioSyncStage.IDLE -> colors.border
     }
     val stageText = when {
-        state.syncStage != ExternalAudioSyncStage.IDLE && !state.syncStageMessage.isNullOrBlank() ->
-            state.syncStageMessage
-        state.channels.isNotEmpty() || state.addonChannels.isNotEmpty() ->
+        activeStage != ExternalAudioSyncStage.IDLE && !activeStageMessage.isNullOrBlank() ->
+            activeStageMessage
+        hasSourceChannels ->
             "محفوظ محلياً"
         else ->
             "غير متزامن"
     }
-    val textColor = when (state.syncStage) {
+    val textColor = when (activeStage) {
         ExternalAudioSyncStage.FAILED -> colors.danger
         ExternalAudioSyncStage.SUCCEEDED -> colors.success
         ExternalAudioSyncStage.CONNECTING_PANEL,
@@ -1573,15 +1880,15 @@ private fun ExternalAudioSyncStatusBadge(state: ExternalAudioUiState) {
         ExternalAudioSyncStage.SAVING_LOCAL -> colors.accent
         ExternalAudioSyncStage.IDLE -> colors.textSecondary
     }
-    val formattedLastSync = remember(state.lastSyncedAtMs, state.lastUpdatedAt) {
-        formatExternalAudioSyncTime(state.lastSyncedAtMs, state.lastUpdatedAt)
+    val formattedLastSync = remember(lastSyncedAtMs, fallbackUpdatedAt) {
+        formatExternalAudioSyncTime(lastSyncedAtMs, fallbackUpdatedAt)
     }
 
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
             .background(
-                if (state.syncStage == ExternalAudioSyncStage.IDLE) {
+                if (activeStage == ExternalAudioSyncStage.IDLE) {
                     colors.surface.copy(alpha = 0.45f)
                 } else {
                     accentColor.copy(alpha = 0.12f)
@@ -1593,7 +1900,7 @@ private fun ExternalAudioSyncStatusBadge(state: ExternalAudioUiState) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        when (state.syncStage) {
+        when (activeStage) {
             ExternalAudioSyncStage.CONNECTING_PANEL,
             ExternalAudioSyncStage.DOWNLOADING_PLAYLIST,
             ExternalAudioSyncStage.PARSING_CHANNELS,
