@@ -1,5 +1,6 @@
 package com.liquidtv.app.data.audio
 
+import android.content.Context
 import android.util.Log
 import androidx.annotation.VisibleForTesting
 import com.liquidtv.app.BuildConfig
@@ -7,6 +8,7 @@ import com.liquidtv.app.data.remote.AddonHttpStatusException
 import com.liquidtv.app.data.remote.StremioAddonClient
 import com.liquidtv.app.data.remote.StremioCatalogMeta
 import com.liquidtv.app.data.remote.StremioStreamItem
+import com.liquidtv.app.data.security.CredentialCrypto
 import com.liquidtv.app.domain.model.AudioChannelBrand
 import com.liquidtv.app.domain.model.DefaultAddonsRegistry
 import com.liquidtv.app.domain.model.ExternalAudioChannel
@@ -24,11 +26,18 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.json.Json
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.net.SocketTimeoutException
 import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
+import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -62,18 +71,24 @@ class DefaultAddonAudioCatalogRepository(
     private val stremioAddonClient: StremioAddonClient,
     private val addonStreamProbe: AddonStreamProbe,
     private val clockMs: () -> Long,
+    private val context: Context? = null,
+    private val credentialCrypto: CredentialCrypto? = null,
 ) : AddonAudioCatalogRepository {
 
     @Inject
     constructor(
+        @ApplicationContext context: Context,
         addonPreferencesRepository: AddonPreferencesRepository,
         stremioAddonClient: StremioAddonClient,
         addonStreamProbe: AddonStreamProbe,
+        credentialCrypto: CredentialCrypto,
     ) : this(
         addonPreferencesRepository = addonPreferencesRepository,
         stremioAddonClient = stremioAddonClient,
         addonStreamProbe = addonStreamProbe,
         clockMs = { System.currentTimeMillis() },
+        context = context,
+        credentialCrypto = credentialCrypto,
     )
 
     constructor(
@@ -94,6 +109,17 @@ class DefaultAddonAudioCatalogRepository(
         val outcome: AddonAudioCatalogOutcome,
     )
 
+    @Serializable
+    private data class PersistedAddonAudioCatalog(
+        val version: Int = 1,
+        val manifestUrl: String,
+        val channelOrder: List<String>,
+        val fetchedAtMs: Long,
+        val addonId: String,
+        val addonName: String,
+        val channels: List<ExternalAudioChannel>,
+    )
+
     private data class StreamCacheEntry(
         val fetchedAtMs: Long,
         val candidates: List<ExternalAudioStreamCandidate>,
@@ -101,6 +127,9 @@ class DefaultAddonAudioCatalogRepository(
     )
 
     private val loadMutex = Mutex()
+    private val cacheJson = Json { ignoreUnknownKeys = true }
+    private val persistedCacheFile: File?
+        get() = context?.let { File(it.filesDir, ADDON_CATALOG_CACHE_FILE) }
     private val streamCache = ConcurrentHashMap<String, StreamCacheEntry>()
     private val probeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val backgroundProbeJobs = ConcurrentHashMap<String, Job>()
@@ -193,6 +222,7 @@ class DefaultAddonAudioCatalogRepository(
             )
         }
 
+        restorePersistedCache(addon.url, initialControl.channelOrder)?.let { cachedEntry = it }
         if (!forceRefresh) {
             peekCachedForOrder(addon.url, initialControl.channelOrder)?.let { return it }
         }
@@ -228,6 +258,7 @@ class DefaultAddonAudioCatalogRepository(
                     errorMessage = "إضافة ${latestAddon.name} معطّلة حالياً. فعّلها من لوحة التحكم لاستخدام قنوات الصوت.",
                 )
             }
+            restorePersistedCache(latestAddon.url, controlState.channelOrder)?.let { cachedEntry = it }
             if (!forceRefresh) {
                 peekCachedForOrder(latestAddon.url, controlState.channelOrder)?.let { return@withLock it }
             }
@@ -261,12 +292,14 @@ class DefaultAddonAudioCatalogRepository(
                     errorMessage = null,
                     fromCache = false,
                 )
-                cachedEntry = CacheEntry(
+                val freshEntry = CacheEntry(
                     manifestUrl = latestAddon.url,
                     channelOrder = controlState.channelOrder,
                     fetchedAtMs = clockMs(),
                     outcome = freshOutcome,
                 )
+                persistCache(freshEntry)
+                cachedEntry = freshEntry
                 freshOutcome
             } catch (ce: CancellationException) {
                 throw ce
@@ -498,10 +531,74 @@ class DefaultAddonAudioCatalogRepository(
 
     override fun clearCache() {
         cachedEntry = null
+        runCatching { persistedCacheFile?.delete() }
         streamCache.clear()
         val jobs = backgroundProbeJobs.values.toList()
         backgroundProbeJobs.clear()
         jobs.forEach { it.cancel() }
+    }
+
+    private suspend fun restorePersistedCache(
+        manifestUrl: String,
+        channelOrder: List<String>,
+    ): CacheEntry? {
+        val file = persistedCacheFile ?: return null
+        val crypto = credentialCrypto ?: return null
+        return withContext(Dispatchers.IO) {
+            if (!file.isFile) return@withContext null
+            runCatching {
+                val stored = cacheJson.decodeFromString<PersistedAddonAudioCatalog>(
+                    crypto.decrypt(file.readText(Charsets.UTF_8)),
+                )
+                if (stored.version != 1 ||
+                    !stored.manifestUrl.equals(manifestUrl, ignoreCase = true) ||
+                    stored.channelOrder != channelOrder ||
+                    stored.channels.isEmpty()
+                ) {
+                    return@runCatching null
+                }
+                CacheEntry(
+                    manifestUrl = stored.manifestUrl,
+                    channelOrder = stored.channelOrder,
+                    fetchedAtMs = stored.fetchedAtMs,
+                    outcome = AddonAudioCatalogOutcome(
+                        addonInstalled = true,
+                        addonEnabled = true,
+                        addonId = stored.addonId,
+                        addonName = stored.addonName,
+                        channels = stored.channels,
+                        fromCache = true,
+                    ),
+                )
+            }.getOrNull()
+        }
+    }
+
+    private suspend fun persistCache(entry: CacheEntry) {
+        val file = persistedCacheFile ?: return
+        val crypto = credentialCrypto ?: return
+        val outcome = entry.outcome
+        val payload = PersistedAddonAudioCatalog(
+            manifestUrl = entry.manifestUrl,
+            channelOrder = entry.channelOrder,
+            fetchedAtMs = entry.fetchedAtMs,
+            addonId = outcome.addonId.orEmpty(),
+            addonName = outcome.addonName.orEmpty(),
+            channels = outcome.channels,
+        )
+        withContext(Dispatchers.IO) {
+            val encrypted = crypto.encrypt(cacheJson.encodeToString(payload))
+            val temp = File(file.parentFile, file.name + ".tmp")
+            temp.writeText(encrypted, Charsets.UTF_8)
+            if (file.exists() && !file.delete()) {
+                temp.delete()
+                throw IllegalStateException("تعذّر استبدال نسخة الصوتيات المحلية")
+            }
+            if (!temp.renameTo(file)) {
+                temp.delete()
+                throw IllegalStateException("تعذّر حفظ نسخة الصوتيات محلياً")
+            }
+        }
     }
 
     private fun findAddonForChannel(addons: List<StremioAddon>, targetAddonId: String?): StremioAddon? {
@@ -586,6 +683,7 @@ class DefaultAddonAudioCatalogRepository(
         private const val TAG = "AddonAudioCatalogRepo"
         const val SONIX_ADDONS_ID = "org.stremio.vavoo.clean"
         const val CLEARED_ADDON_MESSAGE_AR = "تم إفراغ وتعطيل إضافة SONIX ADDONS من لوحة التحكم."
+        private const val ADDON_CATALOG_CACHE_FILE = "sonix_addon_audio_catalog_v1.enc"
         private const val CACHE_TTL_MS = 5 * 60 * 1000L
         private const val STREAM_CACHE_TTL_MS = 25_000L
     }
