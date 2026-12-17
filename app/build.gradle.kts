@@ -18,8 +18,8 @@ android {
     applicationId = "com.liquidtv.app"
     minSdk = 24
     targetSdk = 36
-    versionCode = 7
-    versionName = "1.1.3"
+    versionCode = 8
+    versionName = "1.1.4"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     buildConfigField("String", "SONIX_SUPABASE_URL", "\"https://ganqdgstfriegfwainoz.supabase.co\"")
@@ -108,7 +108,7 @@ secrets {
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
 
 // Some unused dependencies are commented out below instead of being removed.
-// This makes it easy to add them back in the future if needed.
+// This makes it easy to add them back in the future without deleting them.
 dependencies {
   implementation(platform(libs.androidx.compose.bom))
   // implementation(platform(libs.firebase.bom))
@@ -151,6 +151,7 @@ dependencies {
   implementation(libs.hilt.navigation.compose)
   implementation(libs.androidx.work.runtime.ktx)
   implementation(libs.androidx.hilt.work)
+
   "ksp"(libs.androidx.hilt.compiler)
 
   implementation(libs.coil.compose)
