@@ -688,7 +688,6 @@ class PlayerViewModel @Inject constructor(
                     lastObservedAddonManifestUrl = null
                     lastObservedAddonChannelOrder = controlState.channelOrder
                     addonAudioCatalogJob?.cancel()
-                    addonAudioCatalogRepository.clearCache()
                     if (_state.value.externalAudio.activeChannel?.sourceType == ExternalAudioSourceType.ADDON) {
                         detachExternalAudio()
                     }
@@ -712,7 +711,6 @@ class PlayerViewModel @Inject constructor(
                     lastObservedAddonManifestUrl = null
                     lastObservedAddonChannelOrder = emptyList()
                     addonAudioCatalogJob?.cancel()
-                    addonAudioCatalogRepository.clearCache()
                     val activeAddonPlaying = _state.value.externalAudio.activeChannel?.sourceType == ExternalAudioSourceType.ADDON
                     if (activeAddonPlaying) {
                         detachExternalAudio()
@@ -757,8 +755,12 @@ class PlayerViewModel @Inject constructor(
                 }
 
                 val previousUrl = lastObservedAddonManifestUrl
-                val urlChanged = !addon.url.equals(previousUrl, ignoreCase = true)
-                val orderChanged = controlState.channelOrder != lastObservedAddonChannelOrder
+                // The first observation after process start is not a source change.
+                // Keep the encrypted disk cache and let loadCatalog(false) restore it.
+                val hasPreviousObservation = previousUrl != null
+                val urlChanged = hasPreviousObservation && !addon.url.equals(previousUrl, ignoreCase = true)
+                val orderChanged = hasPreviousObservation &&
+                    controlState.channelOrder != lastObservedAddonChannelOrder
                 val wasDisabledOrEmpty = !_state.value.externalAudio.addonAudioEnabled ||
                     _state.value.externalAudio.addonChannels.isEmpty()
                 if (urlChanged && previousUrl != null &&
