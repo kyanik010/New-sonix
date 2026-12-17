@@ -71,6 +71,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -203,8 +204,8 @@ fun ExternalAudioSheet(
             accentGlowColor = colors.accent,
         ) {
             val outerHPad = if (isShortViewport) 12.dp else 16.dp
-            val outerVPad = if (isShortViewport) 10.dp else 13.dp
-            val sectionGap = if (isShortViewport) 4.dp else 8.dp
+            val outerVPad = if (isShortViewport) 8.dp else 12.dp
+            val sectionGap = if (isShortViewport) 3.dp else 7.dp
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -227,7 +228,7 @@ fun ExternalAudioSheet(
                         onClose = onClose,
                     )
                 }
-                Spacer(Modifier.height(if (isShortViewport) 3.dp else 6.dp))
+                Spacer(Modifier.height(if (isShortViewport) 2.dp else 5.dp))
                 HorizontalDivider(
                     thickness = 1.dp,
                     color = colors.border.copy(alpha = 0.28f),
@@ -324,14 +325,14 @@ fun ExternalAudioSheet(
                 }
             } else {
                 // Narrow Portrait fallback: keep all controls & 6+ channels readable with zero clipping
-                val portraitRowHeight = 33.dp
+                val portraitRowHeight = 31.dp
                 val portraitRowSpacing = 2.dp
-                val minPortraitListHeight = portraitRowHeight * 6 + portraitRowSpacing * 5 + 14.dp
-                val maxControlsHeight = (bodyMaxHeight - minPortraitListHeight - 54.dp)
-                    .coerceAtLeast(160.dp)
+                val minPortraitListHeight = portraitRowHeight * 6 + portraitRowSpacing * 5 + 12.dp
+                val maxControlsHeight = (bodyMaxHeight - minPortraitListHeight - 96.dp)
+                    .coerceAtLeast(132.dp)
                 Column(
                     modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     AudioSheetAlerts(state = state)
                     SourcesToolbarRow(
@@ -434,7 +435,7 @@ private fun ExternalAudioTopHeaderBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = if (compact) 34.dp else 40.dp),
+                .heightIn(min = if (compact) 30.dp else 40.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -548,12 +549,12 @@ private fun ExternalAudioTopHeaderBar(
         // Portrait / narrow fallback: Keep title + close on row 1 and both sync rectangles spacious on row 2
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 34.dp),
+                    .heightIn(min = 30.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -610,7 +611,7 @@ private fun ExternalAudioTopHeaderBar(
                     }
                 }
                 HeaderCloseButton(
-                    compact = compact,
+                    compact = true,
                     focusRequester = closeButtonFocus,
                     focusNavigationModifier = Modifier.focusProperties {
                         down = syncAddonsFocus
@@ -670,7 +671,7 @@ private fun HeaderCloseButton(
     val colors = AppTheme.colors
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
-    val sizeDp = if (compact) 34.dp else 38.dp
+    val sizeDp = if (compact) 30.dp else 38.dp
     Box(
         modifier = Modifier
             .size(sizeDp)
@@ -1614,6 +1615,7 @@ private fun StatusBanner(
             .clip(RoundedCornerShape(8.dp))
             .background(accent.copy(alpha = 0.14f))
             .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+            .semantics(mergeDescendants = true) {}
             .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -1661,7 +1663,6 @@ private fun FilterPillButton(
             .background(bg)
             .border(if (isFocused) 2.dp else 1.dp, border, RoundedCornerShape(15.dp))
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
-            .focusable(interactionSource = interactionSource)
             .padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -1778,7 +1779,7 @@ private fun AudioSourceSyncButton(
 
     Row(
         modifier = modifier
-            .height(if (compact) 34.dp else 40.dp)
+            .height(if (compact) 30.dp else 40.dp)
             .graphicsLayer {
                 scaleX = focusScale
                 scaleY = focusScale

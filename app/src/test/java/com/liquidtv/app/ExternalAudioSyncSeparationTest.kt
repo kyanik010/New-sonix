@@ -586,6 +586,7 @@ class ExternalAudioSyncSeparationTest {
     fun `09 rapid duplicate calls per operation are ignored while opposite operation runs concurrently`() = runBlocking {
         val addonGate = CompletableDeferred<AddonAudioCatalogOutcome>()
         val m3uGate = CompletableDeferred<ExternalAudioCatalogResult>()
+        val gateEnabled = AtomicBoolean(false)
         val addonCalls = AtomicInteger(0)
         val m3uCalls = AtomicInteger(0)
 
@@ -610,8 +611,18 @@ class ExternalAudioSyncSeparationTest {
                 lastSyncedAtMs = 1_764_000_000_000L,
             ),
             onLoad = {
-                addonCalls.incrementAndGet()
-                addonGate.await()
+                if (!gateEnabled.get()) {
+                    AddonAudioCatalogOutcome(
+                        addonInstalled = true,
+                        addonEnabled = true,
+                        addonName = "SONIX ADDONS",
+                        channels = listOf(sampleAddonChannel("1")),
+                        lastSyncedAtMs = 1_764_000_000_000L,
+                    )
+                } else {
+                    addonCalls.incrementAndGet()
+                    addonGate.await()
+                }
             },
         )
 
@@ -620,6 +631,7 @@ class ExternalAudioSyncSeparationTest {
         try {
             addonCalls.set(0)
             m3uCalls.set(0)
+            gateEnabled.set(true)
 
             // Trigger Audio Addons sync twice rapidly -> only 1 runs
             vm.syncAddonAudioCatalog(forceRefresh = true)

@@ -2241,11 +2241,12 @@ class PlayerViewModel @Inject constructor(
         if (activeTab == AudioBrandFilter.AUDIO_ADDONS) {
             if (currentExt.addonAudioEnabled &&
                 currentExt.addonChannels.isEmpty() &&
-                !currentExt.isLoadingAddonCatalog
+                !currentExt.isLoadingAddonCatalog &&
+                currentExt.addonSyncStage == ExternalAudioSyncStage.IDLE
             ) {
                 syncAddonAudioCatalog(forceRefresh = false)
             }
-            // Passively load saved M3U cache from disk without triggering M3U network sync.
+            // Passively load saved M3U cache from disk; only auto-sync M3U on first-ever empty open when addons produced no channels.
             if (currentExt.channels.isEmpty()) {
                 viewModelScope.launch {
                     val diskCached = externalAudioCatalogRepository.preload()
@@ -2266,10 +2267,9 @@ class PlayerViewModel @Inject constructor(
                                 ),
                             )
                         }
-                    } else if (!_state.value.externalAudio.addonAudioEnabled &&
+                    } else if (_state.value.externalAudio.addonChannels.isEmpty() &&
                         _state.value.externalAudio.channels.isEmpty()
                     ) {
-                        // First-time open on M3U-only device (Audio Addons disabled/unavailable): initial M3U sync.
                         syncExternalAudioCatalog(forceRefresh = false)
                     }
                 }

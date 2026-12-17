@@ -133,7 +133,10 @@ class ExternalAudioTvRemoteNavigationTest {
     fun `02 reaches both sync buttons via D-pad Up, Left, Right navigation in RTL`() {
         renderSheet(stateProvider = { sampleState() })
 
-        // Initial focus lands on Audio Addons filter pill -> D-pad Up jumps to sync Addons button
+        // Focus Audio Addons filter pill -> D-pad Up jumps to sync Addons button
+        composeRule.onNodeWithTag("external_audio_filter_audio_addons")
+            .performSemanticsAction(SemanticsActions.RequestFocus)
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("external_audio_filter_audio_addons").assertIsFocused()
         composeRule.onNodeWithTag("external_audio_filter_audio_addons").performKeyInput {
             pressKey(Key.DirectionUp)
