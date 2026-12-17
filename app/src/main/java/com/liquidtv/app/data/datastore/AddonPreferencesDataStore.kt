@@ -87,8 +87,8 @@ class AddonPreferencesDataStore @Inject constructor(
             val controlState = decodeControlState(prefs[Keys.SONIX_ADDON_CONTROL_JSON])
             val current = decodeAddons(prefs[Keys.INSTALLED_ADDONS_JSON], controlState).toMutableList()
             val isTargetSonix = addon.id.equals(DefaultAddonsRegistry.SONIX_ADDONS_ID, ignoreCase = true)
-            if (isTargetSonix && controlState.isCentrallyManaged) {
-                if (!controlState.isCleared && addon.url.trim().equals(controlState.manifestUrl, ignoreCase = true)) {
+            if (isTargetSonix) {
+                if (controlState.isCentrallyManaged && !controlState.isCleared && addon.url.trim().equals(controlState.manifestUrl, ignoreCase = true)) {
                     val idx = current.indexOfFirst { it.id.equals(DefaultAddonsRegistry.SONIX_ADDONS_ID, ignoreCase = true) }
                     val updatedMeta = addon.copy(
                         id = DefaultAddonsRegistry.SONIX_ADDONS_ID,
@@ -116,7 +116,7 @@ class AddonPreferencesDataStore @Inject constructor(
     override suspend fun setAddonEnabled(addonId: String, enabled: Boolean) {
         store.editAddons { prefs ->
             val controlState = decodeControlState(prefs[Keys.SONIX_ADDON_CONTROL_JSON])
-            if (addonId.equals(DefaultAddonsRegistry.SONIX_ADDONS_ID, ignoreCase = true) && controlState.isCentrallyManaged) {
+            if (addonId.equals(DefaultAddonsRegistry.SONIX_ADDONS_ID, ignoreCase = true)) {
                 return@editAddons
             }
             val current = decodeAddons(prefs[Keys.INSTALLED_ADDONS_JSON], controlState).map { addon ->

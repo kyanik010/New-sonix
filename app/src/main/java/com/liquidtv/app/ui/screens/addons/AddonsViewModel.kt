@@ -38,8 +38,7 @@ data class AddonsUiState(
     val pendingConfigureUrl: String? = null,
 ) {
     fun isCentrallyManaged(addon: StremioAddon): Boolean =
-        addon.id.equals(DefaultAddonsRegistry.SONIX_ADDONS_ID, ignoreCase = true) &&
-            sonixControlState.isCentrallyManaged
+        addon.id.equals(DefaultAddonsRegistry.SONIX_ADDONS_ID, ignoreCase = true)
 
     fun isInstalled(addon: StremioAddon): Boolean =
         installedAddons.any {

@@ -114,11 +114,11 @@ class AddonsSystemTest {
         assertNotNull(sonix)
         assertEquals("SONIX ADDONS", sonix!!.name)
         assertEquals("5.1.0", sonix.version)
-        assertEquals("https://sonix-addons-docker.baby-beamup.club/manifest.json", sonix.url)
+        assertEquals("", sonix.url)
         assertEquals(listOf("tv"), sonix.types)
         assertEquals(listOf("catalog", "meta", "stream"), sonix.resources)
         assertFalse(sonix.configurationRequired)
-        assertTrue(sonix.enabled)
+        assertFalse(sonix.enabled)
         assertFalse(defaults.any { it.id.equals("sonix.audio", true) || it.name.contains("SONIX AUDIO", true) })
 
         val legacyList = listOf(
@@ -134,9 +134,9 @@ class AddonsSystemTest {
         assertFalse(cleaned.any { it.id == "sonix.audio" || it.name == "SONIX AUDIO" })
         assertEquals(4, cleaned.size)
         assertFalse(cleaned.first { it.id == "com.linvo.cinemeta" }.enabled)
-        assertTrue(cleaned.any { it.id == "org.stremio.vavoo.clean" && it.enabled })
+        assertTrue(cleaned.any { it.id == "org.stremio.vavoo.clean" && !it.enabled && it.url.isBlank() })
 
-        // Existing user who already installed/configured SONIX ADDONS keeps enabled=false, custom URL, catalogs, and no duplicates
+        // Local/legacy SONIX URLs must not survive without a central control revision.
         val preInstalledSonix = sonix.copy(
             url = "https://custom.example/cfg/manifest.json",
             enabled = false,
@@ -150,8 +150,8 @@ class AddonsSystemTest {
         assertEquals(1, migratedExisting.count { it.id == "org.stremio.vavoo.clean" })
         val preserved = migratedExisting.first { it.id == "org.stremio.vavoo.clean" }
         assertFalse(preserved.enabled)
-        assertEquals("https://custom.example/cfg/manifest.json", preserved.url)
-        assertEquals(1, preserved.catalogs.size)
+        assertEquals("", preserved.url)
+        assertTrue(preserved.catalogs.isEmpty())
 
         // Audio Addons policy & candidate lookup allow SONIX ADDONS while still rejecting other default addons
         assertTrue(AddonAudioSourcePolicy.isAudioAddon(sonix))
@@ -162,7 +162,7 @@ class AddonsSystemTest {
             InMemoryAddonPreferencesRepository(defaults),
             StremioAddonClient(OkHttpClient(), context),
         )
-        assertEquals("org.stremio.vavoo.clean", audioRepo.findCandidateAddon(defaults)?.id)
+        assertTrue(audioRepo.findCandidateAddon(defaults) == null)
     }
 
     @Test
@@ -170,13 +170,22 @@ class AddonsSystemTest {
         val store = AddonPreferencesDataStore(context)
         val initial = store.getInstalledAddonsOnce()
         assertEquals(4, initial.size)
-        assertTrue(initial.any { it.id == "org.stremio.vavoo.clean" && it.enabled })
+        assertTrue(initial.any { it.id == "org.stremio.vavoo.clean" && !it.enabled && it.url.isBlank() })
 
-        // Toggling SONIX ADDONS enabled/disabled persists properly
-        store.setAddonEnabled("org.stremio.vavoo.clean", false)
-        assertFalse(store.getInstalledAddonsOnce().first { it.id == "org.stremio.vavoo.clean" }.enabled)
+        // SONIX ADDONS cannot be enabled locally or assigned a local URL without central approval.
         store.setAddonEnabled("org.stremio.vavoo.clean", true)
-        assertTrue(store.getInstalledAddonsOnce().first { it.id == "org.stremio.vavoo.clean" }.enabled)
+        val sonixAfterLocalToggle = store.getInstalledAddonsOnce().first { it.id == "org.stremio.vavoo.clean" }
+        assertFalse(sonixAfterLocalToggle.enabled)
+        assertEquals("", sonixAfterLocalToggle.url)
+        store.upsertAddon(
+            DefaultAddonsRegistry.defaultAddons.first { it.id == DefaultAddonsRegistry.SONIX_ADDONS_ID }.copy(
+                url = "https://legacy.example/manifest.json",
+                enabled = true,
+            ),
+        )
+        val sonixAfterManualUpsert = store.getInstalledAddonsOnce().first { it.id == DefaultAddonsRegistry.SONIX_ADDONS_ID }
+        assertFalse(sonixAfterManualUpsert.enabled)
+        assertEquals("", sonixAfterManualUpsert.url)
 
         // Attempt to upsert legacy sonix.audio must be silently ignored
         store.upsertAddon(

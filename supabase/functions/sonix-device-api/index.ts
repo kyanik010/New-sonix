@@ -210,6 +210,43 @@ Deno.serve(async (req: Request) => {
       Date.now(),
     );
 
+    // The control-center row is the sole source of truth for SONIX ADDONS.
+    // Read it during sync so clients never reuse a legacy/default Manifest URL.
+    let sonixAddons: {
+      manifest_url: string | null;
+      is_enabled: boolean;
+      is_cleared: boolean;
+      channel_order: string[];
+      revision: number;
+      updated_at: string | null;
+    } | null = null;
+    if (action === "sync" || action === "device.register") {
+      const { data: addonSettings, error: addonSettingsError } = await db
+        .from("sonix_addon_settings")
+        .select("manifest_url,is_enabled,is_cleared,channel_order,revision,updated_at")
+        .eq("id", "sonix_addons")
+        .maybeSingle();
+
+      if (addonSettingsError) {
+        return fail("sonix_addons_fetch_failed", 500, addonSettingsError.message);
+      }
+      if (!addonSettings) {
+        return fail("sonix_addons_config_missing", 500);
+      }
+
+      const isCleared = Boolean(addonSettings.is_cleared);
+      sonixAddons = {
+        manifest_url: isCleared ? null : (addonSettings.manifest_url ? String(addonSettings.manifest_url) : null),
+        is_enabled: !isCleared && Boolean(addonSettings.is_enabled),
+        is_cleared: isCleared,
+        channel_order: Array.isArray(addonSettings.channel_order)
+          ? addonSettings.channel_order.map(String)
+          : [],
+        revision: Number(addonSettings.revision ?? 0),
+        updated_at: addonSettings.updated_at ? String(addonSettings.updated_at) : null,
+      };
+    }
+
     if (device.status !== "active") {
       if (action === "sync" || action === "device.register") {
         return reply({
@@ -223,6 +260,7 @@ Deno.serve(async (req: Request) => {
           ...(issuedToken ? { device_token: issuedToken } : {}),
           subscription: access.subscription,
           settings,
+          sonix_addons: sonixAddons,
           servers: [],
           messages: [],
           themes: [],
@@ -315,6 +353,7 @@ Deno.serve(async (req: Request) => {
           ...(issuedToken ? { device_token: issuedToken } : {}),
           subscription: access.subscription,
           settings,
+          sonix_addons: sonixAddons,
           servers: [],
           messages: pendingMessages,
           themes: [],
@@ -494,6 +533,7 @@ Deno.serve(async (req: Request) => {
       ...(issuedToken ? { device_token: issuedToken } : {}),
       subscription: access.subscription,
       settings,
+      sonix_addons: sonixAddons,
       servers: assignedServers,
       messages: pendingMessages,
       audio_source: {

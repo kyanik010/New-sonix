@@ -389,10 +389,10 @@ object DefaultAddonsRegistry {
             name = "SONIX ADDONS",
             version = "5.1.0",
             description = "إضافة قنوات البث المباشر والصوت الخارجي",
-            url = "https://sonix-addons-docker.baby-beamup.club/manifest.json",
+            url = "",
             types = listOf("tv"),
             resources = listOf("catalog", "meta", "stream"),
-            enabled = true,
+            enabled = false,
             source = AddonSource.DEFAULT,
             configurationRequired = false,
         ),
@@ -473,11 +473,17 @@ object DefaultAddonsRegistry {
             } else {
                 val existing = filtered[idx]
                 if (seed.id == SONIX_ADDONS_ID) {
+                    // Without a central revision, never resurrect a legacy/local Manifest URL.
                     filtered[idx] = existing.copy(
                         id = seed.id,
                         name = existing.name.ifBlank { seed.name },
                         version = existing.version.ifBlank { seed.version },
-                        url = existing.url.ifBlank { seed.url },
+                        url = "",
+                        enabled = false,
+                        source = AddonSource.DEFAULT,
+                        configurationRequired = false,
+                        configureUrl = "",
+                        catalogs = emptyList(),
                         types = existing.types.ifEmpty { seed.types },
                         resources = existing.resources.ifEmpty { seed.resources },
                     )

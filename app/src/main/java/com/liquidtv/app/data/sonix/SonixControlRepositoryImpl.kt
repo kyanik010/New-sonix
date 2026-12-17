@@ -121,7 +121,8 @@ class SonixControlRepositoryImpl private constructor(
         val now = System.currentTimeMillis()
         if (now - lastForegroundTriggerMs < FOREGROUND_DEBOUNCE_MS) return
         lastForegroundTriggerMs = now
-        syncNow(force = false)
+        val result = syncNow(force = true)
+        if (result.isFailure) lastForegroundTriggerMs = 0L
     }
 
     override suspend fun syncNow(force: Boolean): Result<SonixSyncState> = syncMutex.withLock {
