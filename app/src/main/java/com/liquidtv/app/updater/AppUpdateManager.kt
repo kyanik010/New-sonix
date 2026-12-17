@@ -131,7 +131,7 @@ class AppUpdateManager @Inject constructor(
                 val rawTag = json.optString("tag_name", "").trim()
                 val versionName = rawTag.removePrefix("v").removePrefix("V").trim()
                 val releaseTitle = json.optString("name", "Version $versionName")
-                val releaseNotes = json.optString("body", "")
+                val releaseNotes = sanitizeReleaseNotes(json.optString("body", ""))
                 val publishedAt = if (json.has("published_at")) json.optString("published_at") else null
 
                 val assets: JSONArray = json.optJSONArray("assets") ?: JSONArray()
@@ -171,6 +171,20 @@ class AppUpdateManager @Inject constructor(
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    /** Remove GitHub-generated changelog links and repository URLs from user-facing update notes. */
+    private fun sanitizeReleaseNotes(notes: String): String {
+        val changelogStart = Regex("(?im)^\\s*\\*{0,2}Full Changelog\\*{0,2}").find(notes)?.range?.first
+        val visibleNotes = if (changelogStart != null) notes.substring(0, changelogStart) else notes
+        return visibleNotes.lineSequence()
+            .filterNot { line ->
+                line.contains("github.com", ignoreCase = true) ||
+                    line.contains("compare/", ignoreCase = true) ||
+                    Regex("https?://\\S+", RegexOption.IGNORE_CASE).containsMatchIn(line)
+            }
+            .joinToString("\\n")
+            .trim()
     }
 
     private fun checkRawVersionJson(repo: String): Result<AppUpdateInfo?> {
