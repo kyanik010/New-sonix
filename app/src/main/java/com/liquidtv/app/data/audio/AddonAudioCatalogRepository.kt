@@ -92,6 +92,19 @@ class DefaultAddonAudioCatalogRepository(
         credentialCrypto = credentialCrypto,
     )
 
+    // Preserve the test/diagnostic constructor that accepts an injectable clock.
+    constructor(
+        addonPreferencesRepository: AddonPreferencesRepository,
+        stremioAddonClient: StremioAddonClient,
+        addonStreamProbe: AddonStreamProbe,
+        clockMs: () -> Long,
+    ) : this(
+        addonPreferencesRepository = addonPreferencesRepository,
+        stremioAddonClient = stremioAddonClient,
+        addonStreamProbe = addonStreamProbe,
+        clockMs = clockMs,
+    )
+
     constructor(
         addonPreferencesRepository: AddonPreferencesRepository,
         stremioAddonClient: StremioAddonClient,
