@@ -59,6 +59,7 @@ class LoginViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(LoginUiState())
     val uiState: StateFlow<LoginUiState> = _uiState.asStateFlow()
 
+    @Volatile
     private var connectJob: Job? = null
 
     init {
@@ -360,6 +361,7 @@ class LoginViewModel @Inject constructor(
         }
 
         connectJob = viewModelScope.launch {
+            val currentJob = coroutineContext[Job]
             _uiState.update {
                 it.copy(
                     isConnecting = true,
@@ -412,6 +414,7 @@ class LoginViewModel @Inject constructor(
                 }
 
                 result.onSuccess {
+                    if (connectJob === currentJob) connectJob = null
                     _uiState.update {
                         it.copy(
                             isConnecting = false,
@@ -423,6 +426,7 @@ class LoginViewModel @Inject constructor(
                     }
                 }.onFailure { throwable ->
                     if (throwable is CancellationException) throw throwable
+                    if (connectJob === currentJob) connectJob = null
                     _uiState.update {
                         it.copy(
                             isConnecting = false,
@@ -434,6 +438,7 @@ class LoginViewModel @Inject constructor(
                     }
                 }
             } catch (ce: CancellationException) {
+                if (connectJob === currentJob) connectJob = null
                 _uiState.update {
                     it.copy(
                         isConnecting = false,
@@ -442,6 +447,8 @@ class LoginViewModel @Inject constructor(
                     )
                 }
                 throw ce
+            } finally {
+                if (connectJob === currentJob) connectJob = null
             }
         }
     }
