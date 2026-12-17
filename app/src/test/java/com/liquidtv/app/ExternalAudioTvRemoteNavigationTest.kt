@@ -12,6 +12,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -379,7 +381,11 @@ class ExternalAudioTvRemoteNavigationTest {
 
         // Footer status badge on Audio Addons tab shows Audio Addons success and NEVER leaks M3U HTTP 512
         composeRule.onNodeWithTag("external_audio_sync_status_bar").assertIsDisplayed()
-        composeRule.onNodeWithTag("external_audio_sync_status_bar").assert(hasText("تمت مزامنة Audio Addons بنجاح", substring = true))
+        composeRule.onNode(
+            hasText("تمت مزامنة Audio Addons بنجاح", substring = true) and
+                hasAnyAncestor(hasTestTag("external_audio_sync_status_bar")),
+            useUnmergedTree = true,
+        ).assertIsDisplayed()
         composeRule.onAllNodesWithText("512", substring = true).assertCountEquals(1)
     }
 }
