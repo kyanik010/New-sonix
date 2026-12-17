@@ -183,7 +183,7 @@ class AppUpdateManager @Inject constructor(
                     line.contains("compare/", ignoreCase = true) ||
                     Regex("https?://\\S+", RegexOption.IGNORE_CASE).containsMatchIn(line)
             }
-            .joinToString("\\n")
+            .joinToString("\n")
             .trim()
     }
 
