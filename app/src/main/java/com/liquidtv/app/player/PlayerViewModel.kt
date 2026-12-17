@@ -769,10 +769,10 @@ class PlayerViewModel @Inject constructor(
                     detachExternalAudio()
                 }
                 if (urlChanged || orderChanged) {
-                    lastObservedAddonManifestUrl = addon.url
-                    lastObservedAddonChannelOrder = controlState.channelOrder
                     addonAudioCatalogRepository.clearCache()
                 }
+                lastObservedAddonManifestUrl = addon.url
+                lastObservedAddonChannelOrder = controlState.channelOrder
                 _state.update { current ->
                     current.copy(
                         externalAudio = current.externalAudio.copy(
