@@ -12,6 +12,7 @@ import com.liquidtv.app.data.audio.NoOpAddonStreamProbe
 import com.liquidtv.app.data.audio.OkHttpAddonStreamProbe
 import com.liquidtv.app.data.remote.StremioAddonClient
 import com.liquidtv.app.data.remote.StremioStreamItem
+import com.liquidtv.app.data.security.CredentialCrypto
 import com.liquidtv.app.domain.model.AddonSource
 import com.liquidtv.app.domain.model.AudioChannelBrand
 import com.liquidtv.app.domain.model.ExternalAudioChannel
@@ -47,6 +48,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import java.io.File
+import java.util.Base64
 import java.util.Collections
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -95,6 +98,77 @@ class AddonAudioSourcePolicyAndFilteringTest {
         addonId = "org.stremio.vavoo.clean",
         addonItemId = "vavoo_BEIN%20SPORTS%201%20HD|group:ar",
     )
+
+    @Test
+    fun `addon catalog is encrypted on disk and restored by a fresh repository instance`() = runTest {
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val cacheFile = File(context.filesDir, "sonix_addon_audio_catalog_v1.enc")
+        cacheFile.delete()
+        val catalogRequests = AtomicInteger(0)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                return when (request.path) {
+                    "/manifest.json" -> MockResponse().setResponseCode(200).setBody(
+                        """
+                        {
+                          "id":"org.stremio.vavoo.clean",
+                          "name":"SONIX ADDONS",
+                          "version":"5.1.0",
+                          "types":["tv"],
+                          "resources":["catalog","meta","stream"],
+                          "catalogs":[{"type":"tv","id":"vavoo_tv_ar","name":"Arabia"}]
+                        }
+                        """.trimIndent(),
+                    )
+                    "/catalog/tv/vavoo_tv_ar.json" -> {
+                        catalogRequests.incrementAndGet()
+                        MockResponse().setResponseCode(200).setBody(
+                            """{"metas":[{"id":"vavoo_BEIN%20SPORTS%201|group:ar","type":"tv","name":"BEIN SPORTS 1 HD","genres":["Sport"]}]}""",
+                        )
+                    }
+                    else -> MockResponse().setResponseCode(503)
+                }
+            }
+        }
+
+        val crypto = object : CredentialCrypto {
+            override fun encrypt(plaintext: String): String =
+                "test:" + Base64.getEncoder().encodeToString(plaintext.toByteArray(Charsets.UTF_8))
+
+            override fun decrypt(ciphertext: String): String =
+                String(Base64.getDecoder().decode(ciphertext.removePrefix("test:")), Charsets.UTF_8)
+        }
+        val addonRepo = InMemoryAddonPreferencesRepository(listOf(audioAddon(baseUrl)))
+        val client = StremioAddonClient(OkHttpClient(), context)
+        val firstRepo = DefaultAddonAudioCatalogRepository(
+            addonPreferencesRepository = addonRepo,
+            stremioAddonClient = client,
+            addonStreamProbe = NoOpAddonStreamProbe,
+            clockMs = { 1_000L },
+            context = context,
+            credentialCrypto = crypto,
+        )
+
+        val fresh = firstRepo.loadCatalog(forceRefresh = true)
+        assertEquals(1, fresh.channels.size)
+        assertTrue(cacheFile.isFile)
+        assertFalse(cacheFile.readText().contains("BEIN SPORTS 1 HD"))
+        assertEquals(1, catalogRequests.get())
+
+        // Simulate a process restart: the second repository has no in-memory cache.
+        val restartedRepo = DefaultAddonAudioCatalogRepository(
+            addonPreferencesRepository = addonRepo,
+            stremioAddonClient = client,
+            addonStreamProbe = NoOpAddonStreamProbe,
+            clockMs = { 2_000L },
+            context = context,
+            credentialCrypto = crypto,
+        )
+        val restored = restartedRepo.loadCatalog(forceRefresh = false)
+        assertTrue(restored.fromCache)
+        assertEquals(listOf("BEIN SPORTS 1 HD"), restored.channels.map { it.name })
+        assertEquals(1, catalogRequests.get())
+    }
 
     // Case 1: Clean-only streams -> accepted (ActiveSourceLabel = Clean)
     @Test
