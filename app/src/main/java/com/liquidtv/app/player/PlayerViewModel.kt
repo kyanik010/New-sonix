@@ -2248,26 +2248,38 @@ class PlayerViewModel @Inject constructor(
             )
         }
 
-        // Audio Addons is an independent Stremio source. Never request the legacy
-        // device_audio_sources endpoint while the centrally managed addon is enabled.
-        // Its catalog is loaded from the encrypted local cache first, then refreshed
-        // from the addon only when the cache is missing or stale.
-        if (_state.value.externalAudio.addonAudioEnabled) {
-            if (_state.value.externalAudio.addonChannels.isEmpty() &&
-                !_state.value.externalAudio.isLoadingAddonCatalog
-            ) {
-                syncAddonAudioCatalog(forceRefresh = false)
-            }
-            return
-        }
-
-        // Local catalog is decoupled from panel network sync:
-        // if channels already exist locally, display them immediately without triggering network I/O.
-        if (_state.value.externalAudio.channels.isNotEmpty()) {
-            return
-        }
-
         viewModelScope.launch {
+            // Read the source of truth before deciding which catalog endpoint to call.
+            // This avoids racing the installed-addon observer on the first sheet open.
+            val control = addonPreferencesRepository.getSonixAddonControlStateOnce().normalized()
+            val installed = addonPreferencesRepository.getInstalledAddonsOnce()
+            val addon = addonAudioCatalogRepository.findCandidateAddon(installed)
+            val addonIsActive = addon?.enabled == true &&
+                !(control.isCentrallyManaged && control.isCleared)
+
+            if (addonIsActive) {
+                _state.update { current ->
+                    current.copy(
+                        externalAudio = current.externalAudio.copy(
+                            addonAudioInstalled = true,
+                            addonAudioEnabled = true,
+                            activeAddonName = addon?.name ?: current.externalAudio.activeAddonName,
+                            addonAudioError = null,
+                            catalogError = null,
+                            catalogWarning = null,
+                        ),
+                    )
+                }
+                if (_state.value.externalAudio.addonChannels.isEmpty() &&
+                    !_state.value.externalAudio.isLoadingAddonCatalog
+                ) {
+                    syncAddonAudioCatalog(forceRefresh = false)
+                }
+                return@launch
+            }
+
+            if (_state.value.externalAudio.channels.isNotEmpty()) return@launch
+
             val diskCached = externalAudioCatalogRepository.preload()
             if (diskCached.channels.isNotEmpty()) {
                 _state.update { current ->
@@ -2286,10 +2298,7 @@ class PlayerViewModel @Inject constructor(
                         ),
                     )
                 }
-            } else if (_state.value.externalAudio.channels.isEmpty() && !_state.value.externalAudio.addonAudioEnabled) {
-                // First-time open with no saved local cache yet: perform initial sync automatically.
-                syncExternalAudioCatalog(forceRefresh = false)
-            } else if (_state.value.externalAudio.channels.isEmpty()) {
+            } else {
                 syncExternalAudioCatalog(forceRefresh = false)
             }
         }
