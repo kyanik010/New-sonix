@@ -38,6 +38,7 @@ import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
+import java.io.FileOutputStream
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -89,6 +90,17 @@ class DefaultAddonAudioCatalogRepository(
         clockMs = { System.currentTimeMillis() },
         context = context,
         credentialCrypto = credentialCrypto,
+    )
+
+    constructor(
+        addonPreferencesRepository: AddonPreferencesRepository,
+        stremioAddonClient: StremioAddonClient,
+        addonStreamProbe: AddonStreamProbe,
+    ) : this(
+        addonPreferencesRepository = addonPreferencesRepository,
+        stremioAddonClient = stremioAddonClient,
+        addonStreamProbe = addonStreamProbe,
+        clockMs = { System.currentTimeMillis() },
     )
 
     constructor(
@@ -589,14 +601,16 @@ class DefaultAddonAudioCatalogRepository(
         withContext(Dispatchers.IO) {
             val encrypted = crypto.encrypt(cacheJson.encodeToString(payload))
             val temp = File(file.parentFile, file.name + ".tmp")
-            temp.writeText(encrypted, Charsets.UTF_8)
-            if (file.exists() && !file.delete()) {
+            try {
+                FileOutputStream(temp).use { output ->
+                    output.write(encrypted.toByteArray(Charsets.UTF_8))
+                    output.flush()
+                    output.fd.sync()
+                }
+                android.system.Os.rename(temp.absolutePath, file.absolutePath)
+            } catch (error: Exception) {
                 temp.delete()
-                throw IllegalStateException("تعذّر استبدال نسخة الصوتيات المحلية")
-            }
-            if (!temp.renameTo(file)) {
-                temp.delete()
-                throw IllegalStateException("تعذّر حفظ نسخة الصوتيات محلياً")
+                throw IllegalStateException("تعذّر حفظ نسخة الصوتيات محلياً", error)
             }
         }
     }
