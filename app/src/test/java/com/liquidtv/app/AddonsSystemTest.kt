@@ -563,7 +563,21 @@ class InMemoryAddonPreferencesRepository(
     initialAddons: List<StremioAddon> = DefaultAddonsRegistry.defaultAddons,
     initialStyle: SubtitleStyleSettings = SubtitleStyleSettings(),
     initialLang: String = "ar",
-    initialControlState: SonixAddonControlState = SonixAddonControlState(),
+    initialControlState: SonixAddonControlState = initialAddons
+        .firstOrNull { it.id.equals(DefaultAddonsRegistry.SONIX_ADDONS_ID, ignoreCase = true) && it.url.isNotBlank() }
+        ?.let {
+            SonixAddonControlState(
+                manifestUrl = it.url,
+                isEnabled = it.enabled,
+                revision = 1L,
+            )
+        }
+        ?: SonixAddonControlState(
+            manifestUrl = "",
+            isEnabled = false,
+            isCleared = true,
+            revision = 1L,
+        ),
 ) : AddonPreferencesRepository {
     private val _controlState = MutableStateFlow(initialControlState.normalized())
     private val _addons = MutableStateFlow(

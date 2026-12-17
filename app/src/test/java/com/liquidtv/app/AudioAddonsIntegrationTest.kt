@@ -33,6 +33,7 @@ import com.liquidtv.app.domain.model.ExternalAudioStatus
 import com.liquidtv.app.domain.model.ExternalAudioStreamCandidate
 import com.liquidtv.app.domain.model.MediaType
 import com.liquidtv.app.domain.model.StremioAddon
+import com.liquidtv.app.domain.model.SonixAddonControlState
 import com.liquidtv.app.player.AudioFailureCategory
 import com.liquidtv.app.player.ExternalAudioController
 import com.liquidtv.app.player.ExternalAudioEngineState
@@ -503,7 +504,13 @@ class AudioAddonsIntegrationTest {
         assertEquals(0.0f, primaryVolume, 0.001f)
 
         // Disable SONIX ADDONS -> automatically detaches, unmutes primary, hides addon channels
-        addonPrefs.setAddonEnabled("org.stremio.vavoo.clean", false)
+        addonPrefs.applySonixAddonControl(
+            SonixAddonControlState(
+                manifestUrl = "$baseUrl/manifest.json",
+                isEnabled = false,
+                revision = 2L,
+            ),
+        )
         kotlinx.coroutines.delay(50L)
         assertTrue(detachCount >= 1)
         assertEquals(1.0f, primaryVolume, 0.001f)
@@ -511,7 +518,13 @@ class AudioAddonsIntegrationTest {
         assertFalse(vm.state.value.externalAudio.addonAudioEnabled)
 
         // Re-enable -> channels restore automatically when sheet is open
-        addonPrefs.setAddonEnabled("org.stremio.vavoo.clean", true)
+        addonPrefs.applySonixAddonControl(
+            SonixAddonControlState(
+                manifestUrl = "$baseUrl/manifest.json",
+                isEnabled = true,
+                revision = 3L,
+            ),
+        )
         val restoreDeadline = System.currentTimeMillis() + 5_000L
         while (vm.state.value.externalAudio.addonChannels.isEmpty() && System.currentTimeMillis() < restoreDeadline) {
             kotlinx.coroutines.delay(20L)
