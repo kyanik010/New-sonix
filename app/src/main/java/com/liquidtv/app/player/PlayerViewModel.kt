@@ -688,6 +688,7 @@ class PlayerViewModel @Inject constructor(
                     lastObservedAddonManifestUrl = null
                     lastObservedAddonChannelOrder = controlState.channelOrder
                     addonAudioCatalogJob?.cancel()
+                    addonAudioCatalogRepository.clearCache()
                     if (_state.value.externalAudio.activeChannel?.sourceType == ExternalAudioSourceType.ADDON) {
                         detachExternalAudio()
                     }
@@ -734,7 +735,6 @@ class PlayerViewModel @Inject constructor(
                     lastObservedAddonManifestUrl = addon.url
                     lastObservedAddonChannelOrder = controlState.channelOrder
                     addonAudioCatalogJob?.cancel()
-                    addonAudioCatalogRepository.clearCache()
                     val activeAddonPlaying = _state.value.externalAudio.activeChannel?.sourceType == ExternalAudioSourceType.ADDON
                     if (activeAddonPlaying) {
                         detachExternalAudio()
