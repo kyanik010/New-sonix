@@ -3,6 +3,7 @@ package com.liquidtv.app.ui.screens.livetv
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.liquidtv.app.data.security.SafeErrorHandler
 import com.liquidtv.app.domain.model.Category
 import com.liquidtv.app.domain.model.Channel
 import com.liquidtv.app.domain.model.ChannelEpgSummary
@@ -128,7 +129,9 @@ class LiveTVViewModel @Inject constructor(
             filter = catalog.filter,
             isLoading = playlistInfo.isLoading,
             viewMode = viewMode,
-            error = playlistInfo.errorForSection(SyncSection.LIVE),
+            error = playlistInfo.errorForSection(SyncSection.LIVE)?.let {
+                SafeErrorHandler.sanitizeUserMessage(it, "تعذّر تحميل القنوات")
+            },
         )
     }
 
@@ -155,11 +158,12 @@ class LiveTVViewModel @Inject constructor(
         }
         .catch { throwable ->
             if (throwable is CancellationException) throw throwable
+            SafeErrorHandler.logDiagnostic("LiveTVViewModel", "live_state_stream", throwable)
             emit(
                 LiveTVUiState(
                     filter = _filter.value,
                     isLoading = false,
-                    error = throwable.message ?: "تعذّر تحميل القنوات",
+                    error = SafeErrorHandler.toSafeMessage(throwable, "تعذّر تحميل القنوات"),
                 )
             )
         }

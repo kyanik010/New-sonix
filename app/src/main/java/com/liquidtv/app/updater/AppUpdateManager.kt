@@ -10,6 +10,7 @@ import android.provider.Settings
 import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
 import com.liquidtv.app.BuildConfig
+import com.liquidtv.app.data.security.SafeErrorHandler
 import com.liquidtv.app.domain.repository.SonixControlRepository
 import com.liquidtv.app.domain.repository.UserPreferencesRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -106,7 +107,8 @@ class AppUpdateManager @Inject constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Result.failure(e)
+            SafeErrorHandler.logDiagnostic("AppUpdateManager", "check_for_update", e)
+            Result.failure(SafeErrorHandler.toSafeException(e, "تعذّر التحقق من وجود تحديثات"))
         }
     }
 
@@ -169,7 +171,8 @@ class AppUpdateManager @Inject constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Result.failure(e)
+            SafeErrorHandler.logDiagnostic("AppUpdateManager", "check_github_release", e)
+            Result.failure(SafeErrorHandler.toSafeException(e, "تعذّر التحقق من توفر تحديثات جديدة حالياً"))
         }
     }
 
@@ -338,7 +341,8 @@ class AppUpdateManager @Inject constructor(
             throw e
         } catch (e: Exception) {
             tempFile.delete()
-            Result.failure(e)
+            SafeErrorHandler.logDiagnostic("AppUpdateManager", "download_update", e)
+            Result.failure(SafeErrorHandler.toSafeException(e, "فشل تحميل التحديث حالياً، يرجى المحاولة لاحقاً."))
         } finally {
             cancellationHandle.dispose()
             activeCall?.cancel()
@@ -439,7 +443,8 @@ class AppUpdateManager @Inject constructor(
             context.startActivity(installIntent)
             Result.success(Unit)
         } catch (e: Exception) {
-            Result.failure(e)
+            SafeErrorHandler.logDiagnostic("AppUpdateManager", "install_update", e)
+            Result.failure(SafeErrorHandler.toSafeException(e, "فشل تثبيت التحديث"))
         }
     }
 

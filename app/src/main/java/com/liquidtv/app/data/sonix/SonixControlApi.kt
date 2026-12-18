@@ -1,6 +1,7 @@
 package com.liquidtv.app.data.sonix
 
 import com.liquidtv.app.BuildConfig
+import com.liquidtv.app.data.security.SafeErrorHandler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -132,7 +133,7 @@ class HttpSonixControlApi(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            runCatching { android.util.Log.w("SonixControlApi", "API call failed", e) }
+            SafeErrorHandler.logDiagnostic("SonixControlApi", "panel_call", e)
             SonixApiResult.Failure("network_error")
         }
     }

@@ -39,6 +39,7 @@ import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import com.liquidtv.app.data.audio.AddonAudioSourcePolicy
 import com.liquidtv.app.data.audio.AudioHttpHeaderPolicy
 import com.liquidtv.app.data.audio.AudioNetworkSecurityValidator
+import com.liquidtv.app.data.security.SafeErrorHandler
 import com.liquidtv.app.di.NetworkModule
 import com.liquidtv.app.domain.model.ExternalAudioChannel
 import com.liquidtv.app.domain.model.ExternalAudioSourceType
@@ -214,7 +215,7 @@ class Media3ExternalAudioController internal constructor(
             try {
                 ensurePlayer()
             } catch (e: Exception) {
-                Log.e(TAG, "Failed to initialize external audio session", e)
+                SafeErrorHandler.logDiagnostic(TAG, "start_audio_session", e)
             }
         }
     }
@@ -529,7 +530,7 @@ class Media3ExternalAudioController internal constructor(
                 if (validationError != null) {
                     scheduleRetry(
                         activeGen = activeGen,
-                        message = validationError.message ?: "رابط مصدر الصوت غير صالح",
+                        message = SafeErrorHandler.toSafeMessage(validationError, "رابط مصدر الصوت غير صالح"),
                         isPermanent = true,
                         tryAlternateCandidate = true,
                         failureCategory = AudioFailureCategory.NETWORK_ERROR,
@@ -1064,10 +1065,10 @@ class Media3ExternalAudioController internal constructor(
             audioPlayer.playWhenReady = !pausedByPrimary
             scheduleWatchdog(activeGen)
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to prepare Media3 external audio source", e)
+            SafeErrorHandler.logDiagnostic(TAG, "prepare_external_audio", e)
             scheduleRetry(
                 activeGen = activeGen,
-                message = e.message ?: "تعذّر بدء مشغل الصوت الخارجي",
+                message = SafeErrorHandler.toSafeMessage(e, "تعذّر بدء مشغل الصوت الخارجي"),
                 isPermanent = false,
                 tryAlternateCandidate = true,
             )
@@ -1264,7 +1265,7 @@ class Media3ExternalAudioController internal constructor(
                 enabled = true
             }
         } catch (e: Throwable) {
-            Log.w(TAG, "LoudnessEnhancer unavailable on device: ${e.message}")
+            SafeErrorHandler.logDiagnostic(TAG, "loudness_enhancer", e)
             loudnessEnhancer = null
         }
     }
@@ -1435,8 +1436,9 @@ class Media3ExternalAudioController internal constructor(
                             return@runOnMain
                         }
                     }
-                    val finalErr = renewResult.exceptionOrNull()?.message
-                        ?: if (rawRenewed != null && renewed == null) AddonAudioSourcePolicy.NO_ALLOWED_SOURCES_ERROR_AR else message
+                    val finalErr = renewResult.exceptionOrNull()?.let { err ->
+                        SafeErrorHandler.toSafeMessage(err, message)
+                    } ?: if (rawRenewed != null && renewed == null) AddonAudioSourcePolicy.NO_ALLOWED_SOURCES_ERROR_AR else message
                     failPermanently(activeGen, finalErr, failureCategory)
                 }
             }
@@ -1585,7 +1587,7 @@ class Media3ExternalAudioController internal constructor(
             activePlayer.stop()
             activePlayer.clearMediaItems()
         } catch (e: Exception) {
-            Log.w(TAG, "Failed to stop current external audio source", e)
+            SafeErrorHandler.logDiagnostic(TAG, "stop_external_audio", e)
         }
     }
 
@@ -1597,7 +1599,7 @@ class Media3ExternalAudioController internal constructor(
             try {
                 old.release()
             } catch (e: Exception) {
-                Log.w(TAG, "Failed to release external audio player", e)
+                SafeErrorHandler.logDiagnostic(TAG, "release_external_audio", e)
             }
         }
         mediaSourceFactory = null

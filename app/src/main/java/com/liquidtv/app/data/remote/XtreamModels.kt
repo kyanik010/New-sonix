@@ -21,6 +21,30 @@ class XtreamParseException(
     cause: Throwable? = null,
 ) : IOException(message, cause)
 
+enum class XtreamAuthFailureReason {
+    INVALID_CREDENTIALS,
+    EXPIRED,
+    SUSPENDED,
+}
+
+class XtreamAuthException(
+    val reason: XtreamAuthFailureReason,
+    message: String,
+) : SecurityException(message)
+
+enum class XtreamNetworkFailureKind {
+    DNS,
+    TIMEOUT,
+    TLS,
+    CONNECT,
+}
+
+class XtreamNetworkException(
+    val kind: XtreamNetworkFailureKind,
+    val rootCauseType: String,
+    message: String,
+) : IOException(message)
+
 /**
  * Xtream Codes server & user info returned by `player_api.php`.
  * Uses defensive JSON parsing because real-world IPTV panels vary wildly

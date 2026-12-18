@@ -2,6 +2,7 @@ package com.liquidtv.app.ui.screens.series
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.liquidtv.app.data.security.SafeErrorHandler
 import com.liquidtv.app.domain.model.Category
 import com.liquidtv.app.domain.model.MediaType
 import com.liquidtv.app.domain.model.SeriesItem
@@ -71,16 +72,19 @@ class SeriesViewModel @Inject constructor(
                 totalCount = unlockedSeries.size,
                 favoritesCount = unlockedSeries.count { it.isFavorite },
                 isLoading = playlistInfo.isLoading,
-                error = playlistInfo.errorForSection(SyncSection.SERIES),
+                error = playlistInfo.errorForSection(SyncSection.SERIES)?.let {
+                    SafeErrorHandler.sanitizeUserMessage(it, "تعذّر تحميل المسلسلات")
+                },
             )
         }
         if (seriesList.size >= 200) withContext(Dispatchers.Default) { buildState() } else buildState()
     }.catch { throwable ->
         if (throwable is CancellationException) throw throwable
+        SafeErrorHandler.logDiagnostic("SeriesViewModel", "series_state_stream", throwable)
         emit(
             SeriesUiState(
                 isLoading = false,
-                error = throwable.message ?: "تعذّر تحميل المسلسلات",
+                error = SafeErrorHandler.toSafeMessage(throwable, "تعذّر تحميل المسلسلات"),
             )
         )
     }.stateIn(

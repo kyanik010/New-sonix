@@ -3,6 +3,7 @@ package com.liquidtv.app.ui.screens.addons
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.liquidtv.app.data.remote.StremioAddonClient
+import com.liquidtv.app.data.security.SafeErrorHandler
 import com.liquidtv.app.domain.model.AddonSource
 import com.liquidtv.app.domain.model.DefaultAddonsRegistry
 import com.liquidtv.app.domain.model.SonixAddonControlState
@@ -125,7 +126,8 @@ class AddonsViewModel @Inject constructor(
                         )
                     }
                 }
-                .onFailure {
+                .onFailure { err ->
+                    SafeErrorHandler.logDiagnostic("AddonsViewModel", "load_market", err)
                     _uiState.update {
                         it.copy(
                             isLoadingMarket = false,
@@ -178,10 +180,11 @@ class AddonsViewModel @Inject constructor(
                     )
                 }
             }.onFailure { err ->
+                SafeErrorHandler.logDiagnostic("AddonsViewModel", "install_from_market", err)
                 _uiState.update {
                     it.copy(
                         busyAddonId = null,
-                        errorMessage = err.message ?: "تعذر تثبيت الإضافة",
+                        errorMessage = SafeErrorHandler.toSafeMessage(err, "تعذر تثبيت الإضافة"),
                     )
                 }
             }
@@ -226,10 +229,11 @@ class AddonsViewModel @Inject constructor(
                     )
                 }
             }.onFailure { err ->
+                SafeErrorHandler.logDiagnostic("AddonsViewModel", "install_manual_manifest", err)
                 _uiState.update {
                     it.copy(
                         isInstallingManualUrl = false,
-                        errorMessage = err.message ?: "تعذر قراءة أو تثبيت رابط الإضافة",
+                        errorMessage = SafeErrorHandler.toSafeMessage(err, "تعذر قراءة أو تثبيت رابط الإضافة"),
                     )
                 }
             }
@@ -281,10 +285,11 @@ class AddonsViewModel @Inject constructor(
                     )
                 }
             }.onFailure { err ->
+                SafeErrorHandler.logDiagnostic("AddonsViewModel", "refresh_installed_addon", err)
                 _uiState.update {
                     it.copy(
                         busyAddonId = null,
-                        errorMessage = err.message ?: "تعذر تحديث بيانات الإضافة",
+                        errorMessage = SafeErrorHandler.toSafeMessage(err, "تعذر تحديث بيانات الإضافة"),
                     )
                 }
             }

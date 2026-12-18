@@ -9,6 +9,7 @@ import com.liquidtv.app.data.remote.StremioAddonClient
 import com.liquidtv.app.data.remote.StremioCatalogMeta
 import com.liquidtv.app.data.remote.StremioStreamItem
 import com.liquidtv.app.data.security.CredentialCrypto
+import com.liquidtv.app.data.security.SafeErrorHandler
 import com.liquidtv.app.domain.model.AudioChannelBrand
 import com.liquidtv.app.domain.model.DefaultAddonsRegistry
 import com.liquidtv.app.domain.model.ExternalAudioChannel
@@ -429,9 +430,13 @@ class DefaultAddonAudioCatalogRepository internal constructor(
             } catch (ce: CancellationException) {
                 throw ce
             } catch (e: Exception) {
+                SafeErrorHandler.logDiagnostic(TAG, "addon_audio_catalog", e)
                 val stale = ensureEntryLoadedFromDiskIfMissing(latestAddon.url, controlState.channelOrder)
                     ?.takeIf { it.manifestUrl.equals(latestAddon.url, ignoreCase = true) }
-                val message = e.message ?: "تعذّر جلب كتالوج الصوتيات من إضافة ${latestAddon.name}"
+                val message = SafeErrorHandler.toSafeMessage(
+                    e,
+                    "تعذّر جلب كتالوج الصوتيات من إضافة ${latestAddon.name}",
+                )
                 if (stale != null && stale.outcome.channels.isNotEmpty()) {
                     val reorderedChannels = AudioSourceClassifier.applyAddonChannelOrder(
                         stale.outcome.channels,
@@ -566,8 +571,12 @@ class DefaultAddonAudioCatalogRepository internal constructor(
         } catch (e: SocketTimeoutException) {
             Result.failure(IllegalStateException("انتهت مهلة الاتصال بخادم الإضافة أثناء جلب روابط الصوت.", e))
         } catch (e: Exception) {
+            SafeErrorHandler.logDiagnostic(TAG, "addon_audio_resolve", e)
             Result.failure(
-                IllegalStateException(e.message ?: "تعذّر جلب رابط الصوت لقناة ${channel.name} من الإضافة", e),
+                SafeErrorHandler.toSafeException(
+                    e,
+                    "تعذّر جلب رابط الصوت لقناة ${channel.name} من الإضافة",
+                ),
             )
         }
     }

@@ -2,6 +2,7 @@ package com.liquidtv.app.ui.screens.login
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.liquidtv.app.data.security.SafeErrorHandler
 import com.liquidtv.app.data.sonix.SonixSyncState
 import com.liquidtv.app.domain.model.Subscription
 import com.liquidtv.app.domain.model.SubscriptionOrigin
@@ -267,8 +268,13 @@ class LoginViewModel @Inject constructor(
                 if (result.isFailure) {
                     val failure = result.exceptionOrNull()
                     if (failure is CancellationException) throw failure
+                    SafeErrorHandler.logDiagnostic("LoginViewModel", "refresh_panel_servers", failure)
+                    val safeMsg = SafeErrorHandler.toSafeMessage(
+                        failure,
+                        "تعذّر تحديث قائمة السيرفرات، يرجى المحاولة لاحقاً",
+                    )
                     _uiState.update {
-                        it.copy(errorMessage = failure?.message ?: "تعذّر تحديث قائمة السيرفرات، يرجى المحاولة لاحقاً")
+                        it.copy(errorMessage = safeMsg)
                     }
                 }
             } catch (ce: CancellationException) {
@@ -427,12 +433,17 @@ class LoginViewModel @Inject constructor(
                 }.onFailure { throwable ->
                     if (throwable is CancellationException) throw throwable
                     if (connectJob === currentJob) connectJob = null
+                    SafeErrorHandler.logDiagnostic("LoginViewModel", "login_connect_${current.serverMode.name}", throwable)
+                    val safeMsg = SafeErrorHandler.toSafeMessage(
+                        throwable,
+                        SafeErrorHandler.MSG_CONNECTION_FAILED,
+                    )
                     _uiState.update {
                         it.copy(
                             isConnecting = false,
                             progress = 0f,
                             statusMessage = null,
-                            errorMessage = throwable.message ?: "تعذّر الاتصال. تأكد من صحة البيانات وحاول مجدداً.",
+                            errorMessage = safeMsg,
                             isSuccess = false,
                         )
                     }
@@ -469,10 +480,11 @@ class LoginViewModel @Inject constructor(
                     }
                     .onFailure { err ->
                         if (err is CancellationException) throw err
+                        SafeErrorHandler.logDiagnostic("LoginViewModel", "activate_playlist", err)
                         _uiState.update {
                             it.copy(
                                 busyPlaylistId = null,
-                                errorMessage = err.message ?: "تعذّر تفعيل القائمة",
+                                errorMessage = SafeErrorHandler.toSafeMessage(err, "تعذّر تفعيل القائمة"),
                             )
                         }
                     }
@@ -494,7 +506,10 @@ class LoginViewModel @Inject constructor(
                             syncInfo.subscriptionId == subscriptionId &&
                             syncInfo.failedSections.isNotEmpty()
                         ) {
-                            syncInfo.error ?: "اكتملت المزامنة جزئياً مع تعذّر بعض الأقسام"
+                            SafeErrorHandler.sanitizeUserMessage(
+                                syncInfo.error,
+                                "اكتملت المزامنة جزئياً مع تعذّر بعض الأقسام",
+                            )
                         } else {
                             null
                         }
@@ -516,10 +531,11 @@ class LoginViewModel @Inject constructor(
                     }
                     .onFailure { err ->
                         if (err is CancellationException) throw err
+                        SafeErrorHandler.logDiagnostic("LoginViewModel", "sync_playlist", err)
                         _uiState.update {
                             it.copy(
                                 busyPlaylistId = null,
-                                errorMessage = err.message ?: "فشلت المزامنة",
+                                errorMessage = SafeErrorHandler.toSafeMessage(err, "فشلت المزامنة"),
                             )
                         }
                     }
@@ -549,10 +565,11 @@ class LoginViewModel @Inject constructor(
                     }
                     .onFailure { err ->
                         if (err is CancellationException) throw err
+                        SafeErrorHandler.logDiagnostic("LoginViewModel", "delete_playlist", err)
                         _uiState.update {
                             it.copy(
                                 busyPlaylistId = null,
-                                errorMessage = err.message ?: "فشل حذف القائمة",
+                                errorMessage = SafeErrorHandler.toSafeMessage(err, "فشل حذف القائمة"),
                             )
                         }
                     }

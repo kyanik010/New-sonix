@@ -3,6 +3,7 @@ package com.liquidtv.app.ui.screens.settings
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.liquidtv.app.data.security.SafeErrorHandler
 import com.liquidtv.app.data.sonix.SonixSyncState
 import com.liquidtv.app.data.worker.PlaylistSyncWorker
 import com.liquidtv.app.domain.model.Category
@@ -201,8 +202,12 @@ class SettingsViewModel @Inject constructor(
             result.onSuccess {
                 _uiState.update { it.copy(isRefreshing = false, successMessage = "تم تحديث قائمة الاشتراك بنجاح") }
             }.onFailure { throwable ->
+                SafeErrorHandler.logDiagnostic("SettingsViewModel", "refresh_playlists", throwable)
                 _uiState.update {
-                    it.copy(isRefreshing = false, error = throwable.message ?: "فشل تحديث قائمة الاشتراك")
+                    it.copy(
+                        isRefreshing = false,
+                        error = SafeErrorHandler.toSafeMessage(throwable, "فشل تحديث قائمة الاشتراك"),
+                    )
                 }
             }
         }
@@ -215,9 +220,15 @@ class SettingsViewModel @Inject constructor(
             result.onSuccess {
                 _uiState.update { it.copy(isRefreshing = false, successMessage = "تم تحديث دليل البرامج بنجاح") }
             }.onFailure { throwable ->
-                runCatching { android.util.Log.w("SettingsViewModel", "refreshEpg failed", throwable) }
+                SafeErrorHandler.logDiagnostic("SettingsViewModel", "refresh_epg", throwable)
                 _uiState.update {
-                    it.copy(isRefreshing = false, error = "تعذر تحديث دليل البرامج حالياً، يرجى المحاولة لاحقاً.")
+                    it.copy(
+                        isRefreshing = false,
+                        error = SafeErrorHandler.toSafeMessage(
+                            throwable,
+                            "تعذر تحديث دليل البرامج حالياً، يرجى المحاولة لاحقاً.",
+                        ),
+                    )
                 }
             }
         }
@@ -232,8 +243,12 @@ class SettingsViewModel @Inject constructor(
             }.onSuccess {
                 _uiState.update { it.copy(isLoading = false, successMessage = "تم مسح سجل المشاهدة والبحث المؤقت") }
             }.onFailure { throwable ->
+                SafeErrorHandler.logDiagnostic("SettingsViewModel", "clear_cache", throwable)
                 _uiState.update {
-                    it.copy(isLoading = false, error = throwable.message ?: "فشل مسح البيانات المؤقتة")
+                    it.copy(
+                        isLoading = false,
+                        error = SafeErrorHandler.toSafeMessage(throwable, "فشل مسح البيانات المؤقتة"),
+                    )
                 }
             }
         }
@@ -298,12 +313,14 @@ class SettingsViewModel @Inject constructor(
                     }
                 }
                 .onFailure { throwable ->
-                    runCatching { android.util.Log.w("SettingsViewModel", "syncWithControlPanel failed", throwable) }
+                    SafeErrorHandler.logDiagnostic("SettingsViewModel", "sync_control_panel", throwable)
                     _uiState.update {
                         it.copy(
                             isRefreshing = false,
-                            error = throwable.message?.takeIf { msg -> !msg.contains("HTTP", ignoreCase = true) }
-                                ?: "تعذرت مزامنة الإعدادات حالياً، يرجى المحاولة لاحقاً.",
+                            error = SafeErrorHandler.toSafeMessage(
+                                throwable,
+                                "تعذرت مزامنة الإعدادات حالياً، يرجى المحاولة لاحقاً.",
+                            ),
                         )
                     }
                 }

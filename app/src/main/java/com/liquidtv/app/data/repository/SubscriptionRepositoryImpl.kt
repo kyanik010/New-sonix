@@ -11,7 +11,7 @@ import com.liquidtv.app.data.remote.XtreamApiService
 import com.liquidtv.app.data.remote.XtreamAuthResponse
 import com.liquidtv.app.data.remote.XtreamCategoryDto
 import com.liquidtv.app.data.security.CredentialCrypto
-import com.liquidtv.app.data.security.LogSanitizer
+import com.liquidtv.app.data.security.SafeErrorHandler
 import com.liquidtv.app.domain.model.*
 import com.liquidtv.app.domain.repository.SonixControlRepository
 import com.liquidtv.app.domain.repository.SubscriptionRepository
@@ -94,7 +94,9 @@ class SubscriptionRepositoryImpl @Inject constructor(
                     url = sub.serverUrl,
                     name = sub.name,
                     lastRefreshed = sub.lastSyncedAt,
-                    error = sub.lastError,
+                    error = sub.lastError?.let {
+                        SafeErrorHandler.sanitizeUserMessage(it, SafeErrorHandler.MSG_CONNECTION_FAILED)
+                    },
                     failedSections = pendingFailedSections[sub.id].orEmpty(),
                     stage = when {
                         sub.lastError != null -> SyncStage.FAILED
@@ -146,7 +148,7 @@ class SubscriptionRepositoryImpl @Inject constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            return Result.failure(Exception(sanitizeError(e), e))
+            return Result.failure(SafeErrorHandler.toSafeException(e, SafeErrorHandler.MSG_INVALID_INPUT_URL))
         }
 
         val subId = existingId ?: UUID.randomUUID().toString()
@@ -230,7 +232,9 @@ class SubscriptionRepositoryImpl @Inject constructor(
                             totalSeries = seriesCount,
                             lastRefreshed = sub.lastSyncedAt,
                             isLoading = false,
-                            error = sub.lastError,
+                            error = sub.lastError?.let {
+                                SafeErrorHandler.sanitizeUserMessage(it, SafeErrorHandler.MSG_CONNECTION_FAILED)
+                            },
                             failedSections = failed,
                             stage = when {
                                 failed.isNotEmpty() || sub.lastError != null -> SyncStage.FAILED
@@ -245,7 +249,8 @@ class SubscriptionRepositoryImpl @Inject constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Result.failure(e)
+            SafeErrorHandler.logDiagnostic("SubscriptionRepo", "activate_subscription", e)
+            Result.failure(SafeErrorHandler.toSafeException(e, "تعذّر تفعيل قائمة التشغيل"))
         }
     }
 
@@ -296,9 +301,17 @@ class SubscriptionRepositoryImpl @Inject constructor(
             xtreamApi.awaitCall(client.newCall(req)).use { resp ->
                 currentCoroutineContext().ensureActive()
                 if (!resp.isSuccessful) {
-                    return@withContext Result.failure(IOException("تعذّر تحميل دليل البرامج من السيرفر"))
+                    SafeErrorHandler.logDiagnostic("SubscriptionRepo", "sync_epg_http", null, httpCodeOverride = resp.code)
+                    return@withContext Result.failure(
+                        SafeErrorHandler.toSafeException(
+                            com.liquidtv.app.data.remote.XtreamHttpException(resp.code),
+                            "تعذّر تحميل دليل البرامج من السيرفر",
+                        ),
+                    )
                 }
-                val body = resp.body ?: return@withContext Result.failure(IOException("Empty EPG response"))
+                val body = resp.body ?: return@withContext Result.failure(
+                    IllegalStateException("استجابة دليل البرامج غير مكتملة"),
+                )
                 val programs = body.byteStream().use { stream ->
                     xmltvParser.parse(
                         inputStream = stream,
@@ -313,7 +326,8 @@ class SubscriptionRepositoryImpl @Inject constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Result.failure(Exception(sanitizeError(e), e))
+            SafeErrorHandler.logDiagnostic("SubscriptionRepo", "sync_epg", e)
+            Result.failure(SafeErrorHandler.toSafeException(e, "تعذّر تحديث دليل البرامج حالياً"))
         }
     }
 
@@ -346,7 +360,8 @@ class SubscriptionRepositoryImpl @Inject constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Result.failure(e)
+            SafeErrorHandler.logDiagnostic("SubscriptionRepo", "delete_subscription", e)
+            Result.failure(SafeErrorHandler.toSafeException(e, "فشل حذف قائمة التشغيل"))
         }
     }
 
@@ -390,8 +405,9 @@ class SubscriptionRepositoryImpl @Inject constructor(
                     deferred.cancel(ce)
                     throw ce
                 } catch (t: Throwable) {
-                    val err = (t as? Exception) ?: RuntimeException(t)
-                    val safeMsg = sanitizeError(err)
+                    SafeErrorHandler.logDiagnostic("SubscriptionRepo", "sync_task_unhandled", t)
+                    val safeEx = SafeErrorHandler.toSafeException(t, SafeErrorHandler.MSG_CONNECTION_FAILED)
+                    val safeMsg = safeEx.safeMessage
                     withContext(NonCancellable) {
                         publishState(
                             subId = subId,
@@ -405,7 +421,7 @@ class SubscriptionRepositoryImpl @Inject constructor(
                             ),
                         )
                     }
-                    deferred.complete(Result.failure(Exception(safeMsg, err)))
+                    deferred.complete(Result.failure(safeEx))
                 } finally {
                     withContext(NonCancellable) {
                         registryMutex.withLock {
@@ -478,7 +494,9 @@ class SubscriptionRepositoryImpl @Inject constructor(
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
-            val safeMsg = sanitizeError(e)
+            SafeErrorHandler.logDiagnostic("SubscriptionRepo", "xtream_login_auth", e)
+            val safeEx = SafeErrorHandler.toSafeException(e, SafeErrorHandler.MSG_CONNECTION_FAILED)
+            val safeMsg = safeEx.safeMessage
             if (existing != null) {
                 subscriptionDao.updateSyncStatus(subId, resolveFailureStatus(safeMsg), safeMsg, existing.lastSyncedAt)
             }
@@ -497,7 +515,7 @@ class SubscriptionRepositoryImpl @Inject constructor(
                     failedSections = pendingFailedSections[subId].orEmpty(),
                 ),
             )
-            return Result.failure(Exception(safeMsg, e))
+            return Result.failure(safeEx)
         }
 
         currentCoroutineContext().ensureActive()
@@ -624,7 +642,9 @@ class SubscriptionRepositoryImpl @Inject constructor(
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
-            val safeMsg = sanitizeError(e)
+            SafeErrorHandler.logDiagnostic("SubscriptionRepo", "xtream_sync_auth", e)
+            val safeEx = SafeErrorHandler.toSafeException(e, SafeErrorHandler.MSG_CONNECTION_FAILED)
+            val safeMsg = safeEx.safeMessage
             subscriptionDao.updateSyncStatus(sub.id, resolveFailureStatus(safeMsg), safeMsg, sub.lastSyncedAt)
             publishState(
                 subId = sub.id,
@@ -644,7 +664,7 @@ class SubscriptionRepositoryImpl @Inject constructor(
                     failedSections = existingFailed,
                 ),
             )
-            return Result.failure(Exception(safeMsg, e))
+            return Result.failure(safeEx)
         }
 
         val sectionsToSync = existingFailed.takeIf { it.isNotEmpty() } ?: ALL_SECTIONS
@@ -854,7 +874,10 @@ class SubscriptionRepositoryImpl @Inject constructor(
                     failedSections = remainingFailed,
                 ),
             )
-            return Result.failure(Exception(failureMsg, firstErrorException))
+            val safeFailureEx = firstErrorException
+                ?.let { SafeErrorHandler.toSafeException(it, failureMsg) }
+                ?: SafeErrorHandler.toSafeException(IllegalStateException(failureMsg), failureMsg)
+            return Result.failure(safeFailureEx)
         }
 
         publishState(
@@ -1193,9 +1216,7 @@ class SubscriptionRepositoryImpl @Inject constructor(
         throw ce
     } catch (e: Exception) {
         val safeMsg = sanitizeError(e)
-        runCatching {
-            Log.w("SubscriptionRepo", "Category fetch failed for $section: $safeMsg")
-        }
+        SafeErrorHandler.logDiagnostic("SubscriptionRepo", "fetch_categories_$section", e)
         CategoryOutcome.Failure(e, safeMsg)
     }
 
@@ -1258,24 +1279,8 @@ class SubscriptionRepositoryImpl @Inject constructor(
         }
 
     private fun sanitizeError(e: Exception): String {
-        val raw = e.message ?: "فشل الاتصال بالخادم"
-        val safe = LogSanitizer.sanitizeUrl(raw)
-        return when {
-            safe.contains("not a valid Xtream", ignoreCase = true) ||
-                safe.contains("missing account info", ignoreCase = true) ->
-                "استجابة غير صالحة من السيرفر، تأكد من صحة بيانات الاتصال."
-            safe.contains("Authentication rejected", ignoreCase = true) ||
-                safe.contains("Invalid username or password", ignoreCase = true) ->
-                "بيانات الدخول غير صحيحة، تأكد من اسم المستخدم وكلمة المرور."
-            safe.contains("This account is", ignoreCase = true) ->
-                "الحساب موقوف أو غير نشط لدى مزود الخدمة."
-            safe.contains("This subscription has expired", ignoreCase = true) ||
-                safe.contains("This subscription expired", ignoreCase = true) ->
-                "انتهت صلاحية هذا الاشتراك."
-            safe.contains("HTTP ", ignoreCase = true) ->
-                "تعذّر الاتصال بالسيرفر حالياً، يرجى التحقق من الرابط وحالة الخدمة."
-            else -> safe
-        }
+        SafeErrorHandler.logDiagnostic("SubscriptionRepo", "subscription_operation", e)
+        return SafeErrorHandler.toSafeMessage(e, SafeErrorHandler.MSG_CONNECTION_FAILED)
     }
 
     private fun SubscriptionEntity.toDomain(): Subscription {
@@ -1300,7 +1305,9 @@ class SubscriptionRepositoryImpl @Inject constructor(
             isActive = isActive,
             connectionStatus = runCatching { SubscriptionStatus.valueOf(connectionStatus) }
                 .getOrDefault(SubscriptionStatus.DISCONNECTED),
-            lastError = lastError,
+            lastError = lastError?.let {
+                SafeErrorHandler.sanitizeUserMessage(it, SafeErrorHandler.MSG_CONNECTION_FAILED)
+            },
             accountStatus = accountStatus,
             expDateEpochSec = expDateEpochSec,
             maxConnections = maxConnections,

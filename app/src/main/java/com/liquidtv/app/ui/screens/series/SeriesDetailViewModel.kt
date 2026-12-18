@@ -3,6 +3,7 @@ package com.liquidtv.app.ui.screens.series
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.liquidtv.app.data.security.SafeErrorHandler
 import com.liquidtv.app.domain.model.EpisodeItem
 import com.liquidtv.app.domain.model.SeasonGroup
 import com.liquidtv.app.domain.model.SeriesItem
@@ -109,7 +110,10 @@ class SeriesDetailViewModel @Inject constructor(
             _isLoading.value = true
             _error.value = null
             channelRepository.loadSeriesDetails(seriesId)
-                .onFailure { _error.value = it.message ?: "تعذّر تحميل الحلقات" }
+                .onFailure { err ->
+                    SafeErrorHandler.logDiagnostic("SeriesDetailVM", "load_series_details", err)
+                    _error.value = SafeErrorHandler.toSafeMessage(err, "تعذّر تحميل الحلقات")
+                }
             _isLoading.value = false
         }
     }

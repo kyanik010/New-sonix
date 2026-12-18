@@ -2,6 +2,7 @@ package com.liquidtv.app.ui.screens.subscriptions
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.liquidtv.app.data.security.SafeErrorHandler
 import com.liquidtv.app.data.sonix.SonixSyncState
 import com.liquidtv.app.domain.model.PlaylistInfo
 import com.liquidtv.app.domain.model.Subscription
@@ -63,7 +64,10 @@ class SubscriptionsViewModel @Inject constructor(
             _error.value = null
             repo.syncNow(force = true)
                 .onSuccess { _message.value = "تم تحديث حالة الجهاز والسيرفرات بنجاح" }
-                .onFailure { _error.value = it.message ?: "تعذّرت مزامنة السيرفرات، يرجى المحاولة لاحقاً" }
+                .onFailure { err ->
+                    SafeErrorHandler.logDiagnostic("SubscriptionsVM", "refresh_panel", err)
+                    _error.value = SafeErrorHandler.toSafeMessage(err, "تعذّرت مزامنة السيرفرات، يرجى المحاولة لاحقاً")
+                }
         }
     }
 
@@ -76,7 +80,10 @@ class SubscriptionsViewModel @Inject constructor(
                     _message.value = "تم تفعيل قائمة التشغيل المحددة"
                     onSuccess()
                 }
-                .onFailure { _error.value = it.message ?: "تعذّر تفعيل قائمة التشغيل" }
+                .onFailure { err ->
+                    SafeErrorHandler.logDiagnostic("SubscriptionsVM", "activate_subscription", err)
+                    _error.value = SafeErrorHandler.toSafeMessage(err, "تعذّر تفعيل قائمة التشغيل")
+                }
             _busyId.value = null
         }
     }
@@ -87,7 +94,10 @@ class SubscriptionsViewModel @Inject constructor(
             _error.value = null
             subscriptionRepository.syncSubscription(subscriptionId)
                 .onSuccess { _message.value = "تمت مزامنة قائمة التشغيل بنجاح" }
-                .onFailure { _error.value = it.message ?: "فشلت المزامنة" }
+                .onFailure { err ->
+                    SafeErrorHandler.logDiagnostic("SubscriptionsVM", "sync_subscription", err)
+                    _error.value = SafeErrorHandler.toSafeMessage(err, "فشلت المزامنة")
+                }
             _busyId.value = null
         }
     }
@@ -98,7 +108,10 @@ class SubscriptionsViewModel @Inject constructor(
             _error.value = null
             subscriptionRepository.deleteSubscription(subscriptionId)
                 .onSuccess { _message.value = "تم حذف قائمة التشغيل" }
-                .onFailure { _error.value = it.message ?: "فشل حذف القائمة" }
+                .onFailure { err ->
+                    SafeErrorHandler.logDiagnostic("SubscriptionsVM", "delete_subscription", err)
+                    _error.value = SafeErrorHandler.toSafeMessage(err, "فشل حذف القائمة")
+                }
             _busyId.value = null
         }
     }

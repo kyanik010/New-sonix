@@ -2,6 +2,7 @@ package com.liquidtv.app.ui.screens.movies
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.liquidtv.app.data.security.SafeErrorHandler
 import com.liquidtv.app.domain.model.Category
 import com.liquidtv.app.domain.model.Channel
 import com.liquidtv.app.domain.model.MediaType
@@ -72,16 +73,19 @@ class MoviesViewModel @Inject constructor(
                 totalCount = unlockedMovies.size,
                 favoritesCount = unlockedMovies.count { it.isFavorite },
                 isLoading = playlistInfo.isLoading,
-                error = playlistInfo.errorForSection(SyncSection.MOVIE),
+                error = playlistInfo.errorForSection(SyncSection.MOVIE)?.let {
+                    SafeErrorHandler.sanitizeUserMessage(it, "تعذّر تحميل الأفلام")
+                },
             )
         }
         if (movies.size >= 200) withContext(Dispatchers.Default) { buildState() } else buildState()
     }.catch { throwable ->
         if (throwable is CancellationException) throw throwable
+        SafeErrorHandler.logDiagnostic("MoviesViewModel", "movies_state_stream", throwable)
         emit(
             MoviesUiState(
                 isLoading = false,
-                error = throwable.message ?: "تعذّر تحميل الأفلام",
+                error = SafeErrorHandler.toSafeMessage(throwable, "تعذّر تحميل الأفلام"),
             )
         )
     }.stateIn(

@@ -25,6 +25,7 @@ import com.liquidtv.app.data.audio.ExternalAudioCatalogRepository
 import com.liquidtv.app.data.remote.StremioAddonClient
 import com.liquidtv.app.data.remote.XtreamUrlBuilder
 import com.liquidtv.app.data.security.LogSanitizer
+import com.liquidtv.app.data.security.SafeErrorHandler
 import com.liquidtv.app.domain.model.AudioBrandFilter
 import com.liquidtv.app.domain.model.Channel
 import com.liquidtv.app.domain.model.ChannelEpgSummary
@@ -488,11 +489,12 @@ class PlayerViewModel @Inject constructor(
                     }
                 }
             } catch (e: Exception) {
+                SafeErrorHandler.logDiagnostic(TAG, "connect_playback_service", e)
                 _state.update {
                     it.copy(
                         isBuffering = false,
                         isError = true,
-                        errorMessage = "تعذّر بدء خدمة التشغيل (${e.localizedMessage ?: "خطأ"}).",
+                        errorMessage = SafeErrorHandler.toSafeMessage(e, "تعذّر بدء خدمة التشغيل."),
                     )
                 }
             }
@@ -857,7 +859,8 @@ class PlayerViewModel @Inject constructor(
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 throw ce
             } catch (e: Exception) {
-                val reason = e.message ?: "تعذّر مزامنة Audio Addons"
+                SafeErrorHandler.logDiagnostic(TAG, "sync_addon_audio_catalog", e)
+                val reason = SafeErrorHandler.toSafeMessage(e, "تعذّر مزامنة Audio Addons")
                 _state.update { current ->
                     current.copy(
                         externalAudio = current.externalAudio.copy(
@@ -1946,10 +1949,11 @@ class PlayerViewModel @Inject constructor(
                     )
                 }
             }.onFailure { err ->
+                SafeErrorHandler.logDiagnostic(TAG, "search_subtitles", err)
                 _state.update {
                     it.copy(
                         isSearchingSubtitles = false,
-                        subtitleSearchError = err.message ?: "تعذر البحث عن الترجمة حالياً.",
+                        subtitleSearchError = SafeErrorHandler.toSafeMessage(err, "تعذر البحث عن الترجمة حالياً."),
                         subtitleSearchStatus = null,
                     )
                 }
@@ -1983,12 +1987,14 @@ class PlayerViewModel @Inject constructor(
                     )
                 }
             }.onFailure { err ->
+                SafeErrorHandler.logDiagnostic(TAG, "apply_online_subtitle", err)
+                val safeErr = SafeErrorHandler.toSafeMessage(err, "تعذر تحميل ملف الترجمة")
                 _state.update {
                     it.copy(
                         isApplyingSubtitle = false,
                         applyingSubtitleUrl = null,
-                        subtitleSearchError = err.message ?: "تعذر تحميل ملف الترجمة",
-                        externalSubtitleError = err.message ?: "تعذر تحميل ملف الترجمة",
+                        subtitleSearchError = safeErr,
+                        externalSubtitleError = safeErr,
                     )
                 }
             }
@@ -2028,11 +2034,12 @@ class PlayerViewModel @Inject constructor(
                     )
                 }
             }.onFailure { err ->
+                SafeErrorHandler.logDiagnostic(TAG, "load_external_subtitle", err)
                 _state.update {
                     it.copy(
                         isApplyingSubtitle = false,
                         applyingSubtitleUrl = null,
-                        externalSubtitleError = err.message ?: "تعذر تحميل الترجمة الخارجية",
+                        externalSubtitleError = SafeErrorHandler.toSafeMessage(err, "تعذر تحميل الترجمة الخارجية"),
                     )
                 }
             }
@@ -2062,10 +2069,11 @@ class PlayerViewModel @Inject constructor(
                     )
                 }
             }.onFailure { err ->
+                SafeErrorHandler.logDiagnostic(TAG, "apply_local_subtitle_uri", err)
                 _state.update {
                     it.copy(
                         isApplyingSubtitle = false,
-                        externalSubtitleError = err.message ?: "تعذر قراءة ملف الترجمة المحلي",
+                        externalSubtitleError = SafeErrorHandler.toSafeMessage(err, "تعذر قراءة ملف الترجمة المحلي"),
                     )
                 }
             }
@@ -2377,8 +2385,8 @@ class PlayerViewModel @Inject constructor(
                             ),
                         )
                     } else {
-                        val reason = result.error
-                            ?: result.warning
+                        val reason = result.error?.let { SafeErrorHandler.sanitizeUserMessage(it) }
+                            ?: result.warning?.let { SafeErrorHandler.sanitizeUserMessage(it) }
                             ?: ExternalAudioSyncStage.FAILED.defaultMessageAr
                         val failStageMsg = if (reason.startsWith(ExternalAudioSyncStage.FAILED.defaultMessageAr)) {
                             reason
@@ -2392,7 +2400,7 @@ class PlayerViewModel @Inject constructor(
                                 lastSyncedAtMs = current.externalAudio.lastSyncedAtMs ?: result.lastSyncedAtMs,
                                 syncStage = ExternalAudioSyncStage.FAILED,
                                 syncStageMessage = failStageMsg,
-                                catalogWarning = result.warning,
+                                catalogWarning = result.warning?.let { SafeErrorHandler.sanitizeUserMessage(it) },
                                 catalogError = if (mergedChannels.isEmpty()) reason else null,
                             ),
                         )
@@ -2401,9 +2409,10 @@ class PlayerViewModel @Inject constructor(
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 throw ce
             } catch (e: Exception) {
+                SafeErrorHandler.logDiagnostic(TAG, "sync_external_audio_catalog", e)
                 _state.update { current ->
                     val hasChannels = current.externalAudio.channels.isNotEmpty()
-                    val reason = e.message ?: "تعذّر تحميل قائمة الصوت الخارجي"
+                    val reason = SafeErrorHandler.toSafeMessage(e, "تعذّر تحميل قائمة الصوت الخارجي")
                     current.copy(
                         externalAudio = current.externalAudio.copy(
                             syncStage = ExternalAudioSyncStage.FAILED,
@@ -2482,8 +2491,9 @@ class PlayerViewModel @Inject constructor(
                 val streamResult = addonAudioCatalogRepository.resolveStreamForChannel(channel)
                 if (addonAudioSelectionGeneration != selectionGen) return@launch
                 if (streamResult.isFailure) {
-                    val errMsg = streamResult.exceptionOrNull()?.message
-                        ?: "تعذّر جلب رابط الصوت من الإضافة"
+                    val rawErr = streamResult.exceptionOrNull()
+                    SafeErrorHandler.logDiagnostic(TAG, "resolve_addon_audio_stream", rawErr)
+                    val errMsg = SafeErrorHandler.toSafeMessage(rawErr, "تعذّر جلب رابط الصوت من الإضافة")
                     _state.update {
                         it.copy(
                             externalAudio = it.externalAudio.copy(

@@ -1,5 +1,6 @@
 package com.liquidtv.app.data.remote
 
+import com.liquidtv.app.data.security.SafeErrorHandler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -12,10 +13,14 @@ import okhttp3.Request
 import okhttp3.Response
 import java.io.BufferedReader
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.io.Reader
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
+import javax.net.ssl.SSLException
 import kotlin.coroutines.resumeWithException
 
 /**
@@ -47,7 +52,7 @@ class XtreamApiService @Inject constructor(
     ): String {
         val base = normalizeServerUrl(serverUrl)
         val httpUrl = "$base/player_api.php".toHttpUrlOrNull()
-            ?: throw IllegalArgumentException("Invalid server URL")
+            ?: throw IllegalArgumentException(SafeErrorHandler.MSG_INVALID_INPUT_URL)
         val builder = httpUrl.newBuilder()
             .addQueryParameter("username", username)
             .addQueryParameter("password", password)
@@ -61,7 +66,7 @@ class XtreamApiService @Inject constructor(
     fun buildXmltvUrl(serverUrl: String, username: String, password: String): String {
         val base = normalizeServerUrl(serverUrl)
         val httpUrl = "$base/xmltv.php".toHttpUrlOrNull()
-            ?: throw IllegalArgumentException("Invalid server URL")
+            ?: throw IllegalArgumentException(SafeErrorHandler.MSG_INVALID_INPUT_URL)
         return httpUrl.newBuilder()
             .addQueryParameter("username", username)
             .addQueryParameter("password", password)
@@ -136,27 +141,35 @@ class XtreamApiService @Inject constructor(
         }
 
         val userInfo = authResponse.userInfo
-            ?: throw XtreamParseException("Authentication failed: missing account info from server")
+            ?: throw XtreamParseException(SafeErrorHandler.MSG_INVALID_RESPONSE)
 
         if (userInfo.auth != 1) {
-            val statusMsg = userInfo.status?.takeIf { it.isNotBlank() }
-            throw SecurityException(
-                if (statusMsg != null) "Authentication rejected ($statusMsg). Please check username and password."
-                else "Invalid username or password.",
+            throw XtreamAuthException(
+                reason = XtreamAuthFailureReason.INVALID_CREDENTIALS,
+                message = SafeErrorHandler.MSG_INVALID_CREDENTIALS,
             )
         }
 
         if (userInfo.status.equals("Expired", ignoreCase = true)) {
-            throw SecurityException("This subscription has expired.")
+            throw XtreamAuthException(
+                reason = XtreamAuthFailureReason.EXPIRED,
+                message = SafeErrorHandler.MSG_SUBSCRIPTION_EXPIRED,
+            )
         }
         if (userInfo.status.equals("Banned", ignoreCase = true) ||
             userInfo.status.equals("Disabled", ignoreCase = true)
         ) {
-            throw SecurityException("This account is ${userInfo.status}.")
+            throw XtreamAuthException(
+                reason = XtreamAuthFailureReason.SUSPENDED,
+                message = SafeErrorHandler.MSG_ACCOUNT_SUSPENDED,
+            )
         }
         val exp = userInfo.expDateEpochSec
         if (exp != null && exp > 0 && exp * 1000L < System.currentTimeMillis()) {
-            throw SecurityException("This subscription expired on ${java.text.DateFormat.getDateInstance().format(java.util.Date(exp * 1000L))}.")
+            throw XtreamAuthException(
+                reason = XtreamAuthFailureReason.EXPIRED,
+                message = SafeErrorHandler.MSG_SUBSCRIPTION_EXPIRED,
+            )
         }
 
         return authResponse
@@ -251,7 +264,8 @@ class XtreamApiService @Inject constructor(
                 object : Callback {
                     override fun onFailure(call: Call, e: IOException) {
                         if (continuation.isActive) {
-                            continuation.resumeWithException(e)
+                            SafeErrorHandler.logDiagnostic("XtreamApiService", "xtream_http_call", e)
+                            continuation.resumeWithException(wrapNetworkException(e))
                         }
                     }
 
@@ -269,6 +283,28 @@ class XtreamApiService @Inject constructor(
         }
     }
 
+    private fun wrapNetworkException(e: IOException): XtreamNetworkException {
+        if (e is XtreamNetworkException) return e
+        val msg = e.message.orEmpty()
+        val (kind, safeMsg) = when {
+            e is UnknownHostException ->
+                XtreamNetworkFailureKind.DNS to SafeErrorHandler.MSG_CONNECTION_FAILED
+            e is SocketTimeoutException ||
+                (e is InterruptedIOException && (msg.contains("timeout", true) || msg.contains("timed out", true))) ||
+                msg.contains("timed out", true) || msg.contains("timeout", true) ->
+                XtreamNetworkFailureKind.TIMEOUT to SafeErrorHandler.MSG_TIMEOUT
+            e is SSLException ->
+                XtreamNetworkFailureKind.TLS to SafeErrorHandler.MSG_CONNECTION_FAILED
+            else ->
+                XtreamNetworkFailureKind.CONNECT to SafeErrorHandler.MSG_CONNECTION_FAILED
+        }
+        return XtreamNetworkException(
+            kind = kind,
+            rootCauseType = e::class.java.simpleName.ifBlank { "IOException" },
+            message = safeMsg,
+        )
+    }
+
     private suspend fun <T> executeGetStream(
         url: String,
         timeoutSeconds: Int,
@@ -279,32 +315,46 @@ class XtreamApiService @Inject constructor(
             .url(url)
             .get()
             .build()
-        awaitCall(clientWithTimeout(timeoutSeconds).newCall(request)).use { response ->
-            currentCoroutineContext().ensureActive()
-            if (!response.isSuccessful) {
-                throw XtreamHttpException(response.code)
-            }
-            val body = response.body ?: throw XtreamParseException("Empty response from server")
-            return BufferedReader(body.charStream(), 16 * 1024).use { reader ->
-                reader.mark(STREAM_PEEK_MARK_LIMIT)
-                var hasNonWhitespace = false
-                var readCount = 0
-                while (readCount < STREAM_PEEK_READ_LIMIT) {
-                    val ch = reader.read()
-                    if (ch == -1) break
-                    readCount++
-                    if (!ch.toChar().isWhitespace()) {
-                        hasNonWhitespace = true
-                        break
-                    }
-                }
-                if (!hasNonWhitespace && readCount < STREAM_PEEK_READ_LIMIT) {
-                    throw XtreamParseException("Server returned an empty payload")
-                }
-                reader.reset()
+        try {
+            awaitCall(clientWithTimeout(timeoutSeconds).newCall(request)).use { response ->
                 currentCoroutineContext().ensureActive()
-                consume(reader)
+                if (!response.isSuccessful) {
+                    SafeErrorHandler.logDiagnostic("XtreamApiService", "xtream_stream_http", null, httpCodeOverride = response.code)
+                    throw XtreamHttpException(response.code)
+                }
+                val body = response.body ?: throw XtreamParseException("Empty response from server")
+                return BufferedReader(body.charStream(), 16 * 1024).use { reader ->
+                    reader.mark(STREAM_PEEK_MARK_LIMIT)
+                    var hasNonWhitespace = false
+                    var readCount = 0
+                    while (readCount < STREAM_PEEK_READ_LIMIT) {
+                        val ch = reader.read()
+                        if (ch == -1) break
+                        readCount++
+                        if (!ch.toChar().isWhitespace()) {
+                            hasNonWhitespace = true
+                            break
+                        }
+                    }
+                    if (!hasNonWhitespace && readCount < STREAM_PEEK_READ_LIMIT) {
+                        throw XtreamParseException("Server returned an empty payload")
+                    }
+                    reader.reset()
+                    currentCoroutineContext().ensureActive()
+                    consume(reader)
+                }
             }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: XtreamHttpException) {
+            throw e
+        } catch (e: XtreamParseException) {
+            throw e
+        } catch (e: XtreamNetworkException) {
+            throw e
+        } catch (e: IOException) {
+            SafeErrorHandler.logDiagnostic("XtreamApiService", "xtream_stream_io", e)
+            throw wrapNetworkException(e)
         }
     }
 
@@ -314,14 +364,28 @@ class XtreamApiService @Inject constructor(
             .url(url)
             .get()
             .build()
-        awaitCall(clientWithTimeout(timeoutSeconds).newCall(request)).use { response ->
-            currentCoroutineContext().ensureActive()
-            if (!response.isSuccessful) {
-                throw XtreamHttpException(response.code)
+        try {
+            awaitCall(clientWithTimeout(timeoutSeconds).newCall(request)).use { response ->
+                currentCoroutineContext().ensureActive()
+                if (!response.isSuccessful) {
+                    SafeErrorHandler.logDiagnostic("XtreamApiService", "xtream_get_http", null, httpCodeOverride = response.code)
+                    throw XtreamHttpException(response.code)
+                }
+                val body = response.body?.string() ?: throw XtreamParseException("Empty response from server")
+                if (body.isBlank()) throw XtreamParseException("Server returned an empty payload")
+                return body
             }
-            val body = response.body?.string() ?: throw XtreamParseException("Empty response from server")
-            if (body.isBlank()) throw XtreamParseException("Server returned an empty payload")
-            return body
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: XtreamHttpException) {
+            throw e
+        } catch (e: XtreamParseException) {
+            throw e
+        } catch (e: XtreamNetworkException) {
+            throw e
+        } catch (e: IOException) {
+            SafeErrorHandler.logDiagnostic("XtreamApiService", "xtream_get_io", e)
+            throw wrapNetworkException(e)
         }
     }
 
@@ -353,16 +417,16 @@ object XtreamUrlBuilder {
 
     fun normalizeServerUrl(rawInput: String): String {
         val trimmed = rawInput.trim()
-        require(trimmed.isNotBlank()) { "Server URL cannot be empty" }
+        require(trimmed.isNotBlank()) { "يرجى إدخال رابط السيرفر." }
         require(
             trimmed.startsWith("http://", ignoreCase = true) ||
                 trimmed.startsWith("https://", ignoreCase = true),
         ) {
-            "Server URL must start with http:// or https://"
+            "يجب أن يبدأ رابط السيرفر بـ http:// أو https://"
         }
 
         val parsed = trimmed.toHttpUrlOrNull()
-            ?: throw IllegalArgumentException("Invalid server URL format")
+            ?: throw IllegalArgumentException(SafeErrorHandler.MSG_INVALID_INPUT_URL)
 
         val cleanPath = parsed.encodedPath
             .replace(Regex("/(player_api\\.php|get\\.php|xmltv\\.php).*$", RegexOption.IGNORE_CASE), "")

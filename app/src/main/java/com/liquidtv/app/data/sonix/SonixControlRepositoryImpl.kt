@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
 import com.liquidtv.app.BuildConfig
+import com.liquidtv.app.data.security.SafeErrorHandler
 import com.liquidtv.app.domain.model.SonixAudioSourceConfig
 import com.liquidtv.app.domain.repository.AddonPreferencesRepository
 import com.liquidtv.app.domain.repository.SonixControlRepository
@@ -82,7 +83,10 @@ class SonixControlRepositoryImpl private constructor(
     init {
         scope.launch {
             val uid = runCatching { identityStore.getOrCreateDeviceUid() }.getOrElse { error ->
-                _state.update { it.copy(lastError = error.message ?: "تعذر تحديد هوية الجهاز") }
+                SafeErrorHandler.logDiagnostic("SonixControlRepo", "device_identity_init", error)
+                _state.update {
+                    it.copy(lastError = SafeErrorHandler.toSafeMessage(error, "تعذر تحديد هوية الجهاز"))
+                }
                 return@launch
             }
             val cached = identityStore.loadCachedSnapshot()
@@ -137,9 +141,10 @@ class SonixControlRepositoryImpl private constructor(
         _state.update { it.copy(isSyncing = true, lastError = null) }
 
         val uid = runCatching { identityStore.getOrCreateDeviceUid() }.getOrElse { error ->
-            val message = error.message ?: "تعذر تحديد هوية الجهاز"
-            _state.update { it.copy(isSyncing = false, lastError = message) }
-            return@withLock Result.failure(error)
+            SafeErrorHandler.logDiagnostic("SonixControlRepo", "device_identity_sync", error)
+            val safeException = SafeErrorHandler.toSafeException(error, "تعذر تحديد هوية الجهاز")
+            _state.update { it.copy(isSyncing = false, lastError = safeException.safeMessage) }
+            return@withLock Result.failure(safeException)
         }
         // Publish Android's stable app-scoped device ID before any network request.
         _state.update { it.copy(deviceUid = uid) }
@@ -568,9 +573,9 @@ class SonixControlRepositoryImpl private constructor(
                 trimmed.startsWith("server_error_") ||
                 trimmed == "network_error"
             ) {
-                "تعذّر الاتصال بخادم الخدمة حالياً، يرجى المحاولة لاحقاً."
+                SafeErrorHandler.MSG_SERVER_UNAVAILABLE
             } else {
-                trimmed
+                SafeErrorHandler.sanitizeUserMessage(trimmed, SafeErrorHandler.MSG_SERVER_UNAVAILABLE)
             }
         }
     }

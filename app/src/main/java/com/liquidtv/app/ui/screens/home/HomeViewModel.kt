@@ -2,6 +2,7 @@ package com.liquidtv.app.ui.screens.home
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.liquidtv.app.data.security.SafeErrorHandler
 import com.liquidtv.app.domain.model.Category
 import com.liquidtv.app.domain.model.Channel
 import com.liquidtv.app.domain.model.ChannelEpgSummary
@@ -204,7 +205,9 @@ class HomeViewModel @Inject constructor(
                     else -> subscription?.lastError
                 }
 
-                val rawError = scopedManualError ?: repoError
+                val rawError = (scopedManualError ?: repoError)?.let {
+                    SafeErrorHandler.sanitizeUserMessage(it, SafeErrorHandler.MSG_CONNECTION_FAILED)
+                }
                 val effectiveError = if (effectiveIsLoading || (rawError != null && rawError == dismissedError)) {
                     null
                 } else {
@@ -249,11 +252,12 @@ class HomeViewModel @Inject constructor(
                 }
                 .catch { throwable ->
                     if (throwable is CancellationException) throw throwable
+                    SafeErrorHandler.logDiagnostic("HomeViewModel", "home_state_stream", throwable)
                     val current = _uiState.value
                     emit(
                         current.copy(
                             isLoading = false,
-                            error = throwable.message ?: "حدث خطأ غير متوقع",
+                            error = SafeErrorHandler.toSafeMessage(throwable, SafeErrorHandler.MSG_UNKNOWN),
                             isTrueEmpty = false,
                             isSyncError = true,
                         )
@@ -282,7 +286,8 @@ class HomeViewModel @Inject constructor(
                 val result = channelRepository.refreshPlaylists()
                 result.onFailure { throwable ->
                     if (throwable is CancellationException) throw throwable
-                    val message = throwable.message ?: "فشل تحديث الاشتراك"
+                    SafeErrorHandler.logDiagnostic("HomeViewModel", "home_refresh_playlists", throwable)
+                    val message = SafeErrorHandler.toSafeMessage(throwable, "فشل تحديث الاشتراك")
                     _manualError.value = ManualErrorState(subscriptionId = targetSubId, message = message)
                 }
             } catch (ce: CancellationException) {

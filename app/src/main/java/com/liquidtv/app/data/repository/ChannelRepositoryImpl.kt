@@ -3,6 +3,7 @@ package com.liquidtv.app.data.repository
 import com.liquidtv.app.data.local.dao.*
 import com.liquidtv.app.data.local.entity.*
 import com.liquidtv.app.data.remote.XtreamApiService
+import com.liquidtv.app.data.security.SafeErrorHandler
 import com.liquidtv.app.domain.model.*
 import com.liquidtv.app.domain.repository.ChannelRepository
 import com.liquidtv.app.domain.repository.SubscriptionRepository
@@ -76,15 +77,15 @@ class ChannelRepositoryImpl @Inject constructor(
     override suspend fun loadSeriesDetails(seriesId: String): Result<Unit> = withContext(Dispatchers.IO) {
         try {
             val series = seriesDao.getSeriesById(seriesId)
-                ?: return@withContext Result.failure(IllegalArgumentException("Series not found"))
+                ?: return@withContext Result.failure(IllegalArgumentException("تعذّر العثور على المسلسل المطلوب"))
             val sub = subscriptionDao.getSubscriptionById(series.subscriptionId)
-                ?: return@withContext Result.failure(IllegalStateException("Subscription not found"))
+                ?: return@withContext Result.failure(IllegalStateException("تعذّر العثور على الاشتراك المرتبط"))
             if (sub.type != SubscriptionType.XTREAM.name) {
                 return@withContext Result.success(Unit)
             }
-            val username = sub.username ?: return@withContext Result.failure(IllegalStateException("Missing username"))
+            val username = sub.username ?: return@withContext Result.failure(IllegalStateException("بيانات الاشتراك غير مكتملة"))
             val password = subscriptionRepository.getDecryptedXtreamPassword(sub.id)
-                ?: return@withContext Result.failure(IllegalStateException("Missing password"))
+                ?: return@withContext Result.failure(IllegalStateException("بيانات الاشتراك غير مكتملة"))
             val timeoutSec = prefs.userPreferences.first().connectionTimeout
 
             val info = xtreamApi.fetchSeriesInfo(
@@ -140,7 +141,8 @@ class ChannelRepositoryImpl @Inject constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Result.failure(e)
+            SafeErrorHandler.logDiagnostic("ChannelRepository", "load_series_details", e)
+            Result.failure(SafeErrorHandler.toSafeException(e, "تعذّر تحميل الحلقات"))
         }
     }
 

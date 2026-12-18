@@ -28,8 +28,8 @@ object AudioNetworkSecurityValidator {
         val trimmed = urlString.trim()
         val uri = try {
             URI(trimmed)
-        } catch (e: Exception) {
-            throw IllegalArgumentException("عنوان الرابط غير صالح: ${e.message}")
+        } catch (_: Exception) {
+            throw IllegalArgumentException("عنوان الرابط غير صالح")
         }
 
         val scheme = uri.scheme?.lowercase()
@@ -47,14 +47,14 @@ object AudioNetworkSecurityValidator {
             host == "0.0.0.0" ||
             host.startsWith("169.254.")
         ) {
-            throw SecurityException("تم رفض الاتصال بعنوان محلي أو محظور: $host")
+            throw SecurityException("تم رفض الاتصال بعنوان غير مسموح")
         }
 
         try {
             val addresses = dnsResolver(host)
             require(addresses.isNotEmpty()) { "تعذّر تحديد عنوان الخادم" }
-            addresses.firstOrNull { isBlockedAddress(it) }?.let { address ->
-                throw SecurityException("تم حظر الاتصال بالعنوان: ${address.hostAddress}")
+            addresses.firstOrNull { isBlockedAddress(it) }?.let {
+                throw SecurityException("تم حظر الاتصال بعنوان غير آمن")
             }
         } catch (e: SecurityException) {
             throw e

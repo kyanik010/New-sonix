@@ -3,6 +3,7 @@ package com.liquidtv.app.data.audio
 import android.content.Context
 import android.util.Log
 import com.liquidtv.app.data.security.CredentialCrypto
+import com.liquidtv.app.data.security.SafeErrorHandler
 import com.liquidtv.app.domain.model.ExternalAudioCatalogResult
 import com.liquidtv.app.domain.model.ExternalAudioChannel
 import com.liquidtv.app.domain.model.ExternalAudioSyncStage
@@ -258,9 +259,9 @@ class DefaultExternalAudioCatalogRepository internal constructor(
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
-            runCatching { Log.w(TAG, "Panel audio.sources failed (${e::class.java.simpleName})") }
+            SafeErrorHandler.logDiagnostic(TAG, "panel_audio_sources", e)
             emitStage(ExternalAudioSyncStage.FAILED)
-            val errMsg = e.message ?: "تعذّر جلب مصادر الصوت من الخادم"
+            val errMsg = SafeErrorHandler.toSafeMessage(e, "تعذّر جلب مصادر الصوت من الخادم")
             return fallbackOrError(
                 cached = cached,
                 errorMsg = errMsg,
@@ -270,7 +271,10 @@ class DefaultExternalAudioCatalogRepository internal constructor(
 
         if (panelResult.isFailure) {
             emitStage(ExternalAudioSyncStage.FAILED)
-            val panelErr = panelResult.exceptionOrNull()?.message ?: "تعذّر جلب مصادر الصوت من الخادم"
+            val panelErr = SafeErrorHandler.toSafeMessage(
+                panelResult.exceptionOrNull(),
+                "تعذّر جلب مصادر الصوت من الخادم",
+            )
             return fallbackOrError(
                 cached = cached,
                 errorMsg = panelErr,
@@ -361,9 +365,9 @@ class DefaultExternalAudioCatalogRepository internal constructor(
                 warningMsg = "فشلت المزامنة: ${e.userMessageAr} — تم الاحتفاظ بالنسخة المحلية",
             )
         } catch (e: Exception) {
-            runCatching { Log.w(TAG, "External audio M3U sync failed (${e::class.java.simpleName})") }
+            SafeErrorHandler.logDiagnostic(TAG, "external_audio_m3u_sync", e)
             emitStage(ExternalAudioSyncStage.FAILED)
-            val reason = e.message ?: "تعذّر تحميل قائمة الصوت الخارجي"
+            val reason = SafeErrorHandler.toSafeMessage(e, "تعذّر تحميل قائمة الصوت الخارجي")
             fallbackOrError(
                 cached = cached,
                 errorMsg = reason,
@@ -454,7 +458,10 @@ class DefaultExternalAudioCatalogRepository internal constructor(
             } catch (e: IOException) {
                 throw AudioCatalogSyncException.ParseFailure("انقطعت قراءة قائمة الصوتيات من الخادم", e)
             } catch (e: IllegalStateException) {
-                throw AudioCatalogSyncException.ParseFailure(e.message ?: "تنسيق قائمة الصوتيات غير صالح", e)
+                throw AudioCatalogSyncException.ParseFailure(
+                    SafeErrorHandler.sanitizeUserMessage(e.message, "تنسيق قائمة الصوتيات غير صالح"),
+                    e,
+                )
             }
         } finally {
             runCatching { connection.disconnect() }
@@ -554,9 +561,15 @@ class DefaultExternalAudioCatalogRepository internal constructor(
         try {
             AudioNetworkSecurityValidator.assertSafeUrl(urlString, singleShotDns)
         } catch (e: SecurityException) {
-            throw AudioCatalogSyncException.RedirectFailure(e.message ?: "تم رفض عنوان غير آمن", e)
+            throw AudioCatalogSyncException.RedirectFailure(
+                SafeErrorHandler.sanitizeUserMessage(e.message, "تم رفض عنوان غير آمن"),
+                e,
+            )
         } catch (e: IllegalArgumentException) {
-            throw AudioCatalogSyncException.RedirectFailure(e.message ?: "عنوان الرابط غير صالح", e)
+            throw AudioCatalogSyncException.RedirectFailure(
+                SafeErrorHandler.sanitizeUserMessage(e.message, "عنوان الرابط غير صالح"),
+                e,
+            )
         }
         capturedDnsFailure?.let { throw AudioCatalogSyncException.DnsFailure(it) }
     }

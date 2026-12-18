@@ -2,6 +2,7 @@ package com.liquidtv.app.updater
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.liquidtv.app.data.security.SafeErrorHandler
 import com.liquidtv.app.domain.repository.UserPreferencesRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -60,7 +61,7 @@ class AppUpdateViewModel @Inject constructor(
                 }
             } else {
                 val raw = result.exceptionOrNull()
-                runCatching { android.util.Log.w("AppUpdateViewModel", "checkForUpdate failed", raw) }
+                SafeErrorHandler.logDiagnostic("AppUpdateViewModel", "check_for_update", raw)
                 _updateState.value = UpdateState.Error("تعذّر التحقق من التحديثات حالياً، يرجى المحاولة لاحقاً.")
             }
         }
@@ -83,7 +84,7 @@ class AppUpdateViewModel @Inject constructor(
                     installCurrentUpdate()
                 } else {
                     val raw = result.exceptionOrNull()
-                    runCatching { android.util.Log.w("AppUpdateViewModel", "downloadUpdate failed", raw) }
+                    SafeErrorHandler.logDiagnostic("AppUpdateViewModel", "download_update", raw)
                     _updateState.value = UpdateState.Error("فشل تحميل التحديث حالياً، يرجى المحاولة لاحقاً.")
                 }
             } catch (cancelled: CancellationException) {
@@ -111,9 +112,8 @@ class AppUpdateViewModel @Inject constructor(
         val result = appUpdateManager.installUpdate(file)
         if (result.isFailure) {
             val raw = result.exceptionOrNull()
-            runCatching { android.util.Log.w("AppUpdateViewModel", "installUpdate failed", raw) }
-            val msg = raw?.message?.takeIf { !it.contains("HTTP", ignoreCase = true) && !it.contains("GitHub", ignoreCase = true) }
-                ?: "فشل تثبيت التحديث"
+            SafeErrorHandler.logDiagnostic("AppUpdateViewModel", "install_update", raw)
+            val msg = SafeErrorHandler.toSafeMessage(raw, "فشل تثبيت التحديث")
             _updateState.value = UpdateState.Error(msg)
         }
     }
