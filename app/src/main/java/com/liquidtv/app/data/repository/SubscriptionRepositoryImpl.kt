@@ -1,7 +1,6 @@
 package com.liquidtv.app.data.repository
 
 import android.content.Context
-import android.util.Log
 import androidx.room.withTransaction
 import com.liquidtv.app.data.epg.XmltvParser
 import com.liquidtv.app.data.local.LiquidTVDatabase
@@ -36,7 +35,6 @@ import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
