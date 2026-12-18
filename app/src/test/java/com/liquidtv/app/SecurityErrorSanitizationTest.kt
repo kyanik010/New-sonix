@@ -1,6 +1,7 @@
 package com.liquidtv.app
 
 import android.content.Context
+import android.provider.Settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
@@ -103,6 +104,11 @@ class SecurityErrorSanitizationTest {
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
         context = ApplicationProvider.getApplicationContext()
+        Settings.Secure.putString(
+            context.contentResolver,
+            Settings.Secure.ANDROID_ID,
+            "robolectric-sec-device-id",
+        )
         server = MockWebServer()
         server.start()
         database = Room.inMemoryDatabaseBuilder(context, LiquidTVDatabase::class.java)
@@ -227,20 +233,29 @@ class SecurityErrorSanitizationTest {
 
         assertEquals(SafeErrorHandler.MSG_SERVER_UNAVAILABLE, SafeErrorHandler.toSafeMessage(XtreamHttpException(500)))
         assertEquals(SafeErrorHandler.MSG_SERVER_UNAVAILABLE, SafeErrorHandler.toSafeMessage(XtreamHttpException(503)))
-        assertEquals(SafeErrorHandler.MSG_SERVER_UNAVAILABLE, SafeErrorHandler.toSafeMessage(AddonHttpStatusException(502)))
+        assertEquals(
+            SafeErrorHandler.MSG_SERVER_UNAVAILABLE,
+            SafeErrorHandler.toSafeMessage(AddonHttpStatusException(502, "Bad Gateway")),
+        )
         assertEquals(SafeErrorHandler.MSG_INVALID_CREDENTIALS, SafeErrorHandler.toSafeMessage(XtreamHttpException(401)))
 
         assertEquals(
             SafeErrorHandler.MSG_INVALID_CREDENTIALS,
-            SafeErrorHandler.toSafeMessage(XtreamAuthException(XtreamAuthFailureReason.INVALID_CREDENTIALS)),
+            SafeErrorHandler.toSafeMessage(
+                XtreamAuthException(XtreamAuthFailureReason.INVALID_CREDENTIALS, "Invalid credentials"),
+            ),
         )
         assertEquals(
             SafeErrorHandler.MSG_SUBSCRIPTION_EXPIRED,
-            SafeErrorHandler.toSafeMessage(XtreamAuthException(XtreamAuthFailureReason.EXPIRED)),
+            SafeErrorHandler.toSafeMessage(
+                XtreamAuthException(XtreamAuthFailureReason.EXPIRED, "Account expired"),
+            ),
         )
         assertEquals(
             SafeErrorHandler.MSG_ACCOUNT_SUSPENDED,
-            SafeErrorHandler.toSafeMessage(XtreamAuthException(XtreamAuthFailureReason.SUSPENDED)),
+            SafeErrorHandler.toSafeMessage(
+                XtreamAuthException(XtreamAuthFailureReason.SUSPENDED, "Account suspended"),
+            ),
         )
 
         val unknownErr = RuntimeException("okhttp3.RealCall failed at http://198.51.100.44:8880/player_api.php?username=a&password=b")
@@ -412,7 +427,7 @@ class SecurityErrorSanitizationTest {
         val sonixRepo = SonixControlRepositoryImpl(
             context = context,
             api = panelApi,
-            identityStore = SonixDeviceIdentityStore(context),
+            identityStore = SonixDeviceIdentityStore(context, passThroughCrypto),
         )
 
         val catalogRes = sonixRepo.refreshAvailableServers(forceSync = true)
@@ -519,8 +534,8 @@ class SecurityErrorSanitizationTest {
         val raw = IOException("Failed to connect to seadtvyq1.live/127.0.0.1:80")
         val wrapped = XtreamNetworkException(
             kind = XtreamNetworkFailureKind.CONNECT,
-            safeMessage = SafeErrorHandler.MSG_CONNECTION_FAILED,
             rootCauseType = raw::class.java.simpleName,
+            message = SafeErrorHandler.MSG_CONNECTION_FAILED,
         )
         assertEquals(SafeErrorHandler.MSG_CONNECTION_FAILED, wrapped.message)
         assertEquals(null, wrapped.cause)
