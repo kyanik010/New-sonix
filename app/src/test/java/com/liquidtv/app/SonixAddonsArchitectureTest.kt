@@ -113,4 +113,37 @@ class SonixAddonsArchitectureTest {
         assertEquals("Example Show", meta.effectiveSearchTitle)
         assertEquals("tt1234567", meta.imdbId)
     }
+
+    @Test
+    fun dedicatedVideoAddon_isIsolatedFromExternalAudioRole() {
+        val videoAddon = StremioAddon(
+            id = DefaultAddonsRegistry.SONIX_VIDEO_ADDON_ID,
+            name = "SONIX VIDEO",
+            version = "5.1.0",
+            description = "Independent video addon",
+            url = "https://example.invalid/manifest.json",
+            types = listOf("tv"),
+            resources = listOf("catalog", "meta", "stream"),
+            enabled = true,
+            source = AddonSource.CUSTOM,
+        )
+        assertTrue(videoAddon.isDedicatedVideoAddon())
+        assertFalse(videoAddon.isDedicatedExternalAudioAddon())
+        assertTrue(videoAddon.isPlayableContentAddon())
+        assertTrue(AddonRole.CHANNELS in videoAddon.roles())
+        assertFalse(AddonRole.EXTERNAL_AUDIO in videoAddon.roles())
+        assertEquals(1, AddonContentRepository.selectEnabledContentAddons(listOf(videoAddon)).size)
+    }
+
+    @Test
+    fun audioAddon_remainsDistinctFromVideoAddonId() {
+        assertFalse(
+            DefaultAddonsRegistry.SONIX_ADDONS_ID.equals(
+                DefaultAddonsRegistry.SONIX_VIDEO_ADDON_ID,
+                ignoreCase = true,
+            ),
+        )
+        assertEquals("org.stremio.vavoo.clean", DefaultAddonsRegistry.SONIX_ADDONS_ID)
+        assertEquals("org.stremio.sonix.video", DefaultAddonsRegistry.SONIX_VIDEO_ADDON_ID)
+    }
 }
