@@ -227,6 +227,7 @@ fun SonixTelegramWelcomeDialog(
                     Box(
                         modifier = Modifier
                             .weight(1f)
+                            .testTag("sonix_welcome_later_button")
                             .clip(RoundedCornerShape(14.dp))
                             .background(colors.surface.copy(alpha = if (laterFocused) 0.55f else 0.32f))
                             .border(
@@ -234,14 +235,13 @@ fun SonixTelegramWelcomeDialog(
                                 color = if (laterFocused) colors.focus else colors.border,
                                 shape = RoundedCornerShape(14.dp),
                             )
+                            .focusable(interactionSource = laterInteraction)
                             .clickable(
                                 interactionSource = laterInteraction,
                                 indication = null,
                                 onClick = onLaterClick,
                             )
-                            .focusable(interactionSource = laterInteraction)
-                            .padding(vertical = 12.dp)
-                            .testTag("sonix_welcome_later_button"),
+                            .padding(vertical = 12.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
@@ -257,6 +257,7 @@ fun SonixTelegramWelcomeDialog(
                     Box(
                         modifier = Modifier
                             .weight(1.3f)
+                            .testTag("sonix_welcome_join_button")
                             .clip(RoundedCornerShape(14.dp))
                             .background(
                                 Brush.linearGradient(
@@ -269,6 +270,7 @@ fun SonixTelegramWelcomeDialog(
                                 shape = RoundedCornerShape(14.dp),
                             )
                             .focusRequester(joinFocusRequester)
+                            .focusable(interactionSource = joinInteraction)
                             .clickable(
                                 interactionSource = joinInteraction,
                                 indication = null,
@@ -280,9 +282,7 @@ fun SonixTelegramWelcomeDialog(
                                 )
                                 onJoinClick()
                             }
-                            .focusable(interactionSource = joinInteraction)
-                            .padding(vertical = 12.dp)
-                            .testTag("sonix_welcome_join_button"),
+                            .padding(vertical = 12.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(

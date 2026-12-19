@@ -601,7 +601,7 @@ class RedesignUiAndLogicTest {
             }
         }
 
-        composeRule.onNodeWithTag("settings_section_subscriptions").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_section_addons").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_content_list")
             .performScrollToNode(hasTestTag("setting_clear_cache"))
         composeRule.onNodeWithTag("setting_clear_cache").assertIsDisplayed()

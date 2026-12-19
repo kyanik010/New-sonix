@@ -73,21 +73,25 @@ class HomeTelegramAndStoreCardsTest {
     @Test
     fun homeHeader_responsiveWidths_showBothCards() {
         val widths = listOf(1280.dp, 800.dp, 640.dp, 390.dp)
-        for (w in widths) {
-            composeRule.setContent {
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                    LiquidTVTheme {
-                        Box(modifier = Modifier.width(w)) {
-                            HomeHeader(
-                                subscription = null,
-                                clockVisible = true,
-                                isCompact = w < 600.dp,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
+        val currentWidth = androidx.compose.runtime.mutableStateOf(widths.first())
+        composeRule.setContent {
+            val w = currentWidth.value
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                LiquidTVTheme {
+                    Box(modifier = Modifier.width(w)) {
+                        HomeHeader(
+                            subscription = null,
+                            clockVisible = true,
+                            isCompact = w < 600.dp,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
                 }
             }
+        }
+        for (w in widths) {
+            composeRule.runOnIdle { currentWidth.value = w }
+            composeRule.waitForIdle()
             composeRule.onNodeWithTag("home_telegram_card").assertIsDisplayed()
             composeRule.onNodeWithTag("home_store_card").assertIsDisplayed()
             composeRule.onAllNodesWithText("+966548295936").fetchSemanticsNodes().let {

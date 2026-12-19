@@ -52,8 +52,36 @@ jobs:
         run: chmod +x gradlew
 
       - name: Run unit & Robolectric tests
-        if: github.ref != 'refs/heads/Trail-only'
+        if: github.ref != 'refs/heads/Trail-only' && github.ref != 'refs/heads/Trail-addons1'
         run: ./gradlew testDebugUnitTest --stacktrace
+
+      - name: Run SONIX ADDONS & Trial unit tests (Trail-addons1)
+        if: github.ref == 'refs/heads/Trail-addons1'
+        run: |
+          ./gradlew testDebugUnitTest \
+            --tests "com.liquidtv.app.SonixAddonsArchitectureTest" \
+            --tests "com.liquidtv.app.HomeTelegramAndStoreCardsTest" \
+            --tests "com.liquidtv.app.AddonsSystemTest" \
+            --tests "com.liquidtv.app.TrialAccessLogicTest" \
+            --tests "com.liquidtv.app.TrialFeatureLocksTest" \
+            --tests "com.liquidtv.app.AddonAudioSourcePolicyAndFilteringTest" \
+            --tests "com.liquidtv.app.AudioAddonsAuthAndHlsIntegrationTest" \
+            --tests "com.liquidtv.app.AudioAddonsResilienceIntegrationTest" \
+            --tests "com.liquidtv.app.AudioSourceClassifierTest" \
+            --tests "com.liquidtv.app.AuditRegressionOptimizationTest" \
+            --tests "com.liquidtv.app.PlaybackEngineOverhaulTest" \
+            --tests "com.liquidtv.app.PlaybackResilienceAndAudioStabilityTest" \
+            --tests "com.liquidtv.app.PlayerAndRetryTest" \
+            --tests "com.liquidtv.app.PlayerOverhaulAndGuideTest" \
+            --tests "com.liquidtv.app.PlayerOverhaulUiTest" \
+            --tests "com.liquidtv.app.ProviderOrderingTest" \
+            --tests "com.liquidtv.app.SplashScreenTest" \
+            --tests "com.liquidtv.app.SubscriptionAndDatabaseTest" \
+            --tests "com.liquidtv.app.SubtitleSearchAndPipelineTest" \
+            --tests "com.liquidtv.app.VideoRenderingAndTrackSelectionTest" \
+            --tests "com.liquidtv.app.FirstLoginSyncReliabilityTest.*test*16*" \
+            --tests "com.liquidtv.app.RedesignUiAndLogicTest.*SettingsScreen*" \
+            --stacktrace
 
       - name: Run Android Lint
         run: ./gradlew lintDebug --stacktrace

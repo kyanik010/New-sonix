@@ -902,7 +902,9 @@ class FirstLoginSyncReliabilityTest {
         assertTrue(composeRule.onAllNodes(hasTestTag("login_brand_title")).fetchSemanticsNodes().isEmpty())
         composeRule.onNodeWithTag("sonix_telegram_welcome_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("sonix_welcome_later_button").performClick()
-        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodes(hasTestTag("sonix_telegram_welcome_dialog")).fetchSemanticsNodes().isEmpty()
+        }
         assertTrue(composeRule.onAllNodes(hasTestTag("sonix_telegram_welcome_dialog")).fetchSemanticsNodes().isEmpty())
     }
 
