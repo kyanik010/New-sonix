@@ -152,6 +152,9 @@ data class StremioAddon(
     fun isDedicatedExternalAudioAddon(): Boolean =
         id.equals(DefaultAddonsRegistry.SONIX_ADDONS_ID, ignoreCase = true)
 
+    fun isDedicatedVideoAddon(): Boolean =
+        id.equals(DefaultAddonsRegistry.SONIX_VIDEO_ADDON_ID, ignoreCase = true)
+
     private fun isProtectedNonContentDefault(): Boolean =
         isDedicatedExternalAudioAddon() ||
             id.equals(DefaultAddonsRegistry.CINEMETA_ID, ignoreCase = true) ||
@@ -198,6 +201,14 @@ data class StremioAddon(
 
         if (isSonixAudio) {
             add(AddonRole.EXTERNAL_AUDIO)
+            if (supportsResource("meta")) add(AddonRole.METADATA)
+            return@buildSet
+        }
+
+        if (isDedicatedVideoAddon()) {
+            if (supportsResource("catalog") && supportsResource("stream")) {
+                add(AddonRole.CHANNELS)
+            }
             if (supportsResource("meta")) add(AddonRole.METADATA)
             return@buildSet
         }
@@ -545,6 +556,7 @@ object DefaultAddonsRegistry {
     const val OPENSUBTITLES_V3_ID = "org.stremio.opensubtitlesv3"
     const val OPENSUBTITLES_PRO_ID = "opensubtitles-pro"
     const val SONIX_ADDONS_ID = "org.stremio.vavoo.clean"
+    const val SONIX_VIDEO_ADDON_ID = "org.stremio.sonix.video"
 
     private val EXCLUDED_LEGACY_IDS = setOf("sonix.audio")
 
@@ -615,10 +627,14 @@ object DefaultAddonsRegistry {
         val filtered = stored.filterNot { isExcludedLegacyAddon(it.id, it.name) }.toMutableList()
         for (seed in defaultAddons) {
             val normalizedSeedUrl = seed.url.trim().trimEnd('/')
-            val idx = filtered.indexOfFirst {
-                it.id.equals(seed.id, ignoreCase = true) ||
-                    it.url.trim().trimEnd('/').equals(normalizedSeedUrl, ignoreCase = true)
-            }
+            val idx = filtered.indexOfFirst { it.id.equals(seed.id, ignoreCase = true) }
+                .takeIf { it >= 0 }
+                ?: filtered.indexOfFirst { candidate ->
+                    val sameUrl = candidate.url.trim().trimEnd('/').equals(normalizedSeedUrl, ignoreCase = true)
+                    val isVideoVsAudio = seed.id.equals(SONIX_ADDONS_ID, ignoreCase = true) &&
+                        candidate.isDedicatedVideoAddon()
+                    sameUrl && !isVideoVsAudio
+                }
             if (idx < 0) {
                 filtered.add(seed)
             } else {
