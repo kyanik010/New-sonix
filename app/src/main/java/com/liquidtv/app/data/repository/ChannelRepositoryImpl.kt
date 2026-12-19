@@ -18,7 +18,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class ChannelRepositoryImpl @Inject constructor(
+class ChannelRepositoryImpl private constructor(
     private val subscriptionDao: SubscriptionDao,
     private val channelDao: ChannelDao,
     private val seriesDao: SeriesDao,
@@ -29,7 +29,34 @@ class ChannelRepositoryImpl @Inject constructor(
     private val xtreamApi: XtreamApiService,
     private val prefs: UserPreferencesRepository,
     private val addonContentRepository: AddonContentRepository?,
+    @Suppress("UNUSED_PARAMETER") internalMarker: Boolean,
 ) : ChannelRepository {
+
+    @Inject
+    constructor(
+        subscriptionDao: SubscriptionDao,
+        channelDao: ChannelDao,
+        seriesDao: SeriesDao,
+        categoryDao: CategoryDao,
+        watchHistoryDao: WatchHistoryDao,
+        epgDao: EpgDao,
+        subscriptionRepository: SubscriptionRepository,
+        xtreamApi: XtreamApiService,
+        prefs: UserPreferencesRepository,
+        addonContentRepository: AddonContentRepository,
+    ) : this(
+        subscriptionDao = subscriptionDao,
+        channelDao = channelDao,
+        seriesDao = seriesDao,
+        categoryDao = categoryDao,
+        watchHistoryDao = watchHistoryDao,
+        epgDao = epgDao,
+        subscriptionRepository = subscriptionRepository,
+        xtreamApi = xtreamApi,
+        prefs = prefs,
+        addonContentRepository = addonContentRepository,
+        internalMarker = false,
+    )
 
     /**
      * Secondary constructor retained strictly for legacy unit tests that instantiate
@@ -56,6 +83,7 @@ class ChannelRepositoryImpl @Inject constructor(
         xtreamApi = xtreamApi,
         prefs = prefs,
         addonContentRepository = null,
+        internalMarker = false,
     )
 
     private fun activeSubIdFlow(): Flow<String?> =
