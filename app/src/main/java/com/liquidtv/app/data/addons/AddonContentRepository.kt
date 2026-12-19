@@ -1135,7 +1135,12 @@ class AddonContentRepository @Inject constructor(
         private val IMDB_REGEX = Regex("^tt\\d+$")
 
         fun selectEnabledContentAddons(addons: List<StremioAddon>): List<StremioAddon> =
-            addons.filter { it.enabled && it.isPlayableContentAddon() }
+            addons.filter {
+                it.enabled &&
+                    !it.isDedicatedExternalAudioAddon() &&
+                    !it.id.equals(DefaultAddonsRegistry.SONIX_ADDONS_ID, ignoreCase = true) &&
+                    it.isPlayableContentAddon()
+            }
 
         fun selectEnabledCatalogAddons(addons: List<StremioAddon>): List<StremioAddon> =
             addons.filter { it.enabled && it.canProvideCatalogContent() }
