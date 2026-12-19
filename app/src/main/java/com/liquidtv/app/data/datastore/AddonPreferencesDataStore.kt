@@ -74,7 +74,17 @@ class AddonPreferencesDataStore @Inject constructor(
         if (DefaultAddonsRegistry.isExcludedLegacyAddon(addon.id, addon.name)) return
         store.editAddons { prefs ->
             val current = decodeAddons(prefs[Keys.INSTALLED_ADDONS_JSON]).toMutableList()
-            val idx = current.indexOfFirst { it.id == addon.id || it.url == addon.url }
+            val normalizedUrl = addon.url.trim().trimEnd('/')
+            val idx = current.indexOfFirst { it.id.equals(addon.id, ignoreCase = true) }
+                .takeIf { it >= 0 }
+                ?: current.indexOfFirst { existing ->
+                    val sameUrl = existing.url.trim().trimEnd('/').equals(normalizedUrl, ignoreCase = true)
+                    val protectedMismatch = (DefaultAddonsRegistry.isDefaultAddon(existing.id) || DefaultAddonsRegistry.isDefaultAddon(addon.id)) &&
+                        !existing.id.equals(addon.id, ignoreCase = true)
+                    val videoAudioMismatch = (existing.isDedicatedVideoAddon() && addon.isDedicatedExternalAudioAddon()) ||
+                        (existing.isDedicatedExternalAudioAddon() && addon.isDedicatedVideoAddon())
+                    sameUrl && !protectedMismatch && !videoAudioMismatch
+                }
             if (idx >= 0) {
                 current[idx] = addon
             } else {
