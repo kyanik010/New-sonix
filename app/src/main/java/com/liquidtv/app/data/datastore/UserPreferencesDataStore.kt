@@ -48,6 +48,7 @@ class UserPreferencesDataStore @Inject constructor(
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
         val LAST_SEARCH_QUERY = stringPreferencesKey("last_search_query")
         val SEARCH_HISTORY = stringPreferencesKey("search_history")
+        val TELEGRAM_WELCOME_DISMISSED = booleanPreferencesKey("telegram_welcome_dismissed")
     }
 
     private val store get() = context.dataStore
@@ -97,6 +98,7 @@ class UserPreferencesDataStore @Inject constructor(
                 hasParentalPin = !pinHash.isNullOrBlank(),
                 githubRepo = resolveUpdateRepository(prefs[Keys.GITHUB_REPO]),
                 autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
+                telegramWelcomeDismissed = prefs[Keys.TELEGRAM_WELCOME_DISMISSED] ?: false,
             )
         }
 
@@ -275,6 +277,9 @@ class UserPreferencesDataStore @Inject constructor(
 
     override suspend fun clearSearchHistory() =
         store.edit { it.remove(Keys.SEARCH_HISTORY) }
+
+    override suspend fun setTelegramWelcomeDismissed(dismissed: Boolean) =
+        store.edit { it[Keys.TELEGRAM_WELCOME_DISMISSED] = dismissed }
 }
 
 private suspend fun DataStore<Preferences>.edit(transform: (MutablePreferences) -> Unit) {

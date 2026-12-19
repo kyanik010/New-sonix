@@ -153,10 +153,14 @@ class AddonsViewModel @Inject constructor(
                 )
             }.onSuccess { verified ->
                 addonPreferencesRepository.upsertAddon(verified.copy(enabled = true))
+                val compatWarning = verified.compatibilityIssueAr()
+                val roleLabels = verified.roles().joinToString("، ") { it.labelAr }
                 _uiState.update {
                     it.copy(
                         busyAddonId = null,
-                        statusMessage = "تم تثبيت ${verified.name} بنجاح",
+                        statusMessage = compatWarning?.let { w ->
+                            "تم تثبيت ${verified.name} مع تنبيه: $w"
+                        } ?: "تم تثبيت ${verified.name} بنجاح ($roleLabels)",
                     )
                 }
             }.onFailure { err ->
@@ -191,11 +195,15 @@ class AddonsViewModel @Inject constructor(
                 )
             }.onSuccess { verified ->
                 addonPreferencesRepository.upsertAddon(verified.copy(enabled = true))
+                val compatWarning = verified.compatibilityIssueAr()
+                val roleLabels = verified.roles().joinToString("، ") { it.labelAr }
                 _uiState.update {
                     it.copy(
                         isInstallingManualUrl = false,
                         manifestUrlInput = "",
-                        statusMessage = "تم تثبيت ${verified.name} عبر الرابط المباشر",
+                        statusMessage = compatWarning?.let { w ->
+                            "تم تثبيت ${verified.name} مع تنبيه: $w"
+                        } ?: "تم تثبيت ${verified.name} ($roleLabels)",
                     )
                 }
             }.onFailure { err ->
@@ -213,9 +221,14 @@ class AddonsViewModel @Inject constructor(
         viewModelScope.launch {
             val nextEnabled = !addon.enabled
             addonPreferencesRepository.setAddonEnabled(addon.id, nextEnabled)
+            val compatWarning = if (nextEnabled) addon.compatibilityIssueAr() else null
             _uiState.update {
                 it.copy(
-                    statusMessage = if (nextEnabled) "تم تفعيل ${addon.name}" else "تم تعطيل ${addon.name}",
+                    statusMessage = when {
+                        !nextEnabled -> "تم تعطيل ${addon.name}"
+                        compatWarning != null -> "تم تفعيل ${addon.name} مع تنبيه: $compatWarning"
+                        else -> "تم تفعيل ${addon.name}"
+                    },
                 )
             }
         }
@@ -232,10 +245,13 @@ class AddonsViewModel @Inject constructor(
                 )
             }.onSuccess { updated ->
                 addonPreferencesRepository.upsertAddon(updated.copy(enabled = addon.enabled))
+                val compatWarning = updated.compatibilityIssueAr()
                 _uiState.update {
                     it.copy(
                         busyAddonId = null,
-                        statusMessage = "تم تحديث بيانات ${updated.name} (v${updated.version})",
+                        statusMessage = compatWarning?.let { w ->
+                            "تم تحديث ${updated.name} مع تنبيه: $w"
+                        } ?: "تم تحديث بيانات ${updated.name} (v${updated.version})",
                     )
                 }
             }.onFailure { err ->

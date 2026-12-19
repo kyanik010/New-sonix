@@ -70,6 +70,38 @@ data class StremioCatalogMeta(
     val genres: List<String> = emptyList(),
     val poster: String? = null,
     val logo: String? = null,
+    val background: String? = null,
+    val description: String? = null,
+    val releaseInfo: String? = null,
+    val imdbRating: String? = null,
+    val imdbId: String? = null,
+)
+
+data class StremioVideoItem(
+    val id: String,
+    val title: String,
+    val season: Int,
+    val episode: Int,
+    val overview: String? = null,
+    val thumbnail: String? = null,
+    val released: String? = null,
+)
+
+data class StremioDetailedMeta(
+    val id: String,
+    val type: String,
+    val name: String,
+    val poster: String? = null,
+    val background: String? = null,
+    val logo: String? = null,
+    val description: String? = null,
+    val genres: List<String> = emptyList(),
+    val releaseInfo: String? = null,
+    val imdbRating: String? = null,
+    val cast: List<String> = emptyList(),
+    val director: List<String> = emptyList(),
+    val imdbId: String? = null,
+    val videos: List<StremioVideoItem> = emptyList(),
 )
 
 data class StremioStreamItem(
@@ -134,7 +166,7 @@ class StremioAddonClient @Inject constructor(
             "ملف تعريف الإضافة غير مكتمل أو لا يحتوي على معرّف واسم صالحين."
         }
         require(!DefaultAddonsRegistry.isExcludedLegacyAddon(id, name)) {
-            "هذه الإضافة غير مدعومة في SONIX IPTV."
+            "هذه الإضافة غير مدعومة في SONIX ADDONS."
         }
         normalizeAddonObject(
             raw = json,
@@ -334,6 +366,15 @@ class StremioAddonClient @Inject constructor(
                     .ifEmpty { extractStringList(obj.optJSONArray("genre")) { it.toString() } }
                 val poster = obj.optString("poster").trim().takeIf { it.isNotBlank() }
                 val logo = obj.optString("logo").trim().takeIf { it.isNotBlank() }
+                val background = obj.optString("background").trim().takeIf { it.isNotBlank() }
+                val description = obj.optString("description").trim().takeIf { it.isNotBlank() }
+                val releaseInfo = obj.optString("releaseInfo").trim()
+                    .ifBlank { obj.optString("year").trim() }
+                    .takeIf { it.isNotBlank() }
+                val imdbRating = obj.optString("imdbRating").trim().takeIf { it.isNotBlank() }
+                val imdbId = obj.optString("imdb_id").trim()
+                    .takeIf { IMDB_REGEX.matches(it) }
+                    ?: id.takeIf { IMDB_REGEX.matches(it) }
                 add(
                     StremioCatalogMeta(
                         id = id,
@@ -342,16 +383,125 @@ class StremioAddonClient @Inject constructor(
                         genres = genres,
                         poster = poster,
                         logo = logo,
+                        background = background,
+                        description = description,
+                        releaseInfo = releaseInfo,
+                        imdbRating = imdbRating,
+                        imdbId = imdbId,
                     ),
                 )
             }
         }
     }
 
+    /**
+     * Fetches full metadata and (for series) episode video entries from an addon's `/meta/` resource.
+     */
+    suspend fun fetchAddonMeta(
+        addon: StremioAddon,
+        type: String,
+        itemId: String,
+    ): StremioDetailedMeta? = withContext(Dispatchers.IO) {
+        val base = addon.baseUrl()
+        val encodedType = encodePathParam(type)
+        val encodedItemId = encodePathParam(itemId)
+        val url = "$base/meta/$encodedType/$encodedItemId.json"
+        val payload = fetchText(url, callTimeoutMs = ADDON_CATALOG_TIMEOUT_MS)
+        val root = JSONObject(payload)
+        val metaObj = root.optJSONObject("meta") ?: return@withContext null
+        val id = metaObj.optString("id").trim().ifBlank { itemId }
+        val name = metaObj.optString("name").trim().ifBlank { metaObj.optString("title").trim() }
+        if (name.isBlank()) return@withContext null
+        val metaType = metaObj.optString("type").trim().ifBlank { type }
+        val genres = extractStringList(metaObj.optJSONArray("genres")) { it.toString() }
+            .ifEmpty { extractStringList(metaObj.optJSONArray("genre")) { it.toString() } }
+        val cast = extractStringList(metaObj.optJSONArray("cast")) { it.toString() }
+        val director = extractStringList(metaObj.optJSONArray("director")) { it.toString() }
+        val imdbId = metaObj.optString("imdb_id").trim()
+            .takeIf { IMDB_REGEX.matches(it) }
+            ?: id.takeIf { IMDB_REGEX.matches(it) }
+            ?: itemId.takeIf { IMDB_REGEX.matches(it) }
+
+        val videosArr = metaObj.optJSONArray("videos")
+        val videos = buildList {
+            if (videosArr != null) {
+                for (i in 0 until videosArr.length()) {
+                    val v = videosArr.optJSONObject(i) ?: continue
+                    val vidId = v.optString("id").trim()
+                    if (vidId.isBlank()) continue
+                    val season = v.optInt("season", 1).coerceAtLeast(0)
+                    val episode = v.optInt("episode", v.optInt("number", i + 1)).coerceAtLeast(1)
+                    val title = v.optString("title").trim()
+                        .ifBlank { v.optString("name").trim() }
+                        .ifBlank { "الحلقة $episode" }
+                    add(
+                        StremioVideoItem(
+                            id = vidId,
+                            title = title,
+                            season = if (season == 0) 1 else season,
+                            episode = episode,
+                            overview = v.optString("overview").trim()
+                                .ifBlank { v.optString("description").trim() }
+                                .takeIf { it.isNotBlank() },
+                            thumbnail = v.optString("thumbnail").trim().takeIf { it.isNotBlank() },
+                            released = v.optString("released").trim().takeIf { it.isNotBlank() },
+                        ),
+                    )
+                }
+            }
+        }
+
+        StremioDetailedMeta(
+            id = id,
+            type = metaType,
+            name = name,
+            poster = metaObj.optString("poster").trim().takeIf { it.isNotBlank() },
+            background = metaObj.optString("background").trim().takeIf { it.isNotBlank() },
+            logo = metaObj.optString("logo").trim().takeIf { it.isNotBlank() },
+            description = metaObj.optString("description").trim().takeIf { it.isNotBlank() },
+            genres = genres,
+            releaseInfo = metaObj.optString("releaseInfo").trim()
+                .ifBlank { metaObj.optString("year").trim() }
+                .takeIf { it.isNotBlank() },
+            imdbRating = metaObj.optString("imdbRating").trim().takeIf { it.isNotBlank() },
+            cast = cast,
+            director = director,
+            imdbId = imdbId,
+            videos = videos,
+        )
+    }
+
+    /**
+     * Fetches playable streams for content addons (Live TV channels, Movies, Series episodes)
+     * WITHOUT applying the Audio Addons CLEAN/NO_FREEZE filter policy.
+     */
+    suspend fun fetchAddonContentStreams(
+        addon: StremioAddon,
+        type: String,
+        itemId: String,
+    ): List<StremioStreamItem> = fetchAddonStreamsInternal(
+        addon = addon,
+        type = type,
+        itemId = itemId,
+        applyAudioSourcePolicy = false,
+    )
+
     suspend fun fetchAddonStreams(
         addon: StremioAddon,
         type: String,
         itemId: String,
+    ): List<StremioStreamItem> = fetchAddonStreamsInternal(
+        addon = addon,
+        type = type,
+        itemId = itemId,
+        applyAudioSourcePolicy = true,
+    )
+
+    private suspend fun fetchAddonStreamsInternal(
+        addon: StremioAddon,
+        type: String,
+        itemId: String,
+        applyAudioSourcePolicy: Boolean,
     ): List<StremioStreamItem> = withContext(Dispatchers.IO) {
         val base = addon.baseUrl()
         val encodedType = encodePathParam(type)
@@ -393,7 +543,7 @@ class StremioAddonClient @Inject constructor(
                 )
             }
         }
-        if (com.liquidtv.app.data.audio.AddonAudioSourcePolicy.isAudioAddon(addon)) {
+        if (applyAudioSourcePolicy && com.liquidtv.app.data.audio.AddonAudioSourcePolicy.isAudioAddon(addon)) {
             com.liquidtv.app.data.audio.AddonAudioSourcePolicy.filterAllowedStreamItems(parsedItems)
         } else {
             parsedItems
@@ -654,6 +804,8 @@ class StremioAddonClient @Inject constructor(
         val searchCatalogs = extractSearchCatalogIds(manifest)
         val catalogDescriptors = extractCatalogDescriptors(manifest)
             .ifEmpty { fallback?.catalogs.orEmpty() }
+        val idPrefixes = extractStringList(manifest.optJSONArray("idPrefixes")) { it.toString() }
+            .ifEmpty { fallback?.idPrefixes.orEmpty() }
 
         return StremioAddon(
             id = id,
@@ -670,6 +822,7 @@ class StremioAddonClient @Inject constructor(
             hasSearchCatalog = searchCatalogs.values.any { it.isNotEmpty() } || (fallback?.hasSearchCatalog == true),
             searchCatalogIdsByType = if (searchCatalogs.isNotEmpty()) searchCatalogs else fallback?.searchCatalogIdsByType.orEmpty(),
             catalogs = catalogDescriptors,
+            idPrefixes = idPrefixes,
         )
     }
 
@@ -698,6 +851,7 @@ class StremioAddonClient @Inject constructor(
                 if (type.isBlank() || id.isBlank()) continue
                 val name = cat.optString("name").trim()
                 val extraNames = mutableListOf<String>()
+                val extraRequiredNames = mutableListOf<String>()
                 var searchRequired = false
                 val extra = cat.optJSONArray("extra")
                 if (extra != null) {
@@ -706,8 +860,11 @@ class StremioAddonClient @Inject constructor(
                         val eName = extraObj.optString("name").trim()
                         if (eName.isNotBlank()) {
                             extraNames += eName
-                            if (eName == "search" && extraObj.optBoolean("isRequired", false)) {
-                                searchRequired = true
+                            if (extraObj.optBoolean("isRequired", false)) {
+                                extraRequiredNames += eName
+                                if (eName == "search") {
+                                    searchRequired = true
+                                }
                             }
                         }
                     }
@@ -722,8 +879,10 @@ class StremioAddonClient @Inject constructor(
                 val extraRequired = cat.optJSONArray("extraRequired")
                 if (extraRequired != null) {
                     for (j in 0 until extraRequired.length()) {
-                        if (extraRequired.optString(j).trim() == "search") {
-                            searchRequired = true
+                        val reqName = extraRequired.optString(j).trim()
+                        if (reqName.isNotBlank()) {
+                            if (reqName !in extraRequiredNames) extraRequiredNames += reqName
+                            if (reqName == "search") searchRequired = true
                         }
                     }
                 }
@@ -734,6 +893,7 @@ class StremioAddonClient @Inject constructor(
                         name = name,
                         extraNames = extraNames.distinct(),
                         searchRequired = searchRequired,
+                        extraRequired = extraRequiredNames.distinct(),
                     ),
                 )
             }

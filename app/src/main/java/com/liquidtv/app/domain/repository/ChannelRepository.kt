@@ -1,7 +1,9 @@
 package com.liquidtv.app.domain.repository
 
+import com.liquidtv.app.data.remote.StremioStreamItem
 import com.liquidtv.app.domain.model.*
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 
 interface ChannelRepository {
@@ -41,6 +43,10 @@ interface ChannelRepository {
 
     fun observeChannelEpg(channel: Channel): Flow<ChannelEpgSummary>
     suspend fun fetchShortEpgIfNeeded(channel: Channel): ChannelEpgSummary
+
+    fun observeAddonContentStatus(): Flow<AddonContentStatus> = flowOf(AddonContentStatus())
+    suspend fun resolveAddonStreams(channel: Channel): Result<List<StremioStreamItem>> =
+        Result.success(emptyList())
 
     suspend fun refreshPlaylists(): Result<Unit>
     suspend fun clearWatchHistory()

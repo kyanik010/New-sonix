@@ -50,4 +50,5 @@ interface UserPreferencesRepository {
     suspend fun addSearchHistory(query: String)
     suspend fun removeSearchHistory(query: String)
     suspend fun clearSearchHistory()
+    suspend fun setTelegramWelcomeDismissed(dismissed: Boolean) = Unit
 }

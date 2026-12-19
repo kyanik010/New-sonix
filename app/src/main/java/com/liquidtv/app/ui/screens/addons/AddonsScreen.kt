@@ -730,13 +730,62 @@ private fun AddonCard(
                         }
                     }
 
+                    val roles = remember(addon) { addon.roles() }
+                    val compatIssue = remember(addon) { addon.compatibilityIssueAr() }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(top = 4.dp),
+                    ) {
+                        if (isDefault) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(colors.accent.copy(alpha = 0.22f))
+                                    .border(1.dp, colors.accent.copy(alpha = 0.65f), RoundedCornerShape(50))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
+                                Text(
+                                    text = "محمية",
+                                    style = LiquidTypography.LabelSmall,
+                                    color = colors.accentText,
+                                )
+                            }
+                        }
+                        roles.forEach { role ->
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(colors.surface.copy(alpha = 0.72f))
+                                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                            ) {
+                                Text(
+                                    text = role.labelAr,
+                                    style = LiquidTypography.LabelSmall,
+                                    color = colors.textSecondary,
+                                )
+                            }
+                        }
+                    }
+
                     Text(
                         text = addon.description.ifBlank { "إضافة متوافقة مع البث والترجمة والمحتوى" },
                         style = LiquidTypography.BodySmall,
                         color = colors.textSecondary,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 4.dp),
                     )
+                    if (compatIssue != null) {
+                        Text(
+                            text = compatIssue,
+                            style = LiquidTypography.LabelSmall,
+                            color = colors.warning,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 3.dp),
+                        )
+                    }
                 }
 
                 if (isInstalledTab) {

@@ -18,6 +18,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
+import com.liquidtv.app.data.addons.AddonContentRepository
 import com.liquidtv.app.data.remote.LoadedExternalSubtitle
 import com.liquidtv.app.data.audio.AddonAudioCatalogRepository
 import com.liquidtv.app.data.audio.AudioSourceClassifier
@@ -833,6 +834,8 @@ class PlayerViewModel @Inject constructor(
                     val nextEp = if (epIdx in 0 until siblings.lastIndex) siblings[epIdx + 1].id else null
 
                     val seriesDisplayName = series?.name?.takeIf { it.isNotBlank() }
+                        ?: episode.seriesName?.takeIf { it.isNotBlank() }
+                    val resolvedImdbId = episode.imdbId ?: series?.imdbId
                     val syntheticChannel = Channel(
                         id = episode.id,
                         subscriptionId = episode.subscriptionId,
@@ -846,6 +849,12 @@ class PlayerViewModel @Inject constructor(
                         plot = episode.plot,
                         durationSec = episode.durationSec,
                         resumePositionMs = episode.resumePositionMs,
+                        addonId = episode.addonId,
+                        addonItemId = episode.externalEpisodeId,
+                        imdbId = resolvedImdbId,
+                        sourceSeriesName = seriesDisplayName,
+                        seasonNumber = episode.seasonNumber,
+                        episodeNumber = episode.episodeNumber,
                     )
                     val subtitleMeta = SubtitleMediaMetadata(
                         title = episode.title,
@@ -853,6 +862,7 @@ class PlayerViewModel @Inject constructor(
                         seriesName = seriesDisplayName ?: episode.title,
                         seasonNumber = episode.seasonNumber,
                         episodeNumber = episode.episodeNumber,
+                        imdbId = resolvedImdbId,
                     )
                     _state.update {
                         it.copy(
@@ -873,7 +883,8 @@ class PlayerViewModel @Inject constructor(
                             previousEpisodeId = prevEp,
                         )
                     }
-                    startPlayback(syntheticChannel, resumeMs = episode.resumePositionMs, sessionId = sessionId)
+                    val resolvedEpisode = resolveAddonPlaybackChannel(syntheticChannel, sessionId) ?: return@launch
+                    startPlayback(resolvedEpisode.channel, resumeMs = episode.resumePositionMs, sessionId = sessionId, extraCandidates = resolvedEpisode.extraCandidates)
                     channelRepository.recordEpisodeWatch(episode.id, episode.resumePositionMs, (episode.durationSec ?: 0) * 1000L)
                 }
                 MediaType.LIVE, MediaType.MOVIE -> {
@@ -914,6 +925,7 @@ class PlayerViewModel @Inject constructor(
                     val subtitleMeta = SubtitleMediaMetadata(
                         title = channel.name,
                         mediaType = channel.mediaType,
+                        imdbId = channel.imdbId,
                     )
                     _state.update {
                         it.copy(
@@ -936,7 +948,8 @@ class PlayerViewModel @Inject constructor(
                         )
                     }
                     val startPos = if (channel.mediaType == MediaType.MOVIE) channel.resumePositionMs else 0L
-                    startPlayback(channel, resumeMs = startPos, sessionId = sessionId)
+                    val resolvedChannel = resolveAddonPlaybackChannel(channel, sessionId) ?: return@launch
+                    startPlayback(resolvedChannel.channel, resumeMs = startPos, sessionId = sessionId, extraCandidates = resolvedChannel.extraCandidates)
                     channelRepository.recordWatch(channel.id, startPos, (channel.durationSec ?: 0) * 1000L)
                     if (channel.mediaType == MediaType.LIVE) {
                         observeEpgForChannel(channel)
@@ -991,17 +1004,75 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
+    private data class ResolvedAddonPlayback(
+        val channel: Channel,
+        val extraCandidates: List<PlaybackCandidate> = emptyList(),
+    )
+
+    private suspend fun resolveAddonPlaybackChannel(
+        channel: Channel,
+        sessionId: Long,
+    ): ResolvedAddonPlayback? {
+        if (channel.addonId.isNullOrBlank() || !AddonContentRepository.isAddonPlaceholderUrl(channel.streamUrl)) {
+            return ResolvedAddonPlayback(channel)
+        }
+        val result = channelRepository.resolveAddonStreams(channel)
+        if (sessionId != activeSessionId) return null
+        val streams = result.getOrElse { err ->
+            _state.update {
+                it.copy(
+                    isBuffering = false,
+                    isError = true,
+                    errorMessage = err.message ?: "تعذّر جلب رابط البث من الإضافة.",
+                )
+            }
+            return null
+        }
+        val primary = streams.firstOrNull()
+        if (primary == null) {
+            _state.update {
+                it.copy(
+                    isBuffering = false,
+                    isError = true,
+                    errorMessage = "لا توجد روابط بث متاحة لهذا المحتوى حالياً.",
+                )
+            }
+            return null
+        }
+        val resolvedChannel = channel.copy(
+            streamUrl = primary.url,
+            httpHeaders = primary.headers.ifEmpty { channel.httpHeaders },
+        )
+        val extra = streams.drop(1).take(MAX_PLAYBACK_CANDIDATES - 1).mapIndexed { idx, s ->
+            PlaybackCandidate(
+                url = s.url,
+                explicitExtension = null,
+                forceAutoSniff = false,
+                headers = s.headers,
+                kind = CandidateKind.DIRECT_SOURCE,
+                addedReason = "addon_stream_alt_${idx + 1}",
+            )
+        }
+        _state.update { it.copy(channel = resolvedChannel) }
+        return ResolvedAddonPlayback(resolvedChannel, extra)
+    }
+
     private fun startPlayback(
         channel: Channel,
         resumeMs: Long = 0L,
         resetCandidatePlan: Boolean = true,
         sessionId: Long = activeSessionId,
+        extraCandidates: List<PlaybackCandidate> = emptyList(),
     ) {
         if (sessionId != activeSessionId) return
         if (resetCandidatePlan || activeCandidateChannelId != channel.id || activeCandidates.isEmpty()) {
             activeCandidateChannelId = channel.id
             activeInitialResumeMs = if (channel.mediaType != MediaType.LIVE) resumeMs.coerceAtLeast(0L) else 0L
-            activeCandidates = buildInitialCandidates(channel)
+            activeCandidates = buildInitialCandidates(channel).apply {
+                if (extraCandidates.isNotEmpty()) {
+                    addAll(extraCandidates.take((MAX_PLAYBACK_CANDIDATES - size).coerceAtLeast(0)))
+                }
+            }
             activeCandidateIndex = 0
             candidatesResolvedFromRepo = false
             uaFallbackInjected = false
@@ -1270,7 +1341,7 @@ class PlayerViewModel @Inject constructor(
         if (!candidatesResolvedFromRepo && classification?.shouldTryAlternateCandidate != false) {
             candidatesResolvedFromRepo = true
             val extId = channel.externalId?.trim()?.takeIf { it.isNotEmpty() }
-            if (channel.subscriptionId.isNotBlank() && extId != null) {
+            if (channel.addonId.isNullOrBlank() && channel.subscriptionId.isNotBlank() && extId != null) {
                 runCatching {
                     val sub = subscriptionRepository.getSubscriptionById(channel.subscriptionId)
                     val password = subscriptionRepository.getDecryptedXtreamPassword(channel.subscriptionId)

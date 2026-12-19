@@ -2,6 +2,7 @@ package com.liquidtv.app.ui.screens.home
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.liquidtv.app.domain.model.AddonContentStatus
 import com.liquidtv.app.domain.model.Category
 import com.liquidtv.app.domain.model.Channel
 import com.liquidtv.app.domain.model.ChannelEpgSummary
@@ -47,7 +48,11 @@ data class HomeUiState(
     val error: String? = null,
     val isTrueEmpty: Boolean = false,
     val isSyncError: Boolean = false,
-)
+    val addonContentStatus: AddonContentStatus = AddonContentStatus(),
+) {
+    val isNoContentAddonsEnabled: Boolean
+        get() = !addonContentStatus.hasAnyContentAddonEnabled
+}
 
 @HiltViewModel
 class HomeViewModel @Inject constructor(
@@ -181,29 +186,20 @@ class HomeViewModel @Inject constructor(
 
             combine(
                 baseSnapshotFlow,
+                channelRepository.observeAddonContentStatus(),
                 _manualError,
                 _isRefreshing,
                 _dismissedError,
-            ) { snapshot, manualError, isRefreshing, dismissedError ->
+            ) { snapshot, addonStatus, manualError, isRefreshing, dismissedError ->
                 val subscription = snapshot.subscription
                 val playlistInfo = snapshot.playlistInfo
-                val effectiveIsLoading = isRefreshing || playlistInfo.isLoading
+                val effectiveIsLoading = isRefreshing || playlistInfo.isLoading || addonStatus.isSyncing
 
                 val scopedManualError = manualError
                     ?.takeIf { it.subscriptionId == subscription?.id }
                     ?.message
 
-                val syncCompletedCleanly = playlistInfo.subscriptionId == subscription?.id &&
-                    playlistInfo.stage == SyncStage.COMPLETED &&
-                    playlistInfo.error == null &&
-                    playlistInfo.failedSections.isEmpty()
-
-                val repoError = when {
-                    playlistInfo.error != null -> playlistInfo.error
-                    syncCompletedCleanly -> null
-                    else -> subscription?.lastError
-                }
-
+                val repoError = addonStatus.primaryErrorMessage ?: playlistInfo.error
                 val rawError = scopedManualError ?: repoError
                 val effectiveError = if (effectiveIsLoading || (rawError != null && rawError == dismissedError)) {
                     null
@@ -226,13 +222,15 @@ class HomeViewModel @Inject constructor(
                     popularCategories = snapshot.categories,
                     clockVisible = snapshot.clockVisible,
                     isLoading = effectiveIsLoading,
-                    loadingProgress = playlistInfo.loadingProgress,
-                    loadingMessage = playlistInfo.statusMessage
-                        ?: if (effectiveIsLoading) "جارٍ مزامنة الاشتراك..." else null,
+                    loadingProgress = if (addonStatus.isSyncing) addonStatus.syncProgress else playlistInfo.loadingProgress,
+                    loadingMessage = addonStatus.syncMessage
+                        ?: playlistInfo.statusMessage
+                        ?: if (effectiveIsLoading) "جارٍ تحميل المحتوى من الإضافات..." else null,
                     playlistInfo = playlistInfo,
                     error = effectiveError,
                     isTrueEmpty = !effectiveIsLoading && effectiveError == null && hasNoContent,
                     isSyncError = !effectiveIsLoading && effectiveError != null,
+                    addonContentStatus = addonStatus,
                 )
             }
                 .flatMapLatest { state ->

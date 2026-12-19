@@ -51,7 +51,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.liquidtv.app.domain.model.TrialConstants
-import com.liquidtv.app.ui.screens.home.openWhatsAppChat
 import com.liquidtv.app.ui.theme.AppTheme
 import com.liquidtv.app.ui.theme.LiquidTypography
 
@@ -174,7 +173,11 @@ fun TrialExpiredOverlay(
                             interactionSource = interactionSource,
                             indication = null,
                         ) {
-                            val opened = openWhatsAppChat(context, TrialConstants.WHATSAPP_SUPPORT_URL)
+                            val opened = openExternalUrl(
+                                context = context,
+                                url = TrialConstants.WHATSAPP_SUPPORT_URL,
+                                preferredPackages = listOf("com.whatsapp", "com.whatsapp.w4b"),
+                            )
                             if (!opened) {
                                 clipboardManager.setText(AnnotatedString(TrialConstants.WHATSAPP_DISPLAY_NUMBER))
                                 fallbackMessage = "تم نسخ الرقم ${TrialConstants.WHATSAPP_DISPLAY_NUMBER} لعدم توفر متصفح أو واتساب"

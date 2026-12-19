@@ -31,6 +31,7 @@ import androidx.navigation.compose.rememberNavController
 import com.liquidtv.app.player.LiquidTVPlaybackService
 import com.liquidtv.app.ui.components.SONIX_SPLASH_TOTAL_DURATION_MS
 import com.liquidtv.app.ui.components.SonixSplashOverlay
+import com.liquidtv.app.ui.components.SonixTelegramWelcomeDialog
 import com.liquidtv.app.ui.components.TrialExpiredOverlay
 import com.liquidtv.app.ui.navigation.LiquidTVNavGraph
 import com.liquidtv.app.ui.navigation.MirrorBubbleNavigation
@@ -67,14 +68,7 @@ fun LiquidTVApp(
     val gate = rootState.gate
     val isTrialExpired = rootState.trialState.isExpired
     val isStartupResolved = gate !is AppStartupGate.Checking
-    var lockedStartDestination by rememberSaveable { mutableStateOf<String?>(null) }
-    if (isStartupResolved && lockedStartDestination == null) {
-        lockedStartDestination = if (gate is AppStartupGate.Ready) {
-            Screen.Home.route
-        } else {
-            Screen.Login.createRoute(allowBack = false)
-        }
-    }
+    var welcomeDismissedThisSession by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(isTrialExpired) {
         if (isTrialExpired) {
@@ -102,27 +96,11 @@ fun LiquidTVApp(
                 val navBackStack by navController.currentBackStackEntryAsState()
                 val currentRoute = navBackStack?.destination?.route
 
-                val startDestination = lockedStartDestination
-                    ?: Screen.Login.createRoute(allowBack = false)
-
-                // If active subscriptions are all deleted while using the app, bounce back to Login immediately
-                LaunchedEffect(gate, currentRoute) {
-                    if (gate is AppStartupGate.NeedsLogin &&
-                        currentRoute != null &&
-                        !currentRoute.startsWith("login")
-                    ) {
-                        navController.navigate(Screen.Login.createRoute(allowBack = false)) {
-                            popUpTo(0) { inclusive = true }
-                            launchSingleTop = true
-                        }
-                    }
-                }
+                val startDestination = Screen.Home.route
 
                 val isFullScreenOverlayRoute = currentRoute == null ||
                     currentRoute.startsWith("player/") ||
                     currentRoute == Screen.Ambient.route ||
-                    currentRoute.startsWith("login") ||
-                    currentRoute == Screen.Subscriptions.route ||
                     currentRoute == Screen.Addons.route ||
                     currentRoute.startsWith("series_detail/")
                 val showNavBar = !isFullScreenOverlayRoute
@@ -133,16 +111,14 @@ fun LiquidTVApp(
                     rootState.preferences.ambientEnabled,
                     rootState.preferences.screenSaverTimeout,
                     currentRoute,
-                    gate,
                 ) {
                     if (!isSplashFinished) return@LaunchedEffect
                     val prefs = rootState.preferences
                     val eligibleRoute = currentRoute != null &&
                         !currentRoute.startsWith("player/") &&
-                        currentRoute != Screen.Ambient.route &&
-                        !currentRoute.startsWith("login")
+                        currentRoute != Screen.Ambient.route
 
-                    if (gate is AppStartupGate.Ready && prefs.ambientEnabled && eligibleRoute) {
+                    if (prefs.ambientEnabled && eligibleRoute) {
                         val timeoutMs = (prefs.screenSaverTimeout.coerceAtLeast(1) * 60_000L)
                         while (true) {
                             val elapsed = System.currentTimeMillis() - lastInteractionMs.longValue
@@ -226,6 +202,21 @@ fun LiquidTVApp(
                     }
 
                     if (isSplashFinished) {
+                        val shouldShowWelcome = !welcomeDismissedThisSession &&
+                            !rootState.preferences.telegramWelcomeDismissed
+                        if (shouldShowWelcome) {
+                            SonixTelegramWelcomeDialog(
+                                onJoinClick = {
+                                    welcomeDismissedThisSession = true
+                                    startupViewModel.dismissTelegramWelcome()
+                                },
+                                onLaterClick = {
+                                    welcomeDismissedThisSession = true
+                                    startupViewModel.dismissTelegramWelcome()
+                                },
+                            )
+                        }
+
                         GlassUpdateDialog(
                             updateState = updateState,
                             onUpdateClick = { info -> updateViewModel.startDownload(info) },

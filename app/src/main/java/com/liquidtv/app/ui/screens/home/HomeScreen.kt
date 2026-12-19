@@ -2,11 +2,6 @@ package com.liquidtv.app.ui.screens.home
 
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import android.app.Activity
-import android.content.ActivityNotFoundException
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -69,6 +64,9 @@ import com.liquidtv.app.domain.model.SubscriptionStatus
 import com.liquidtv.app.ui.components.AppBackground
 import com.liquidtv.app.ui.components.LiquidGlassSurface
 import com.liquidtv.app.ui.components.LiveBadge
+import com.liquidtv.app.ui.components.SonixCommunityLinks
+import com.liquidtv.app.ui.components.TelegramBrandIcon
+import com.liquidtv.app.ui.components.openExternalUrl
 import com.liquidtv.app.ui.theme.AppTheme
 import com.liquidtv.app.ui.theme.CairoFontFamily
 import com.liquidtv.app.ui.theme.LiquidColors
@@ -77,10 +75,6 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 
-private const val WHATSAPP_DISPLAY_NUMBER = "+966548295936"
-private const val WHATSAPP_SUPPORT_URL = "https://wa.me/966548295936"
-private val WHATSAPP_GREEN = Color(0xFF25D366)
-
 @Composable
 fun HomeScreen(
     viewModel: HomeViewModel = hiltViewModel(),
@@ -88,7 +82,8 @@ fun HomeScreen(
     onCategoryClick: (String) -> Unit,
     onSeriesClick: (String) -> Unit,
     onSearchClick: () -> Unit,
-    onSubscriptionsClick: () -> Unit,
+    onSubscriptionsClick: () -> Unit = {},
+    onOpenAddons: () -> Unit = onSubscriptionsClick,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val initialFocusRequester = remember { FocusRequester() }
@@ -123,10 +118,10 @@ fun HomeScreen(
                 // Header
                 item {
                     HomeHeader(
-                        subscription = state.activeSubscription,
+                        subscription = null,
                         clockVisible = state.clockVisible,
                         isCompact = isCompact,
-                        onSubscriptionsClick = onSubscriptionsClick,
+                        onSubscriptionsClick = onOpenAddons,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = hPad),
@@ -165,9 +160,68 @@ fun HomeScreen(
                         ) {
                             Spacer(Modifier.height(32.dp))
                             LoadingIndicator(
-                                message = state.loadingMessage ?: "جارٍ مزامنة البث والقوائم…",
+                                message = state.loadingMessage ?: "جارٍ تحميل المحتوى من الإضافات…",
                                 progress = state.loadingProgress,
                             )
+                        }
+                    }
+                } else if (hasNoContent && state.isNoContentAddonsEnabled) {
+                    item {
+                        val colors = AppTheme.colors
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = hPad, vertical = 20.dp)
+                                .testTag("home_no_addons_state_card"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            LiquidGlassSurface(
+                                cornerRadius = 24.dp,
+                                glassAlpha = 0.24f,
+                                borderAlpha = 0.42f,
+                                accentGlowColor = colors.accent,
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .widthIn(max = 560.dp)
+                                        .padding(28.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Extension,
+                                        contentDescription = null,
+                                        tint = colors.accentText,
+                                        modifier = Modifier.size(50.dp),
+                                    )
+                                    Text(
+                                        text = "لا توجد إضافات مثبّتة حالياً",
+                                        style = LiquidTypography.TitleMedium.copy(
+                                            fontFamily = CairoFontFamily,
+                                            fontWeight = FontWeight.ExtraBold,
+                                        ),
+                                        color = colors.text,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.testTag("home_no_addons_title"),
+                                    )
+                                    Text(
+                                        text = "توجّه إلى قسم الإعدادات والإضافات، وقم بتفعيل إضافتك المفضلة للاستمتاع بمحتوى القنوات والأفلام والمسلسلات.",
+                                        style = LiquidTypography.BodySmall.copy(
+                                            fontFamily = CairoFontFamily,
+                                            lineHeight = 20.sp,
+                                        ),
+                                        color = colors.textSecondary,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                    GlassButton(
+                                        text = "الذهاب إلى الإعدادات والإضافات",
+                                        icon = Icons.Filled.Extension,
+                                        isPrimary = true,
+                                        onClick = onOpenAddons,
+                                        modifier = Modifier.testTag("home_go_to_addons_button"),
+                                    )
+                                }
+                            }
                         }
                     }
                 } else if (hasNoContent && !state.error.isNullOrBlank()) {
@@ -199,7 +253,7 @@ fun HomeScreen(
                                         modifier = Modifier.size(48.dp),
                                     )
                                     Text(
-                                        text = "تعذّرت مزامنة الاشتراك",
+                                        text = "تعذّر الاتصال بإضافات المحتوى",
                                         style = LiquidTypography.TitleMedium,
                                         color = colors.text,
                                     )
@@ -217,10 +271,10 @@ fun HomeScreen(
                                             onClick = { viewModel.refreshPlaylists() },
                                         )
                                         GlassButton(
-                                            text = "الاشتراكات",
-                                            icon = Icons.Filled.Subscriptions,
+                                            text = "الإعدادات والإضافات",
+                                            icon = Icons.Filled.Extension,
                                             isPrimary = false,
-                                            onClick = onSubscriptionsClick,
+                                            onClick = onOpenAddons,
                                         )
                                     }
                                 }
@@ -254,14 +308,16 @@ fun HomeScreen(
                                         modifier = Modifier.size(48.dp),
                                     )
                                     Text(
-                                        text = "لا توجد قنوات محمّلة لهذا الاشتراك",
+                                        text = "الإضافة مفعّلة لكن لا يوجد محتوى متاح حالياً",
                                         style = LiquidTypography.TitleMedium,
                                         color = colors.text,
+                                        textAlign = TextAlign.Center,
                                     )
                                     Text(
-                                        text = "قم بتحديث الاشتراك النشط أو إدارة حسابات IPTV الخاصة بك.",
+                                        text = "تحقق من إعدادات الإضافات أو جرّب تحديث المحتوى لجلب القنوات والأفلام والمسلسلات.",
                                         style = LiquidTypography.BodySmall,
                                         color = colors.textSecondary,
+                                        textAlign = TextAlign.Center,
                                     )
                                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         GlassButton(
@@ -271,10 +327,10 @@ fun HomeScreen(
                                             onClick = { viewModel.refreshPlaylists() },
                                         )
                                         GlassButton(
-                                            text = "الاشتراكات",
-                                            icon = Icons.Filled.Subscriptions,
+                                            text = "الإضافات",
+                                            icon = Icons.Filled.Extension,
                                             isPrimary = false,
-                                            onClick = onSubscriptionsClick,
+                                            onClick = onOpenAddons,
                                         )
                                     }
                                 }
@@ -366,7 +422,7 @@ fun HomeScreen(
                     GlassErrorBanner(
                         message = error,
                         onRetry = { viewModel.refreshPlaylists() },
-                        onSubscriptions = onSubscriptionsClick,
+                        onSubscriptions = onOpenAddons,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(horizontal = hPad, vertical = 20.dp),
@@ -380,12 +436,13 @@ fun HomeScreen(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun HomeHeader(
-    subscription: Subscription?,
+    @Suppress("UNUSED_PARAMETER") subscription: Subscription?,
     clockVisible: Boolean,
     isCompact: Boolean,
-    onSubscriptionsClick: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onSubscriptionsClick: () -> Unit = {},
     modifier: Modifier = Modifier,
-    onWhatsAppClick: (() -> Unit)? = null,
+    onTelegramClick: (() -> Unit)? = null,
+    onStoreClick: (() -> Unit)? = null,
 ) {
     val now = remember { Calendar.getInstance() }
     val timeFormat = remember { SimpleDateFormat("HH:mm", Locale.US) }
@@ -401,17 +458,32 @@ internal fun HomeHeader(
     }
 
     val colors = AppTheme.colors
-    val handleWhatsAppClick: () -> Unit = {
-        if (onWhatsAppClick != null) {
-            onWhatsAppClick()
+    val handleTelegramClick: () -> Unit = {
+        if (onTelegramClick != null) {
+            onTelegramClick()
         } else {
-            openWhatsAppChat(context)
+            openExternalUrl(
+                context = context,
+                url = SonixCommunityLinks.TELEGRAM_CHANNEL_URL,
+                preferredPackages = SonixCommunityLinks.TELEGRAM_PACKAGES,
+            )
+        }
+    }
+    val handleStoreClick: () -> Unit = {
+        if (onStoreClick != null) {
+            onStoreClick()
+        } else {
+            openExternalUrl(
+                context = context,
+                url = SonixCommunityLinks.STORE_URL,
+            )
         }
     }
 
     BoxWithConstraints(modifier = modifier) {
-        val showInlineMiddleCard = !isCompact && maxWidth >= 480.dp
-        val isTightInline = showInlineMiddleCard && maxWidth < 760.dp
+        val showInlineMiddleCards = !isCompact && maxWidth >= 600.dp
+        val isTightInline = showInlineMiddleCards && maxWidth < 860.dp
+
         val logoBlock: @Composable () -> Unit = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -420,20 +492,20 @@ internal fun HomeHeader(
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.liquid_logo_horizontal),
-                    contentDescription = "SONIX IPTV",
+                    contentDescription = "SONIX ADDONS",
                     modifier = Modifier
                         .width(
                             when {
-                                isCompact -> 138.dp
-                                isTightInline -> 134.dp
-                                else -> 168.dp
+                                isCompact -> 132.dp
+                                isTightInline -> 124.dp
+                                else -> 162.dp
                             },
                         )
                         .height(
                             when {
-                                isCompact -> 74.dp
-                                isTightInline -> 72.dp
-                                else -> 86.dp
+                                isCompact -> 66.dp
+                                isTightInline -> 66.dp
+                                else -> 80.dp
                             },
                         ),
                     contentScale = ContentScale.Fit,
@@ -446,133 +518,103 @@ internal fun HomeHeader(
                 )
             }
         }
-        val statusAndClockBlock: @Composable () -> Unit = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(if (isTightInline) 8.dp else 14.dp),
-                modifier = Modifier.testTag("home_header_status_block"),
-            ) {
-                subscription?.let { sub ->
-                    val statusColor = when (sub.connectionStatus) {
-                        SubscriptionStatus.CONNECTED -> colors.success
-                        SubscriptionStatus.EXPIRED -> colors.warning
-                        SubscriptionStatus.ERROR -> colors.danger
-                        SubscriptionStatus.DISCONNECTED -> colors.muted
-                    }
-                    val subInteraction = remember { MutableInteractionSource() }
-                    val subFocused by subInteraction.collectIsFocusedAsState()
-                    LiquidGlassSurface(
-                        modifier = Modifier
-                            .height(if (isTightInline) 40.dp else 44.dp)
-                            .clickable(subInteraction, null, onClick = onSubscriptionsClick)
-                            .focusable(interactionSource = subInteraction)
-                            .testTag("home_subscription_pill"),
-                        cornerRadius = 22.dp,
-                        glassAlpha = if (subFocused) 0.34f else 0.20f,
-                        borderAlpha = if (subFocused) 0.85f else 0.35f,
-                        isFocused = subFocused,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(
-                                horizontal = if (isTightInline) 10.dp else 14.dp,
-                                vertical = if (isTightInline) 7.dp else 9.dp,
-                            ),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(if (isTightInline) 6.dp else 8.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .background(statusColor, CircleShape),
-                            )
-                            Text(
-                                text = sub.name,
-                                style = LiquidTypography.LabelMedium,
-                                color = colors.text,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.widthIn(max = if (isTightInline) 96.dp else 140.dp),
-                            )
-                            Icon(
-                                imageVector = Icons.Filled.SwapHoriz,
-                                contentDescription = "إدارة الاشتراكات",
-                                tint = colors.accentText,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    }
-                }
 
-                if (clockVisible && !isCompact) {
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(
-                            text = currentTime,
-                            style = if (isTightInline) LiquidTypography.HeadlineSmall else LiquidTypography.HeadlineMedium,
-                            color = colors.text,
-                        )
-                        Text(
-                            text = dateFormat.format(Calendar.getInstance().time),
-                            style = LiquidTypography.BodySmall.copy(fontSize = if (isTightInline) 10.sp else 12.sp),
-                            color = colors.textSecondary,
-                            maxLines = 1,
-                        )
-                    }
+        val clockBlock: @Composable () -> Unit = {
+            if (clockVisible && !isCompact) {
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    modifier = Modifier.testTag("home_header_status_block"),
+                ) {
+                    Text(
+                        text = currentTime,
+                        style = if (isTightInline) LiquidTypography.HeadlineSmall else LiquidTypography.HeadlineMedium,
+                        color = colors.text,
+                    )
+                    Text(
+                        text = dateFormat.format(Calendar.getInstance().time),
+                        style = LiquidTypography.BodySmall.copy(fontSize = if (isTightInline) 10.sp else 12.sp),
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                    )
                 }
             }
         }
 
-        if (showInlineMiddleCard) {
+        val cardsRow: @Composable (Boolean) -> Unit = { stacked ->
+            if (stacked) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("home_community_cards_stacked"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    TelegramChannelCard(
+                        onClick = handleTelegramClick,
+                        compact = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    SonixStoreCard(
+                        onClick = handleStoreClick,
+                        compact = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier.testTag("home_community_cards_row"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(if (isTightInline) 8.dp else 12.dp),
+                ) {
+                    TelegramChannelCard(
+                        onClick = handleTelegramClick,
+                        compact = isTightInline,
+                        modifier = Modifier.weight(1f),
+                    )
+                    SonixStoreCard(
+                        onClick = handleStoreClick,
+                        compact = isTightInline,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
+        if (showInlineMiddleCards) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(if (isTightInline) 8.dp else 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (isTightInline) 10.dp else 18.dp),
             ) {
                 logoBlock()
                 Box(
                     modifier = Modifier.weight(1f),
                     contentAlignment = Alignment.Center,
                 ) {
-                    WhatsAppContactCard(
-                        onClick = handleWhatsAppClick,
-                        compact = isTightInline,
-                        modifier = Modifier.widthIn(
-                            min = if (isTightInline) 168.dp else 206.dp,
-                            max = if (isTightInline) 256.dp else 296.dp,
-                        ),
-                    )
+                    cardsRow(false)
                 }
-                statusAndClockBlock()
+                clockBlock()
             }
         } else {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     logoBlock()
-                    statusAndClockBlock()
+                    clockBlock()
                 }
-                Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    WhatsAppContactCard(
-                        onClick = handleWhatsAppClick,
-                        compact = true,
-                        modifier = Modifier.widthIn(min = 196.dp, max = 290.dp),
-                    )
-                }
+                cardsRow(maxWidth < 460.dp)
             }
         }
     }
 }
 
 @Composable
-internal fun WhatsAppContactCard(
+internal fun TelegramChannelCard(
     onClick: () -> Unit,
     compact: Boolean,
     modifier: Modifier = Modifier,
@@ -580,15 +622,77 @@ internal fun WhatsAppContactCard(
     val colors = AppTheme.colors
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
-    val borderTint = if (isFocused) colors.focus else colors.accent.copy(alpha = 0.72f)
+    val borderTint = if (isFocused) colors.focus else SonixCommunityLinks.TELEGRAM_BLUE.copy(alpha = 0.75f)
 
     LiquidGlassSurface(
         modifier = modifier
+            .heightIn(min = if (compact) 46.dp else 54.dp)
             .focusable(interactionSource = interactionSource)
-            .testTag("home_whatsapp_card"),
-        cornerRadius = 14.dp,
-        glassAlpha = if (isFocused) 0.64f else 0.46f,
-        borderAlpha = if (isFocused) 0.92f else 0.58f,
+            .testTag("home_telegram_card"),
+        cornerRadius = 15.dp,
+        glassAlpha = if (isFocused) 0.68f else 0.44f,
+        borderAlpha = if (isFocused) 0.94f else 0.58f,
+        highlightAlpha = 0.44f,
+        glassColor = colors.panel,
+        borderColor = borderTint,
+        accentGlowColor = SonixCommunityLinks.TELEGRAM_BLUE,
+        isFocused = isFocused,
+        onClick = onClick,
+        interactionSource = interactionSource,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    horizontal = if (compact) 11.dp else 16.dp,
+                    vertical = if (compact) 9.dp else 11.dp,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            TelegramBrandIcon(
+                modifier = Modifier
+                    .size(if (compact) 20.dp else 24.dp)
+                    .testTag("home_telegram_icon"),
+            )
+            Spacer(modifier = Modifier.width(if (compact) 7.dp else 9.dp))
+            Text(
+                text = SonixCommunityLinks.TELEGRAM_CARD_TITLE,
+                style = LiquidTypography.LabelMedium.copy(
+                    fontFamily = CairoFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = if (compact) 11.sp else 12.5.sp,
+                    lineHeight = if (compact) 14.sp else 16.sp,
+                ),
+                color = colors.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.testTag("home_telegram_title"),
+            )
+        }
+    }
+}
+
+@Composable
+internal fun SonixStoreCard(
+    onClick: () -> Unit,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val colors = AppTheme.colors
+    val interactionSource = remember { MutableInteractionSource() }
+    val isFocused by interactionSource.collectIsFocusedAsState()
+    val borderTint = if (isFocused) colors.focus else colors.accent.copy(alpha = 0.78f)
+
+    LiquidGlassSurface(
+        modifier = modifier
+            .heightIn(min = if (compact) 46.dp else 54.dp)
+            .focusable(interactionSource = interactionSource)
+            .testTag("home_store_card"),
+        cornerRadius = 15.dp,
+        glassAlpha = if (isFocused) 0.68f else 0.44f,
+        borderAlpha = if (isFocused) 0.94f else 0.58f,
         highlightAlpha = 0.44f,
         glassColor = colors.panel,
         borderColor = borderTint,
@@ -597,165 +701,48 @@ internal fun WhatsAppContactCard(
         onClick = onClick,
         interactionSource = interactionSource,
     ) {
-        Column(
-            modifier = Modifier.padding(
-                horizontal = if (compact) 11.dp else 15.dp,
-                vertical = if (compact) 2.dp else 3.dp,
-            ),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(1.dp),
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    horizontal = if (compact) 11.dp else 16.dp,
+                    vertical = if (compact) 9.dp else 11.dp,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
         ) {
+            Box(
+                modifier = Modifier
+                    .size(if (compact) 20.dp else 24.dp)
+                    .clip(CircleShape)
+                    .background(colors.accent.copy(alpha = 0.24f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Storefront,
+                    contentDescription = null,
+                    tint = colors.accentText,
+                    modifier = Modifier
+                        .size(if (compact) 13.dp else 15.dp)
+                        .testTag("home_store_icon"),
+                )
+            }
+            Spacer(modifier = Modifier.width(if (compact) 7.dp else 9.dp))
             Text(
-                text = "للاستفسار أو لتفعيل اشتراك IPTV",
+                text = SonixCommunityLinks.STORE_CARD_TITLE,
                 style = LiquidTypography.LabelMedium.copy(
                     fontFamily = CairoFontFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = if (compact) 9.5.sp else 11.sp,
-                    lineHeight = if (compact) 12.sp else 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = if (compact) 11.sp else 12.5.sp,
+                    lineHeight = if (compact) 14.sp else 16.sp,
                 ),
                 color = colors.text,
-                textAlign = TextAlign.Center,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.testTag("home_whatsapp_title"),
-            )
-
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    WhatsAppBrandIcon(
-                        modifier = Modifier
-                            .size(if (compact) 14.dp else 16.dp)
-                            .testTag("home_whatsapp_icon"),
-                    )
-                    Text(
-                        text = WHATSAPP_DISPLAY_NUMBER,
-                        style = LiquidTypography.TitleSmall.copy(
-                            fontFamily = CairoFontFamily,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = if (compact) 11.5.sp else 12.5.sp,
-                            lineHeight = if (compact) 14.sp else 15.sp,
-                            letterSpacing = 0.4.sp,
-                        ),
-                        color = Color.White,
-                        maxLines = 1,
-                        modifier = Modifier.testTag("home_whatsapp_number"),
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun WhatsAppBrandIcon(modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val cx = w * 0.52f
-        val cy = h * 0.48f
-        val r = minOf(w, h) * 0.44f
-
-        // Official WhatsApp green bubble with bottom-left speech tail
-        drawCircle(
-            color = WHATSAPP_GREEN,
-            radius = r,
-            center = Offset(cx, cy),
-        )
-        val tailPath = Path().apply {
-            moveTo(cx - r * 0.52f, cy + r * 0.62f)
-            lineTo(cx - r * 0.96f, cy + r * 0.98f)
-            lineTo(cx - r * 0.16f, cy + r * 0.88f)
-            close()
-        }
-        drawPath(path = tailPath, color = WHATSAPP_GREEN)
-
-        // Subtle crisp white inner rim matching official WhatsApp emblem
-        drawCircle(
-            color = Color.White.copy(alpha = 0.22f),
-            radius = r - 0.8.dp.toPx(),
-            center = Offset(cx, cy),
-            style = Stroke(width = 1.dp.toPx()),
-        )
-
-        // Telephone handset silhouette inside the bubble
-        val phonePath = Path().apply {
-            moveTo(cx - r * 0.34f, cy - r * 0.38f)
-            cubicTo(
-                cx - r * 0.48f, cy - r * 0.18f,
-                cx - r * 0.36f, cy + r * 0.24f,
-                cx - r * 0.08f, cy + r * 0.40f,
-            )
-            cubicTo(
-                cx + r * 0.14f, cy + r * 0.52f,
-                cx + r * 0.38f, cy + r * 0.48f,
-                cx + r * 0.44f, cy + r * 0.30f,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.testTag("home_store_title"),
             )
         }
-        drawPath(
-            path = phonePath,
-            color = Color.White,
-            style = Stroke(
-                width = r * 0.22f,
-                cap = StrokeCap.Round,
-                join = StrokeJoin.Round,
-            ),
-        )
-        // Earpiece & mouthpiece caps
-        drawCircle(
-            color = Color.White,
-            radius = r * 0.15f,
-            center = Offset(cx - r * 0.26f, cy - r * 0.32f),
-        )
-        drawCircle(
-            color = Color.White,
-            radius = r * 0.15f,
-            center = Offset(cx + r * 0.36f, cy + r * 0.24f),
-        )
-    }
-}
-
-internal fun openWhatsAppChat(
-    context: Context,
-    url: String = WHATSAPP_SUPPORT_URL,
-): Boolean {
-    val uri = Uri.parse(url)
-    val pm = context.packageManager
-    val whatsappPackages = listOf("com.whatsapp", "com.whatsapp.w4b")
-    for (pkg in whatsappPackages) {
-        val targetedIntent = Intent(Intent.ACTION_VIEW, uri).apply {
-            setPackage(pkg)
-            if (context !is Activity) {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-        }
-        if (targetedIntent.resolveActivity(pm) != null) {
-            try {
-                context.startActivity(targetedIntent)
-                return true
-            } catch (_: ActivityNotFoundException) {
-            } catch (_: SecurityException) {
-            } catch (_: Exception) {
-            }
-        }
-    }
-
-    val browserIntent = Intent(Intent.ACTION_VIEW, uri).apply {
-        if (context !is Activity) {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-    }
-    return try {
-        context.startActivity(browserIntent)
-        true
-    } catch (_: ActivityNotFoundException) {
-        false
-    } catch (_: SecurityException) {
-        false
-    } catch (_: Exception) {
-        false
     }
 }
 
@@ -1359,7 +1346,7 @@ private fun GlassErrorBanner(
             Icon(Icons.Filled.ErrorOutline, null, tint = colors.danger)
             Text(message, style = LiquidTypography.BodyMedium, color = colors.text, modifier = Modifier.weight(1f))
             TextButton(onClick = onSubscriptions) {
-                Text("الحسابات", color = colors.text)
+                Text("الإضافات", color = colors.text)
             }
             TextButton(onClick = onRetry) {
                 Text("إعادة المحاولة", color = colors.accentText)

@@ -81,6 +81,12 @@ data class Channel(
     val lastWatchedAt: Long? = null,
     val addedAt: Long = System.currentTimeMillis(),
     val sourceOrder: Int = 0,
+    val addonId: String? = null,
+    val addonItemId: String? = null,
+    val imdbId: String? = null,
+    val sourceSeriesName: String? = null,
+    val seasonNumber: Int = 0,
+    val episodeNumber: Int = 0,
 )
 
 @Immutable
@@ -103,6 +109,8 @@ data class SeriesItem(
     val isFavorite: Boolean = false,
     val lastWatchedAt: Long? = null,
     val sourceOrder: Int = 0,
+    val addonId: String? = null,
+    val imdbId: String? = null,
 )
 
 @Immutable
@@ -122,6 +130,9 @@ data class EpisodeItem(
     val coverUrl: String? = null,
     val lastWatchedAt: Long? = null,
     val resumePositionMs: Long = 0L,
+    val addonId: String? = null,
+    val imdbId: String? = null,
+    val seriesName: String? = null,
 )
 
 @Immutable
@@ -282,4 +293,5 @@ data class UserPreferences(
     val hasParentalPin: Boolean = false,
     val githubRepo: String = "kyanik010/New-sonix",
     val autoCheckUpdates: Boolean = true,
+    val telegramWelcomeDismissed: Boolean = false,
 )

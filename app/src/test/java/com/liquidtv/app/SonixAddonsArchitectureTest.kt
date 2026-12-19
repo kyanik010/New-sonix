@@ -1,0 +1,116 @@
+package com.liquidtv.app
+
+import com.liquidtv.app.data.addons.AddonContentRepository
+import com.liquidtv.app.domain.model.AddonRole
+import com.liquidtv.app.domain.model.AddonSource
+import com.liquidtv.app.domain.model.DefaultAddonsRegistry
+import com.liquidtv.app.domain.model.MediaType
+import com.liquidtv.app.domain.model.StremioAddon
+import com.liquidtv.app.domain.model.StremioCatalogDescriptor
+import com.liquidtv.app.domain.model.SubtitleMediaMetadata
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SonixAddonsArchitectureTest {
+
+    @Test
+    fun defaultAddons_arePreservedAndNeverCountAsContentAddons() {
+        val defaults = DefaultAddonsRegistry.defaultAddons
+        assertEquals(4, defaults.size)
+
+        val ids = defaults.map { it.id }.toSet()
+        assertTrue(DefaultAddonsRegistry.CINEMETA_ID in ids)
+        assertTrue(DefaultAddonsRegistry.OPENSUBTITLES_V3_ID in ids)
+        assertTrue(DefaultAddonsRegistry.OPENSUBTITLES_PRO_ID in ids)
+        assertTrue(DefaultAddonsRegistry.SONIX_ADDONS_ID in ids)
+
+        for (addon in defaults) {
+            assertTrue("Protected default should be recognized: ${addon.id}", addon.isProtectedDefault())
+            assertFalse(
+                "Default utility addon must NOT count as a content addon: ${addon.id}",
+                addon.isPlayableContentAddon(),
+            )
+        }
+        assertTrue(AddonContentRepository.selectEnabledContentAddons(defaults).isEmpty())
+    }
+
+    @Test
+    fun ensureDefaults_preservesUserModifiedFieldsForProtectedAddons() {
+        val customSonix = DefaultAddonsRegistry.defaultAddons
+            .first { it.id == DefaultAddonsRegistry.SONIX_ADDONS_ID }
+            .copy(enabled = false, description = "Custom user note")
+
+        val merged = DefaultAddonsRegistry.ensureDefaults(listOf(customSonix))
+        val sonixAfter = merged.first { it.id == DefaultAddonsRegistry.SONIX_ADDONS_ID }
+        assertFalse(sonixAfter.enabled)
+        assertEquals("Custom user note", sonixAfter.description)
+        assertEquals(
+            "https://28f6c7afa502-sonix-addons-docker.baby-beamup.club/manifest.json",
+            sonixAfter.url,
+        )
+        assertEquals(4, merged.size)
+    }
+
+    @Test
+    fun sonixAddons_keepsDedicatedExternalAudioRole() {
+        val sonix = DefaultAddonsRegistry.defaultAddons
+            .first { it.id == DefaultAddonsRegistry.SONIX_ADDONS_ID }
+        assertTrue(sonix.isDedicatedExternalAudioAddon())
+        assertTrue(AddonRole.EXTERNAL_AUDIO in sonix.roles())
+        assertFalse(sonix.isPlayableContentAddon())
+    }
+
+    @Test
+    fun customContentAddon_classifiesChannelsMoviesAndSeriesCorrectly() {
+        val contentAddon = StremioAddon(
+            id = "com.example.allinone",
+            name = "All In One",
+            url = "https://example.com/manifest.json",
+            types = listOf("tv", "movie", "series"),
+            resources = listOf("catalog", "meta", "stream"),
+            source = AddonSource.CUSTOM,
+            enabled = true,
+            catalogs = listOf(
+                StremioCatalogDescriptor(type = "tv", id = "live", name = "Live"),
+                StremioCatalogDescriptor(type = "movie", id = "movies", name = "Movies"),
+                StremioCatalogDescriptor(type = "series", id = "series", name = "Series"),
+            ),
+        )
+
+        assertTrue(contentAddon.isPlayableContentAddon())
+        assertTrue(contentAddon.supportsLiveTvContent())
+        assertTrue(contentAddon.supportsMoviesContent())
+        assertTrue(contentAddon.supportsSeriesContent())
+        assertEquals(1, AddonContentRepository.selectEnabledContentAddons(listOf(contentAddon)).size)
+    }
+
+    @Test
+    fun configurableAddon_reportsCompatibilityWarning() {
+        val needsConfig = StremioAddon(
+            id = "com.example.config",
+            name = "Needs Config",
+            url = "https://example.com/[config]/manifest.json",
+            resources = listOf("catalog", "stream"),
+            configurationRequired = true,
+        )
+        assertNotNull(needsConfig.compatibilityIssueAr())
+    }
+
+    @Test
+    fun subtitleMetadata_preservesSeriesImdbProvenance() {
+        val meta = SubtitleMediaMetadata(
+            title = "Pilot",
+            mediaType = MediaType.SERIES_EPISODE,
+            seriesName = "Example Show",
+            seasonNumber = 1,
+            episodeNumber = 1,
+            imdbId = "tt1234567",
+        )
+        assertTrue(meta.isSearchEligible)
+        assertEquals("Example Show", meta.effectiveSearchTitle)
+        assertEquals("tt1234567", meta.imdbId)
+    }
+}

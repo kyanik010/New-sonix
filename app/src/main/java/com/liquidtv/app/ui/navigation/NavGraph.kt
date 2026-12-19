@@ -18,7 +18,6 @@ import com.liquidtv.app.ui.screens.home.HomeScreen
 import com.liquidtv.app.ui.screens.home.HomeViewModel
 import com.liquidtv.app.ui.screens.languages.LanguagesScreen
 import com.liquidtv.app.ui.screens.livetv.LiveTVScreen
-import com.liquidtv.app.ui.screens.login.LoginScreen
 import com.liquidtv.app.ui.screens.login.LoginViewModel
 import com.liquidtv.app.ui.screens.movies.MoviesScreen
 import com.liquidtv.app.ui.screens.player.PlayerScreen
@@ -26,19 +25,11 @@ import com.liquidtv.app.ui.screens.search.SearchScreen
 import com.liquidtv.app.ui.screens.series.SeriesDetailScreen
 import com.liquidtv.app.ui.screens.series.SeriesScreen
 import com.liquidtv.app.ui.screens.settings.SettingsScreen
-import com.liquidtv.app.ui.screens.subscriptions.SubscriptionsScreen
 import java.net.URLDecoder
 import java.net.URLEncoder
 
 sealed class Screen(val route: String) {
     object Home : Screen("home")
-    object Login : Screen("login?subId={subId}&allowBack={allowBack}") {
-        fun createRoute(subId: String? = null, allowBack: Boolean = false): String {
-            val encodedId = URLEncoder.encode(subId.orEmpty(), "UTF-8")
-            return "login?subId=$encodedId&allowBack=$allowBack"
-        }
-    }
-    object Subscriptions : Screen("subscriptions")
     object LiveTV : Screen("live_tv")
     object Movies : Screen("movies")
     object Series : Screen("series")
@@ -94,52 +85,6 @@ fun LiquidTVNavGraph(
         startDestination = startDestination,
         modifier = modifier,
     ) {
-        composable(
-            route = Screen.Login.route,
-            arguments = listOf(
-                navArgument("subId") { type = NavType.StringType; defaultValue = "" },
-                navArgument("allowBack") { type = NavType.BoolType; defaultValue = false },
-            ),
-        ) { backStackEntry ->
-            val rawSubId = backStackEntry.arguments?.getString("subId").orEmpty()
-            val subId = rawSubId.takeIf { it.isNotBlank() }?.let { decode(it) }
-            val allowBack = backStackEntry.arguments?.getBoolean("allowBack") ?: false
-            LoginScreen(
-                editingSubscriptionId = subId,
-                allowBack = allowBack,
-                viewModel = loginViewModelProvider?.invoke() ?: hiltViewModel(),
-                onLoginSuccess = {
-                    if (allowBack && navController.previousBackStackEntry != null) {
-                        navController.popBackStack()
-                    } else {
-                        navController.navigate(Screen.Home.route) {
-                            popUpTo(0) { inclusive = true }
-                            launchSingleTop = true
-                        }
-                    }
-                },
-                onBack = { navController.popBackStack() },
-            )
-        }
-
-        composable(Screen.Subscriptions.route) {
-            SubscriptionsScreen(
-                onAddSubscription = {
-                    navController.navigate(Screen.Login.createRoute(allowBack = true))
-                },
-                onEditSubscription = { subId ->
-                    navController.navigate(Screen.Login.createRoute(subId = subId, allowBack = true))
-                },
-                onActivated = {
-                    navController.navigate(Screen.Home.route) {
-                        popUpTo(Screen.Home.route) { inclusive = true }
-                        launchSingleTop = true
-                    }
-                },
-                onBack = { navController.popBackStack() },
-            )
-        }
-
         composable(Screen.Home.route) {
             HomeScreen(
                 viewModel = homeViewModelProvider?.invoke() ?: hiltViewModel(),
@@ -153,7 +98,8 @@ fun LiquidTVNavGraph(
                     navController.navigate(Screen.SeriesDetail.createRoute(seriesId))
                 },
                 onSearchClick = { navController.navigate(Screen.Search.route) },
-                onSubscriptionsClick = { navController.navigate(Screen.Subscriptions.route) },
+                onSubscriptionsClick = { navController.navigate(Screen.Addons.route) },
+                onOpenAddons = { navController.navigate(Screen.Addons.route) },
             )
         }
 
@@ -239,7 +185,7 @@ fun LiquidTVNavGraph(
         composable(Screen.Settings.route) {
             SettingsScreen(
                 onManageSubscriptions = {
-                    navController.navigate(Screen.Subscriptions.route)
+                    navController.navigate(Screen.Addons.route)
                 },
                 onOpenAddons = {
                     navController.navigate(Screen.Addons.route)

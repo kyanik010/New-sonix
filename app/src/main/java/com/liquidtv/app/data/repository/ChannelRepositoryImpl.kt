@@ -1,7 +1,9 @@
 package com.liquidtv.app.data.repository
 
+import com.liquidtv.app.data.addons.AddonContentRepository
 import com.liquidtv.app.data.local.dao.*
 import com.liquidtv.app.data.local.entity.*
+import com.liquidtv.app.data.remote.StremioStreamItem
 import com.liquidtv.app.data.remote.XtreamApiService
 import com.liquidtv.app.domain.model.*
 import com.liquidtv.app.domain.repository.ChannelRepository
@@ -26,54 +28,93 @@ class ChannelRepositoryImpl @Inject constructor(
     private val subscriptionRepository: SubscriptionRepository,
     private val xtreamApi: XtreamApiService,
     private val prefs: UserPreferencesRepository,
+    private val addonContentRepository: AddonContentRepository?,
 ) : ChannelRepository {
+
+    /**
+     * Secondary constructor retained strictly for legacy unit tests that instantiate
+     * ChannelRepositoryImpl without an AddonContentRepository.
+     */
+    constructor(
+        subscriptionDao: SubscriptionDao,
+        channelDao: ChannelDao,
+        seriesDao: SeriesDao,
+        categoryDao: CategoryDao,
+        watchHistoryDao: WatchHistoryDao,
+        epgDao: EpgDao,
+        subscriptionRepository: SubscriptionRepository,
+        xtreamApi: XtreamApiService,
+        prefs: UserPreferencesRepository,
+    ) : this(
+        subscriptionDao = subscriptionDao,
+        channelDao = channelDao,
+        seriesDao = seriesDao,
+        categoryDao = categoryDao,
+        watchHistoryDao = watchHistoryDao,
+        epgDao = epgDao,
+        subscriptionRepository = subscriptionRepository,
+        xtreamApi = xtreamApi,
+        prefs = prefs,
+        addonContentRepository = null,
+    )
 
     private fun activeSubIdFlow(): Flow<String?> =
         subscriptionDao.getActiveSubscription().map { it?.id }.distinctUntilChanged()
 
     override fun getAllChannels(): Flow<List<Channel>> =
-        activeSubIdFlow().flatMapLatest { subId ->
-            if (subId == null) flowOf(emptyList())
-            else channelDao.getLiveChannels(subId).map { list -> list.map { it.toDomain() } }
-        }
+        addonContentRepository?.liveChannels
+            ?: activeSubIdFlow().flatMapLatest { subId ->
+                if (subId == null) flowOf(emptyList())
+                else channelDao.getLiveChannels(subId).map { list -> list.map { it.toDomain() } }
+            }
 
     override fun getLiveChannelsPreview(limit: Int): Flow<List<Channel>> =
-        activeSubIdFlow().flatMapLatest { subId ->
-            if (subId == null) flowOf(emptyList())
-            else channelDao.getLiveChannelsLimited(subId, limit).map { list -> list.map { it.toDomain() } }
-        }
+        addonContentRepository?.liveChannels?.map { it.take(limit) }
+            ?: activeSubIdFlow().flatMapLatest { subId ->
+                if (subId == null) flowOf(emptyList())
+                else channelDao.getLiveChannelsLimited(subId, limit).map { list -> list.map { it.toDomain() } }
+            }
 
     override fun getMovies(): Flow<List<Channel>> =
-        activeSubIdFlow().flatMapLatest { subId ->
-            if (subId == null) flowOf(emptyList())
-            else channelDao.getMovies(subId).map { list -> list.map { it.toDomain() } }
-        }
+        addonContentRepository?.movies
+            ?: activeSubIdFlow().flatMapLatest { subId ->
+                if (subId == null) flowOf(emptyList())
+                else channelDao.getMovies(subId).map { list -> list.map { it.toDomain() } }
+            }
 
     override fun getMoviesPreview(limit: Int): Flow<List<Channel>> =
-        activeSubIdFlow().flatMapLatest { subId ->
-            if (subId == null) flowOf(emptyList())
-            else channelDao.getMoviesLimited(subId, limit).map { list -> list.map { it.toDomain() } }
-        }
+        addonContentRepository?.movies?.map { it.take(limit) }
+            ?: activeSubIdFlow().flatMapLatest { subId ->
+                if (subId == null) flowOf(emptyList())
+                else channelDao.getMoviesLimited(subId, limit).map { list -> list.map { it.toDomain() } }
+            }
 
     override fun getSeries(): Flow<List<SeriesItem>> =
-        activeSubIdFlow().flatMapLatest { subId ->
-            if (subId == null) flowOf(emptyList())
-            else seriesDao.getSeries(subId).map { list -> list.map { it.toDomain() } }
-        }
+        addonContentRepository?.series
+            ?: activeSubIdFlow().flatMapLatest { subId ->
+                if (subId == null) flowOf(emptyList())
+                else seriesDao.getSeries(subId).map { list -> list.map { it.toDomain() } }
+            }
 
     override fun getSeriesPreview(limit: Int): Flow<List<SeriesItem>> =
-        activeSubIdFlow().flatMapLatest { subId ->
-            if (subId == null) flowOf(emptyList())
-            else seriesDao.getSeriesLimited(subId, limit).map { list -> list.map { it.toDomain() } }
-        }
+        addonContentRepository?.series?.map { it.take(limit) }
+            ?: activeSubIdFlow().flatMapLatest { subId ->
+                if (subId == null) flowOf(emptyList())
+                else seriesDao.getSeriesLimited(subId, limit).map { list -> list.map { it.toDomain() } }
+            }
 
     override fun getSeriesById(seriesId: String): Flow<SeriesItem?> =
-        seriesDao.observeSeriesById(seriesId).map { it?.toDomain() }
+        addonContentRepository?.getSeriesById(seriesId)
+            ?: seriesDao.observeSeriesById(seriesId).map { it?.toDomain() }
 
     override fun getEpisodesForSeries(seriesId: String): Flow<List<EpisodeItem>> =
-        seriesDao.getEpisodesForSeries(seriesId).map { list -> list.map { it.toDomain() } }
+        addonContentRepository?.getEpisodesForSeries(seriesId)
+            ?: seriesDao.getEpisodesForSeries(seriesId).map { list -> list.map { it.toDomain() } }
 
     override suspend fun loadSeriesDetails(seriesId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        if (addonContentRepository != null) {
+            return@withContext addonContentRepository.loadSeriesDetails(seriesId)
+        }
         try {
             val series = seriesDao.getSeriesById(seriesId)
                 ?: return@withContext Result.failure(IllegalArgumentException("Series not found"))
@@ -145,72 +186,80 @@ class ChannelRepositoryImpl @Inject constructor(
     }
 
     override fun getFavoriteChannels(): Flow<List<Channel>> =
-        activeSubIdFlow().flatMapLatest { subId ->
-            if (subId == null) flowOf(emptyList())
-            else channelDao.getFavoriteChannels(subId).map { list -> list.map { it.toDomain() } }
-        }
+        addonContentRepository?.favoriteChannels
+            ?: activeSubIdFlow().flatMapLatest { subId ->
+                if (subId == null) flowOf(emptyList())
+                else channelDao.getFavoriteChannels(subId).map { list -> list.map { it.toDomain() } }
+            }
 
     override fun getRecentlyWatched(): Flow<List<Channel>> =
-        activeSubIdFlow().flatMapLatest { subId ->
-            if (subId == null) flowOf(emptyList())
-            else channelDao.getRecentlyWatched(subId).map { list -> list.map { it.toDomain() } }
-        }
+        addonContentRepository?.recentlyWatched
+            ?: activeSubIdFlow().flatMapLatest { subId ->
+                if (subId == null) flowOf(emptyList())
+                else channelDao.getRecentlyWatched(subId).map { list -> list.map { it.toDomain() } }
+            }
 
     override fun getChannelsByCategory(category: String, mediaType: MediaType): Flow<List<Channel>> =
-        activeSubIdFlow().flatMapLatest { subId ->
-            if (subId == null) flowOf(emptyList())
-            else channelDao.getChannelsByCategory(subId, category, mediaType.name)
-                .map { list -> list.map { it.toDomain() } }
-        }
+        addonContentRepository?.getChannelsByCategory(category, mediaType)
+            ?: activeSubIdFlow().flatMapLatest { subId ->
+                if (subId == null) flowOf(emptyList())
+                else channelDao.getChannelsByCategory(subId, category, mediaType.name)
+                    .map { list -> list.map { it.toDomain() } }
+            }
 
     override fun getChannelsByLanguage(language: String): Flow<List<Channel>> =
-        activeSubIdFlow().flatMapLatest { subId ->
-            if (subId == null) flowOf(emptyList())
-            else channelDao.getChannelsByLanguage(subId, language).map { list -> list.map { it.toDomain() } }
-        }
+        addonContentRepository?.getChannelsByLanguage(language)
+            ?: activeSubIdFlow().flatMapLatest { subId ->
+                if (subId == null) flowOf(emptyList())
+                else channelDao.getChannelsByLanguage(subId, language).map { list -> list.map { it.toDomain() } }
+            }
 
     override fun getChannelsByCountry(country: String): Flow<List<Channel>> =
-        activeSubIdFlow().flatMapLatest { subId ->
-            if (subId == null) flowOf(emptyList())
-            else channelDao.getChannelsByCountry(subId, country).map { list -> list.map { it.toDomain() } }
-        }
+        addonContentRepository?.getChannelsByCountry(country)
+            ?: activeSubIdFlow().flatMapLatest { subId ->
+                if (subId == null) flowOf(emptyList())
+                else channelDao.getChannelsByCountry(subId, country).map { list -> list.map { it.toDomain() } }
+            }
 
     override fun searchChannels(query: String): Flow<List<Channel>> =
-        activeSubIdFlow().flatMapLatest { subId ->
-            if (subId == null || query.isBlank()) flowOf(emptyList())
-            else channelDao.searchChannels(subId, query).map { list -> list.map { it.toDomain() } }
-        }
+        addonContentRepository?.searchChannels(query)
+            ?: activeSubIdFlow().flatMapLatest { subId ->
+                if (subId == null || query.isBlank()) flowOf(emptyList())
+                else channelDao.searchChannels(subId, query).map { list -> list.map { it.toDomain() } }
+            }
 
     override fun searchSeries(query: String): Flow<List<SeriesItem>> =
-        activeSubIdFlow().flatMapLatest { subId ->
-            if (subId == null || query.isBlank()) flowOf(emptyList())
-            else seriesDao.searchSeries(subId, query).map { list -> list.map { it.toDomain() } }
-        }
+        addonContentRepository?.searchSeries(query)
+            ?: activeSubIdFlow().flatMapLatest { subId ->
+                if (subId == null || query.isBlank()) flowOf(emptyList())
+                else seriesDao.searchSeries(subId, query).map { list -> list.map { it.toDomain() } }
+            }
 
     override fun getAllCategories(mediaType: MediaType): Flow<List<Category>> =
-        activeSubIdFlow().flatMapLatest { subId ->
-            if (subId == null) flowOf(emptyList())
-            else {
-                val countsFlow = if (mediaType == MediaType.SERIES_EPISODE) {
-                    seriesDao.getSeriesCategoryCounts(subId)
-                } else {
-                    channelDao.getCategoriesWithCount(subId, mediaType.name)
-                }
-                combine(
-                    countsFlow,
-                    categoryDao.getCategories(subId, mediaType.name),
-                    categoryDao.getLockedCategoryNames(subId),
-                ) { itemCounts, categoryEntities, locked ->
-                    buildOrderedCategories(
-                        subId = subId,
-                        mediaType = mediaType,
-                        itemCounts = itemCounts,
-                        categoryEntities = categoryEntities,
-                        lockedNames = locked,
-                    )
+        addonContentRepository?.getCategories(mediaType)
+            ?: activeSubIdFlow().flatMapLatest { subId ->
+                if (subId == null) flowOf(emptyList())
+                else {
+                    val countsFlow = if (mediaType == MediaType.SERIES_EPISODE) {
+                        seriesDao.getSeriesCategoryCounts(subId)
+                    } else {
+                        channelDao.getCategoriesWithCount(subId, mediaType.name)
+                    }
+                    combine(
+                        countsFlow,
+                        categoryDao.getCategories(subId, mediaType.name),
+                        categoryDao.getLockedCategoryNames(subId),
+                    ) { itemCounts, categoryEntities, locked ->
+                        buildOrderedCategories(
+                            subId = subId,
+                            mediaType = mediaType,
+                            itemCounts = itemCounts,
+                            categoryEntities = categoryEntities,
+                            lockedNames = locked,
+                        )
+                    }
                 }
             }
-        }
 
     private fun buildOrderedCategories(
         subId: String,
@@ -273,7 +322,8 @@ class ChannelRepositoryImpl @Inject constructor(
     }
 
     override fun getAllLanguages(): Flow<List<Language>> =
-        activeSubIdFlow().flatMapLatest { subId ->
+        if (addonContentRepository != null) flowOf(emptyList())
+        else activeSubIdFlow().flatMapLatest { subId ->
             if (subId == null) flowOf(emptyList())
             else channelDao.getLanguagesWithCount(subId).map { list ->
                 list.map { row ->
@@ -287,7 +337,8 @@ class ChannelRepositoryImpl @Inject constructor(
         }
 
     override fun getAllCountries(): Flow<List<Country>> =
-        activeSubIdFlow().flatMapLatest { subId ->
+        if (addonContentRepository != null) flowOf(emptyList())
+        else activeSubIdFlow().flatMapLatest { subId ->
             if (subId == null) flowOf(emptyList())
             else channelDao.getCountriesWithCount(subId).map { list ->
                 list.map { row ->
@@ -305,29 +356,50 @@ class ChannelRepositoryImpl @Inject constructor(
         }
 
     override fun getLockedCategoryNames(): Flow<Set<String>> =
-        activeSubIdFlow().flatMapLatest { subId ->
-            if (subId == null) flowOf(emptySet())
-            else categoryDao.getLockedCategoryNames(subId).map { list -> list.map { it.trim().lowercase() }.toSet() }
-        }
+        addonContentRepository?.lockedCategoryNames
+            ?: activeSubIdFlow().flatMapLatest { subId ->
+                if (subId == null) flowOf(emptySet())
+                else categoryDao.getLockedCategoryNames(subId).map { list -> list.map { it.trim().lowercase() }.toSet() }
+            }
 
     override suspend fun setCategoryLocked(categoryName: String, locked: Boolean) {
+        if (addonContentRepository != null) {
+            addonContentRepository.setCategoryLocked(categoryName, locked)
+            return
+        }
         val subId = subscriptionDao.getActiveSubscriptionOnce()?.id ?: return
         categoryDao.setCategoryLocked(subId, categoryName, locked)
     }
 
     override suspend fun getChannelById(id: String): Channel? =
-        channelDao.getChannelById(id)?.toDomain()
+        if (addonContentRepository != null) addonContentRepository.getChannelById(id)
+        else channelDao.getChannelById(id)?.toDomain()
 
     override suspend fun getEpisodeById(episodeId: String): EpisodeItem? =
-        seriesDao.getEpisodeById(episodeId)?.toDomain()
+        if (addonContentRepository != null) addonContentRepository.getEpisodeById(episodeId)
+        else seriesDao.getEpisodeById(episodeId)?.toDomain()
 
-    override suspend fun toggleFavorite(channelId: String) =
+    override suspend fun toggleFavorite(channelId: String) {
+        if (addonContentRepository != null) {
+            addonContentRepository.toggleFavorite(channelId)
+            return
+        }
         channelDao.toggleFavorite(channelId)
+    }
 
-    override suspend fun toggleSeriesFavorite(seriesId: String) =
+    override suspend fun toggleSeriesFavorite(seriesId: String) {
+        if (addonContentRepository != null) {
+            addonContentRepository.toggleSeriesFavorite(seriesId)
+            return
+        }
         seriesDao.toggleFavorite(seriesId)
+    }
 
     override suspend fun recordWatch(channelId: String, positionMs: Long, durationMs: Long) {
+        if (addonContentRepository != null) {
+            addonContentRepository.recordWatch(channelId, positionMs)
+            return
+        }
         val channel = channelDao.getChannelById(channelId) ?: return
         val now = System.currentTimeMillis()
         channelDao.updateLastWatched(channelId, now)
@@ -348,6 +420,10 @@ class ChannelRepositoryImpl @Inject constructor(
     }
 
     override suspend fun recordEpisodeWatch(episodeId: String, positionMs: Long, durationMs: Long) {
+        if (addonContentRepository != null) {
+            addonContentRepository.recordWatch(episodeId, positionMs)
+            return
+        }
         val episode = seriesDao.getEpisodeById(episodeId) ?: return
         val now = System.currentTimeMillis()
         seriesDao.updateEpisodeProgress(episodeId, now, positionMs)
@@ -365,6 +441,10 @@ class ChannelRepositoryImpl @Inject constructor(
     }
 
     override suspend fun updateResumePosition(itemId: String, mediaType: MediaType, positionMs: Long) {
+        if (addonContentRepository != null) {
+            addonContentRepository.updateResumePosition(itemId, positionMs)
+            return
+        }
         when (mediaType) {
             MediaType.SERIES_EPISODE -> seriesDao.updateEpisodeProgress(itemId, System.currentTimeMillis(), positionMs)
             else -> channelDao.updateResumePosition(itemId, positionMs)
@@ -429,10 +509,20 @@ class ChannelRepositoryImpl @Inject constructor(
         )
     }
 
+    override fun observeAddonContentStatus(): Flow<AddonContentStatus> =
+        addonContentRepository?.contentStatus ?: flowOf(AddonContentStatus())
+
+    override suspend fun resolveAddonStreams(channel: Channel): Result<List<StremioStreamItem>> =
+        addonContentRepository?.resolvePlayableStreams(channel) ?: Result.success(emptyList())
+
     override suspend fun refreshPlaylists(): Result<Unit> =
-        subscriptionRepository.syncActiveSubscription()
+        addonContentRepository?.refreshAll(force = true) ?: subscriptionRepository.syncActiveSubscription()
 
     override suspend fun clearWatchHistory() {
+        if (addonContentRepository != null) {
+            addonContentRepository.clearWatchHistory()
+            return
+        }
         val subId = subscriptionDao.getActiveSubscriptionOnce()?.id
         if (subId != null) {
             watchHistoryDao.clearHistoryForSubscription(subId)
@@ -441,7 +531,8 @@ class ChannelRepositoryImpl @Inject constructor(
         }
     }
 
-    override fun getPlaylistInfo(): Flow<PlaylistInfo> = subscriptionRepository.syncInfo
+    override fun getPlaylistInfo(): Flow<PlaylistInfo> =
+        addonContentRepository?.playlistInfo ?: subscriptionRepository.syncInfo
 
     private fun ChannelEntity.toDomain(): Channel {
         val rawHeadersJson = httpHeadersJson

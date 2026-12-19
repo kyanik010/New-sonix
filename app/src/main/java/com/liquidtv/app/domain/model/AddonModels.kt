@@ -19,7 +19,23 @@ data class StremioCatalogDescriptor(
     val name: String = "",
     val extraNames: List<String> = emptyList(),
     val searchRequired: Boolean = false,
+    val extraRequired: List<String> = emptyList(),
 )
+
+/**
+ * Functional classification for installed Stremio addons so content sections
+ * (Channels, Movies, Series) never mix with Subtitles, Metadata, or External Audio.
+ */
+@Serializable
+enum class AddonRole(val labelAr: String) {
+    CHANNELS("قنوات"),
+    MOVIES("أفلام"),
+    SERIES("مسلسلات"),
+    EXTERNAL_AUDIO("صوت خارجي"),
+    SUBTITLES("ترجمة"),
+    METADATA("بيانات وصفية"),
+    UTILITY("مساعدة"),
+}
 
 @Serializable
 data class StremioAddon(
@@ -37,6 +53,7 @@ data class StremioAddon(
     val hasSearchCatalog: Boolean = false,
     val searchCatalogIdsByType: Map<String, List<String>> = emptyMap(),
     val catalogs: List<StremioCatalogDescriptor> = emptyList(),
+    val idPrefixes: List<String> = emptyList(),
 ) {
     fun supportsResource(resourceName: String): Boolean =
         resources.any { it.equals(resourceName, ignoreCase = true) }
@@ -47,6 +64,108 @@ data class StremioAddon(
     fun baseUrl(): String =
         url.replace(Regex("/manifest\\.json(?:\\?.*)?$", RegexOption.IGNORE_CASE), "")
             .trimEnd('/')
+
+    fun browsableCatalogsForType(typeName: String): List<StremioCatalogDescriptor> {
+        val explicit = catalogs.filter {
+            it.type.equals(typeName, ignoreCase = true) && !it.searchRequired
+        }
+        return explicit
+    }
+
+    fun isProtectedDefault(): Boolean = DefaultAddonsRegistry.isDefaultAddon(id)
+
+    fun isDedicatedExternalAudioAddon(): Boolean =
+        id.equals(DefaultAddonsRegistry.SONIX_ADDONS_ID, ignoreCase = true)
+
+    fun roles(): Set<AddonRole> = buildSet {
+        val isCinemeta = id.equals(DefaultAddonsRegistry.CINEMETA_ID, ignoreCase = true)
+        val isSonixAudio = isDedicatedExternalAudioAddon()
+
+        if (isSonixAudio) {
+            add(AddonRole.EXTERNAL_AUDIO)
+            if (supportsResource("meta")) add(AddonRole.METADATA)
+            return@buildSet
+        }
+
+        if (supportsResource("subtitles")) {
+            add(AddonRole.SUBTITLES)
+        }
+
+        if (isCinemeta || (supportsResource("meta") && !supportsResource("stream"))) {
+            add(AddonRole.METADATA)
+        }
+
+        val providesContent = !isCinemeta && supportsResource("catalog") && supportsResource("stream")
+        if (providesContent) {
+            if (supportsType("tv") || supportsType("channel") || catalogs.any { it.type.equals("tv", true) || it.type.equals("channel", true) }) {
+                add(AddonRole.CHANNELS)
+            }
+            if (supportsType("movie") || catalogs.any { it.type.equals("movie", true) }) {
+                add(AddonRole.MOVIES)
+            }
+            if (supportsType("series") || catalogs.any { it.type.equals("series", true) }) {
+                add(AddonRole.SERIES)
+            }
+        }
+
+        if (isEmpty()) {
+            add(AddonRole.UTILITY)
+        }
+    }
+
+    /**
+     * Returns true ONLY when this addon provides playable Live TV, Movie, or Series content.
+     * Explicitly returns false for OpenSubtitles, Cinemeta, and the protected SONIX ADDONS audio addon.
+     */
+    fun isPlayableContentAddon(): Boolean {
+        if (isDedicatedExternalAudioAddon()) return false
+        if (id.equals(DefaultAddonsRegistry.CINEMETA_ID, ignoreCase = true)) return false
+        if (id.equals(DefaultAddonsRegistry.OPENSUBTITLES_V3_ID, ignoreCase = true)) return false
+        if (id.equals(DefaultAddonsRegistry.OPENSUBTITLES_PRO_ID, ignoreCase = true)) return false
+        val r = roles()
+        return AddonRole.CHANNELS in r || AddonRole.MOVIES in r || AddonRole.SERIES in r
+    }
+
+    fun supportsLiveTvContent(): Boolean =
+        isPlayableContentAddon() && AddonRole.CHANNELS in roles()
+
+    fun supportsMoviesContent(): Boolean =
+        isPlayableContentAddon() && AddonRole.MOVIES in roles()
+
+    fun supportsSeriesContent(): Boolean =
+        isPlayableContentAddon() && AddonRole.SERIES in roles()
+
+    fun compatibilityIssueAr(): String? = when {
+        configurationRequired || url.contains("/[config]/") ->
+            "تتطلب هذه الإضافة إكمال التهيئة الخارجية قبل جلب المحتوى."
+        resources.isEmpty() ->
+            "لم تُعلن هذه الإضافة عن أي موارد مدعومة في ملف Manifest."
+        !supportsResource("catalog") && !supportsResource("meta") && !supportsResource("stream") && !supportsResource("subtitles") ->
+            "موارد هذه الإضافة غير مدعومة حالياً في SONIX ADDONS."
+        else -> null
+    }
+}
+
+/**
+ * Live state describing which content addon capabilities are currently enabled and synced.
+ * Subtitle, Metadata (Cinemeta), and External Audio (SONIX ADDONS) do NOT count as content addons.
+ */
+data class AddonContentStatus(
+    val enabledContentAddonsCount: Int = 0,
+    val hasEnabledLiveAddon: Boolean = false,
+    val hasEnabledMovieAddon: Boolean = false,
+    val hasEnabledSeriesAddon: Boolean = false,
+    val isSyncing: Boolean = false,
+    val syncProgress: Float = 0f,
+    val syncMessage: String? = null,
+    val addonErrors: Map<String, String> = emptyMap(),
+    val lastSyncedAtMs: Long? = null,
+) {
+    val hasAnyContentAddonEnabled: Boolean
+        get() = enabledContentAddonsCount > 0
+
+    val primaryErrorMessage: String?
+        get() = addonErrors.values.firstOrNull { it.isNotBlank() }
 }
 
 data class AddonMarketResult(
@@ -389,18 +508,20 @@ object DefaultAddonsRegistry {
                 filtered.add(seed)
             } else {
                 val existing = filtered[idx]
-                if (seed.id == SONIX_ADDONS_ID) {
-                    filtered[idx] = existing.copy(
-                        id = seed.id,
-                        name = existing.name.ifBlank { seed.name },
-                        version = existing.version.ifBlank { seed.version },
-                        url = existing.url.ifBlank { seed.url },
-                        types = existing.types.ifEmpty { seed.types },
-                        resources = existing.resources.ifEmpty { seed.resources },
-                    )
-                } else {
-                    filtered[idx] = seed.copy(enabled = existing.enabled)
-                }
+                // Preserve all user-stored fields (enabled, url, catalogs, custom metadata, etc.)
+                // across ALL protected auto-installed addons; only backfill missing blank fields from seed.
+                filtered[idx] = existing.copy(
+                    id = seed.id,
+                    name = existing.name.ifBlank { seed.name },
+                    version = existing.version.ifBlank { seed.version },
+                    description = existing.description.ifBlank { seed.description },
+                    url = existing.url.ifBlank { seed.url },
+                    types = existing.types.ifEmpty { seed.types },
+                    resources = existing.resources.ifEmpty { seed.resources },
+                    hasSearchCatalog = existing.hasSearchCatalog || seed.hasSearchCatalog,
+                    searchCatalogIdsByType = existing.searchCatalogIdsByType.ifEmpty { seed.searchCatalogIdsByType },
+                    catalogs = existing.catalogs.ifEmpty { seed.catalogs },
+                )
             }
         }
         return filtered.distinctBy { it.id.lowercase() }

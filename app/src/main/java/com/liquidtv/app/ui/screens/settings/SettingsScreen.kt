@@ -68,7 +68,6 @@ import kotlinx.coroutines.launch
 private val LocalSettingsCompactHeight = staticCompositionLocalOf { false }
 
 private enum class SettingsSection(val title: String, val icon: ImageVector) {
-    Subscriptions("الاشتراكات والمزامنة", Icons.Filled.Subscriptions),
     Addons("الإضافات", Icons.Filled.Extension),
     Themes("الثيمات", Icons.Filled.ColorLens),
     Playback("التشغيل والبث", Icons.Filled.PlayCircle),
@@ -110,7 +109,7 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val colors = AppTheme.colors
 
-    var selectedSection by remember { mutableStateOf(SettingsSection.Subscriptions) }
+    var selectedSection by remember { mutableStateOf(SettingsSection.Addons) }
 
     var pinAction by remember { mutableStateOf(PinDialogAction.NONE) }
     var pinError by remember { mutableStateOf<String?>(null) }
@@ -522,30 +521,17 @@ private fun SettingsDetailPane(
                         verticalArrangement = Arrangement.spacedBy(if (compactHeight) 10.dp else 14.dp),
                     ) {
                         when (selectedSection) {
-                            SettingsSection.Subscriptions -> {
+                            SettingsSection.Addons -> {
                                 item {
-                                    SettingHeader("قوائم التشغيل والمزامنة", "إدارة قوائم التشغيل ودليل البرامج")
-                                }
-                                item {
-                                    val sub = uiState.activeSubscription
-                                    SettingItemTile(
-                                        title = "إدارة قوائم التشغيل",
-                                        subtitle = if (sub != null) {
-                                            "المفعّل: ${sub.name} (${localizedSubscriptionOriginAr(sub.origin)}) • ${localizedSubscriptionStatusAr(sub.connectionStatus)}"
-                                        } else {
-                                            "إضافة أو تعديل أو التبديل بين حسابات IPTV"
-                                        },
-                                        action = {
-                                            Icon(Icons.Filled.ManageAccounts, null, tint = colors.accentText)
-                                        },
-                                        onClick = onManageSubscriptions,
-                                        testTag = "setting_manage_subscriptions",
+                                    SettingHeader(
+                                        title = "الإضافات",
+                                        subtitle = "إدارة إضافات القنوات والأفلام والمسلسلات والترجمة والصوت الخارجي",
                                     )
                                 }
                                 item {
                                     SettingItemTile(
-                                        title = "تحديث الاشتراك الحالي",
-                                        subtitle = if (uiState.isRefreshing) "جارٍ مزامنة القنوات والأفلام..." else "مزامنة القنوات والتصنيفات والأفلام والمسلسلات الآن",
+                                        title = "تحديث المحتوى من الإضافات",
+                                        subtitle = if (uiState.isRefreshing) "جارٍ مزامنة الإضافات..." else "إعادة جلب القنوات والأفلام والمسلسلات من الإضافات المفعّلة",
                                         action = {
                                             if (uiState.isRefreshing) {
                                                 CircularProgressIndicator(modifier = Modifier.size(24.dp), color = colors.accent)
@@ -558,49 +544,6 @@ private fun SettingsDetailPane(
                                 }
                                 item {
                                     SettingItemTile(
-                                        title = "مزامنة دليل البرامج (EPG)",
-                                        subtitle = "تنزيل أحدث جدول برامج للاشتراك المفعّل",
-                                        action = {
-                                            Icon(Icons.Filled.Schedule, null, tint = colors.accentText)
-                                        },
-                                        onClick = { viewModel.refreshEpg() },
-                                    )
-                                }
-                                item {
-                                    SettingItemTile(
-                                        title = "التحديث التلقائي للقائمة",
-                                        subtitle = if (uiState.autoRefreshEnabled) {
-                                            "المزامنة التلقائية في الخلفية مفعّلة كل ${uiState.autoRefreshInterval} ساعة"
-                                        } else {
-                                            "تحديث يدوي للقائمة فقط"
-                                        },
-                                        action = {
-                                            Switch(
-                                                checked = uiState.autoRefreshEnabled,
-                                                onCheckedChange = { viewModel.setAutoRefreshEnabled(it) },
-                                                colors = switchColors,
-                                            )
-                                        },
-                                        onClick = { viewModel.setAutoRefreshEnabled(!uiState.autoRefreshEnabled) },
-                                        testTag = "setting_auto_refresh_toggle",
-                                    )
-                                }
-                                item {
-                                    SettingItemTile(
-                                        title = "الفاصل الزمني للتحديث",
-                                        subtitle = "تكرار المزامنة الدورية: كل ${uiState.autoRefreshInterval} ساعة",
-                                        action = {
-                                            Text("${uiState.autoRefreshInterval} س", style = LiquidTypography.LabelLarge, color = colors.accentText)
-                                        },
-                                        onClick = {
-                                            val intervals = listOf(6, 12, 24, 48)
-                                            val next = (intervals.indexOf(uiState.autoRefreshInterval) + 1) % intervals.size
-                                            viewModel.setAutoRefreshInterval(intervals[next])
-                                        },
-                                    )
-                                }
-                                item {
-                                    SettingItemTile(
                                         title = "مسح سجل المشاهدة والبحث",
                                         subtitle = "حذف سجل المشاهدة الأخيرة واقتراحات البحث المحفوظة",
                                         action = {
@@ -608,14 +551,6 @@ private fun SettingsDetailPane(
                                         },
                                         onClick = { viewModel.clearCache() },
                                         testTag = "setting_clear_cache",
-                                    )
-                                }
-                            }
-                            SettingsSection.Addons -> {
-                                item {
-                                    SettingHeader(
-                                        title = "الإضافات",
-                                        subtitle = "إدارة إضافات الترجمات والمحتوى والمصادر الإضافية",
                                     )
                                 }
                                 item {
@@ -961,12 +896,12 @@ private fun SettingsDetailPane(
                             }
                             SettingsSection.About -> {
                                 item {
-                                    SettingHeader("حول SONIX IPTV", "مصمم لأجهزة Android TV وGoogle TV والهواتف والأجهزة اللوحية")
+                                    SettingHeader("حول SONIX ADDONS", "مصمم لأجهزة Android TV وGoogle TV والهواتف والأجهزة اللوحية")
                                 }
                                 item {
                                     Image(
                                         painter = painterResource(id = R.drawable.liquid_logo_horizontal),
-                                        contentDescription = "SONIX IPTV",
+                                        contentDescription = "SONIX ADDONS",
                                         modifier = Modifier.width(220.dp).height(126.dp),
                                         contentScale = ContentScale.Fit,
                                     )

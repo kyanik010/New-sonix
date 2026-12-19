@@ -39,7 +39,7 @@ data class RootUiState(
 @HiltViewModel
 class StartupViewModel @Inject constructor(
     subscriptionRepository: SubscriptionRepository,
-    userPreferencesRepository: UserPreferencesRepository,
+    private val userPreferencesRepository: UserPreferencesRepository,
     @Suppress("UNUSED_PARAMETER") private val sonixControlRepository: SonixControlRepository,
     private val trialAccessManager: TrialAccessManager,
 ) : ViewModel() {
@@ -105,6 +105,12 @@ class StartupViewModel @Inject constructor(
     fun markSplashFinished() {
         splashResumeProgress = 1f
         _isSplashFinished.value = true
+    }
+
+    fun dismissTelegramWelcome() {
+        viewModelScope.launch {
+            userPreferencesRepository.setTelegramWelcomeDismissed(true)
+        }
     }
 
     fun refreshPanelStatus() = Unit
