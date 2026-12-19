@@ -207,6 +207,7 @@ class PlayerViewModel @Inject constructor(
     private var externalAudioCatalogGeneration: Long = 0L
     @Volatile
     private var addonAudioSelectionGeneration: Long = 0L
+    private var savedPrimaryPlayerVolume: Float? = null
     private var lastObservedAddonManifestUrl: String? = null
     private var activeSeriesId: String? = null
     private var activeItemKey: String? = null
@@ -568,6 +569,7 @@ class PlayerViewModel @Inject constructor(
         surfaceWaitJob = null
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
+        restorePrimaryPlayerVolume()
         activePlayer?.removeListener(playerListener)
         activePlayer = player
         player.addListener(playerListener)
@@ -594,14 +596,17 @@ class PlayerViewModel @Inject constructor(
                         ?: currentExt.addonChannels.firstOrNull { it.id == id }
                 }
                 val isAttached = matchedChannel != null && engine.status != ExternalAudioStatus.IDLE
+                val keepStickyError = engine.status == ExternalAudioStatus.IDLE &&
+                    currentExt.status == ExternalAudioStatus.ERROR &&
+                    !currentExt.errorMessage.isNullOrBlank()
                 _state.update {
                     it.copy(
                         externalAudio = it.externalAudio.copy(
                             activeChannel = if (engine.status == ExternalAudioStatus.IDLE) null else matchedChannel ?: it.externalAudio.activeChannel,
-                            status = engine.status,
+                            status = if (keepStickyError) ExternalAudioStatus.ERROR else engine.status,
                             isPcmVerified = engine.isPcmVerified,
                             statusMessage = engine.statusMessage,
-                            errorMessage = engine.errorMessage,
+                            errorMessage = if (keepStickyError) it.externalAudio.errorMessage else engine.errorMessage,
                             retryAttempt = engine.retryAttempt,
                             maxRetries = engine.maxRetries,
                             connectionLimitWarning = if (engine.status == ExternalAudioStatus.IDLE) null else it.externalAudio.connectionLimitWarning,
@@ -633,7 +638,16 @@ class PlayerViewModel @Inject constructor(
             ExternalAudioStatus.RECOVERING,
             ExternalAudioStatus.ERROR -> false
         }
-        val targetVolume = if (shouldMutePrimary) 0f else 1f
+        val targetVolume = if (shouldMutePrimary) {
+            if (savedPrimaryPlayerVolume == null && controller.volume > 0f) {
+                savedPrimaryPlayerVolume = controller.volume
+            }
+            0f
+        } else {
+            val restored = savedPrimaryPlayerVolume ?: controller.volume
+            savedPrimaryPlayerVolume = null
+            restored
+        }
         if (controller.volume != targetVolume) {
             controller.volume = targetVolume
         }
@@ -2237,13 +2251,17 @@ class PlayerViewModel @Inject constructor(
                 if (streamResult.isFailure) {
                     val errMsg = streamResult.exceptionOrNull()?.message
                         ?: "تعذّر جلب رابط الصوت من الإضافة"
+                    externalAudioController.detach()
+                    restorePrimaryPlayerVolume()
                     _state.update {
                         it.copy(
                             externalAudio = it.externalAudio.copy(
+                                activeChannel = null,
                                 status = ExternalAudioStatus.ERROR,
                                 statusMessage = null,
                                 errorMessage = errMsg,
                                 isPcmVerified = false,
+                                activeSourceLabel = null,
                             ),
                         )
                     }
@@ -2276,15 +2294,23 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
+    private fun restorePrimaryPlayerVolume() {
+        val controller = activePlayer ?: run {
+            savedPrimaryPlayerVolume = null
+            return
+        }
+        val restored = savedPrimaryPlayerVolume ?: return
+        savedPrimaryPlayerVolume = null
+        if (controller.volume != restored) {
+            controller.volume = restored
+        }
+    }
+
     fun detachExternalAudio() {
         addonAudioSelectionGeneration++
         addonAudioSelectJob?.cancel()
         externalAudioController.detach()
-        activePlayer?.let { controller ->
-            if (controller.volume != 1f) {
-                controller.volume = 1f
-            }
-        }
+        restorePrimaryPlayerVolume()
         _state.update {
             it.copy(
                 externalAudio = it.externalAudio.copy(
@@ -2508,8 +2534,8 @@ class PlayerViewModel @Inject constructor(
         detachExternalAudio()
         externalAudioController.release()
         persistResumePosition()
+        restorePrimaryPlayerVolume()
         activePlayer?.let { controller ->
-            controller.volume = 1f
             controller.stop()
             controller.clearMediaItems()
         }
@@ -2604,7 +2630,7 @@ class PlayerViewModel @Inject constructor(
         epgJob?.cancel()
         guideEpgJob?.cancel()
         externalAudioController.release()
-        activePlayer?.volume = 1f
+        restorePrimaryPlayerVolume()
         activePlayer?.removeListener(playerListener)
         activePlayer = null
         _boundPlayer.value = null
