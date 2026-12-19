@@ -165,6 +165,63 @@ fun HomeScreen(
                             )
                         }
                     }
+                } else if (hasNoContent && !state.error.isNullOrBlank()) {
+                    item {
+                        val colors = AppTheme.colors
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = hPad, vertical = 20.dp)
+                                .testTag("home_sync_error_card"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            LiquidGlassSurface(
+                                cornerRadius = 24.dp,
+                                glassAlpha = 0.25f,
+                                borderAlpha = 0.45f,
+                                glassColor = colors.danger,
+                                borderColor = colors.danger,
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(28.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ErrorOutline,
+                                        contentDescription = null,
+                                        tint = colors.danger,
+                                        modifier = Modifier.size(48.dp),
+                                    )
+                                    Text(
+                                        text = "تعذّر الاتصال بإضافات المحتوى",
+                                        style = LiquidTypography.TitleMedium,
+                                        color = colors.text,
+                                    )
+                                    Text(
+                                        text = state.error.orEmpty(),
+                                        style = LiquidTypography.BodySmall,
+                                        color = colors.textSecondary,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        GlassButton(
+                                            text = "إعادة المحاولة",
+                                            icon = Icons.Filled.Refresh,
+                                            isPrimary = true,
+                                            onClick = { viewModel.refreshPlaylists() },
+                                        )
+                                        GlassButton(
+                                            text = "الإعدادات والإضافات",
+                                            icon = Icons.Filled.Extension,
+                                            isPrimary = false,
+                                            onClick = onOpenAddons,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 } else if (hasNoContent && state.isNoContentAddonsEnabled) {
                     item {
                         val colors = AppTheme.colors
@@ -220,63 +277,6 @@ fun HomeScreen(
                                         onClick = onOpenAddons,
                                         modifier = Modifier.testTag("home_go_to_addons_button"),
                                     )
-                                }
-                            }
-                        }
-                    }
-                } else if (hasNoContent && !state.error.isNullOrBlank()) {
-                    item {
-                        val colors = AppTheme.colors
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = hPad, vertical = 20.dp)
-                                .testTag("home_sync_error_card"),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            LiquidGlassSurface(
-                                cornerRadius = 24.dp,
-                                glassAlpha = 0.25f,
-                                borderAlpha = 0.45f,
-                                glassColor = colors.danger,
-                                borderColor = colors.danger,
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(28.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.ErrorOutline,
-                                        contentDescription = null,
-                                        tint = colors.danger,
-                                        modifier = Modifier.size(48.dp),
-                                    )
-                                    Text(
-                                        text = "تعذّر الاتصال بإضافات المحتوى",
-                                        style = LiquidTypography.TitleMedium,
-                                        color = colors.text,
-                                    )
-                                    Text(
-                                        text = state.error.orEmpty(),
-                                        style = LiquidTypography.BodySmall,
-                                        color = colors.textSecondary,
-                                        textAlign = TextAlign.Center,
-                                    )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        GlassButton(
-                                            text = "إعادة المحاولة",
-                                            icon = Icons.Filled.Refresh,
-                                            isPrimary = true,
-                                            onClick = { viewModel.refreshPlaylists() },
-                                        )
-                                        GlassButton(
-                                            text = "الإعدادات والإضافات",
-                                            icon = Icons.Filled.Extension,
-                                            isPrimary = false,
-                                            onClick = onOpenAddons,
-                                        )
-                                    }
                                 }
                             }
                         }
@@ -481,8 +481,9 @@ internal fun HomeHeader(
     }
 
     BoxWithConstraints(modifier = modifier) {
-        val showInlineMiddleCards = !isCompact && maxWidth >= 600.dp
-        val isTightInline = showInlineMiddleCards && maxWidth < 860.dp
+        val availableWidth = maxWidth
+        val showInlineMiddleCards = !isCompact && availableWidth >= 600.dp
+        val isTightInline = showInlineMiddleCards && availableWidth < 860.dp
 
         val logoBlock: @Composable () -> Unit = {
             Row(
@@ -607,7 +608,7 @@ internal fun HomeHeader(
                     logoBlock()
                     clockBlock()
                 }
-                cardsRow(maxWidth < 460.dp)
+                cardsRow(availableWidth < 460.dp)
             }
         }
     }

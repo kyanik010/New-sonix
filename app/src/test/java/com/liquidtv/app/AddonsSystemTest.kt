@@ -113,7 +113,7 @@ class AddonsSystemTest {
         assertNotNull(sonix)
         assertEquals("SONIX ADDONS", sonix!!.name)
         assertEquals("5.1.0", sonix.version)
-        assertEquals("https://sonix-addons-docker.baby-beamup.club/manifest.json", sonix.url)
+        assertEquals("https://28f6c7afa502-sonix-addons-docker.baby-beamup.club/manifest.json", sonix.url)
         assertEquals(listOf("tv"), sonix.types)
         assertEquals(listOf("catalog", "meta", "stream"), sonix.resources)
         assertFalse(sonix.configurationRequired)

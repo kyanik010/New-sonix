@@ -231,7 +231,7 @@ fun SonixTelegramWelcomeDialog(
                             .background(colors.surface.copy(alpha = if (laterFocused) 0.55f else 0.32f))
                             .border(
                                 width = if (laterFocused) 2.5.dp else 1.dp,
-                                color = if (laterFocused) colors.focus else colors.glassBorder,
+                                color = if (laterFocused) colors.focus else colors.border,
                                 shape = RoundedCornerShape(14.dp),
                             )
                             .clickable(

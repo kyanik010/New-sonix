@@ -870,41 +870,11 @@ class FirstLoginSyncReliabilityTest {
         assertNull(emptyState.error)
     }
 
-    // 16. ComposeTestRule test for LiquidTVApp + NavHost proving NeedsLogin -> Ready transition during sync does not destroy LoginViewModel or cancel task
+    // 16. Verify SONIX ADDONS launches directly to HomeScreen without a legacy Login gate and shows Telegram welcome dialog
     @Test
-    fun `test 16 LiquidTVApp locks startDestination so NeedsLogin to Ready transition during sync keeps LoginViewModel alive`() {
-        val gate = CountDownLatch(1)
-        val liveStarted = CountDownLatch(1)
-        server.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest): MockResponse {
-                val path = request.path.orEmpty()
-                if (path.contains("action=get_live_streams")) {
-                    liveStarted.countDown()
-                    gate.await(5, TimeUnit.SECONDS)
-                }
-                return standardDispatcher().dispatch(request)
-            }
-        }
-
-        val syntheticActiveSub = MutableStateFlow<Subscription?>(null)
-        val syntheticAllSubs = MutableStateFlow<List<Subscription>>(emptyList())
-
-        val delegatingRepo = object : SubscriptionRepository by subscriptionRepository {
-            override val allSubscriptions: Flow<List<Subscription>> = combine(
-                subscriptionRepository.allSubscriptions,
-                syntheticAllSubs,
-            ) { real, synthetic -> if (real.isNotEmpty()) real else synthetic }
-
-            override val activeSubscription: Flow<Subscription?> = combine(
-                subscriptionRepository.activeSubscription,
-                syntheticActiveSub,
-            ) { real, synthetic -> real ?: synthetic }
-        }
-
-        val startupVm = trackVm(StartupViewModel(delegatingRepo, prefs, fakeSonixRepo))
+    fun `test 16 LiquidTVApp opens directly to HomeScreen without Login gate and dismisses Telegram welcome`() {
+        val startupVm = trackVm(StartupViewModel(subscriptionRepository, prefs, fakeSonixRepo))
         val updateVm = trackVm(AppUpdateViewModel(AppUpdateManager(context, okHttpClient, prefs), prefs))
-        val loginFactoryCount = AtomicInteger(0)
-        var capturedLoginVm: LoginViewModel? = null
         val homeVm = trackVm(HomeViewModel(channelRepository, subscriptionRepository, prefs))
 
         composeUsed = true
@@ -916,14 +886,6 @@ class FirstLoginSyncReliabilityTest {
                             startupViewModel = startupVm,
                             updateViewModel = updateVm,
                             splashDurationMs = 50L,
-                            loginViewModelProvider = {
-                                viewModel {
-                                    loginFactoryCount.incrementAndGet()
-                                    LoginViewModel(subscriptionRepository, fakeSonixRepo).also { vm ->
-                                        capturedLoginVm = vm
-                                    }
-                                }
-                            },
                             homeViewModelProvider = { homeVm },
                         )
                     }
@@ -933,62 +895,14 @@ class FirstLoginSyncReliabilityTest {
 
         startupVm.markSplashFinished()
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodes(hasTestTag("login_brand_title")).fetchSemanticsNodes().isNotEmpty()
-        }
-        val vm = requireNotNull(capturedLoginVm)
-
-        // Start connect() while LoginScreen is mounted in NavHost
-        vm.selectServerMode(SubscriptionOrigin.NORMAL_URL)
-        vm.setDisplayName("NavHost Lock Test")
-        vm.setServerUrl("http://${server.hostName}:${server.port}")
-        vm.setUsername("demo")
-        vm.setPassword("secret")
-        vm.connect()
-
-        assertTrue("LIVE request should be in flight", liveStarted.await(5, TimeUnit.SECONDS))
-
-        // Force StartupViewModel gate transition NeedsLogin -> Ready MID-SYNC!
-        val fakeReadySub = Subscription(
-            id = "mid-sync-ready",
-            name = "Mid Sync",
-            serverUrl = "http://${server.hostName}:${server.port}",
-            isActive = true,
-            connectionStatus = SubscriptionStatus.CONNECTED,
-        )
-        syntheticAllSubs.value = listOf(fakeReadySub)
-        syntheticActiveSub.value = fakeReadySub
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            startupVm.rootState.value.gate is AppStartupGate.Ready
-        }
-        composeRule.waitForIdle()
-
-        // Verify NavHost did NOT rebuild or destroy LoginViewModel or navigate away mid-sync
-        assertEquals("LoginViewModel must NOT be recreated on NeedsLogin -> Ready", 1, loginFactoryCount.get())
-        assertTrue("LoginScreen must still be visible while sync is in progress", vm.uiState.value.isConnecting)
-        composeRule.onNodeWithTag("login_brand_title").assertIsDisplayed()
-
-        // Release server response and verify LoginScreen finishes and navigates cleanly to HomeScreen
-        gate.countDown()
-        try {
-            composeRule.waitUntil(timeoutMillis = 5_000) {
-                org.robolectric.shadows.ShadowLooper.idleMainLooper()
-                vm.uiState.value.isSuccess || vm.uiState.value.errorMessage != null
-            }
-        } catch (t: Throwable) {
-            throw AssertionError(
-                "Timed out waiting for connect completion. uiState=${vm.uiState.value}, syncInfo=${runBlocking { subscriptionRepository.syncInfo.first() }}",
-                t,
-            )
-        }
-        assertTrue(
-            "Expected login success after gate release, got error=${vm.uiState.value.errorMessage}, syncInfo=${runBlocking { subscriptionRepository.syncInfo.first() }}",
-            vm.uiState.value.isSuccess,
-        )
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            org.robolectric.shadows.ShadowLooper.idleMainLooper()
             composeRule.onAllNodes(hasTestTag("home_header_logo_block")).fetchSemanticsNodes().isNotEmpty()
         }
-        assertEquals(1, runBlocking { database.channelDao().getLiveChannels(subscriptionRepository.getActiveSubscriptionOnce()!!.id).first().size })
+        composeRule.onNodeWithTag("home_header_logo_block").assertIsDisplayed()
+        assertTrue(composeRule.onAllNodes(hasTestTag("login_brand_title")).fetchSemanticsNodes().isEmpty())
+        composeRule.onNodeWithTag("sonix_telegram_welcome_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("sonix_welcome_later_button").performClick()
+        composeRule.waitForIdle()
+        assertTrue(composeRule.onAllNodes(hasTestTag("sonix_telegram_welcome_dialog")).fetchSemanticsNodes().isEmpty())
     }
 
     // 17. Real test cancelling LoginViewModel.connect() during active Xtream sync

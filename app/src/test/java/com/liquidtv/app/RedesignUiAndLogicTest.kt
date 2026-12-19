@@ -1508,20 +1508,10 @@ class RedesignUiAndLogicTest {
             }
         }
 
-        // Scroll detail pane via real touch drag down to bottom item and back up
-        composeRule.onNodeWithTag("settings_content_list").performTouchInput {
-            swipeUp()
-            swipeUp()
-        }
+        // Verify key tiles in default Addons section
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("setting_open_addons").assertIsDisplayed()
         composeRule.onNodeWithTag("setting_clear_cache").assertIsDisplayed()
-
-        composeRule.onNodeWithTag("settings_content_list").performTouchInput {
-            swipeDown()
-            swipeDown()
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("setting_manage_subscriptions").assertIsDisplayed()
 
         // Scroll left sections list via touch swipe and tap lower sections
         composeRule.onNodeWithTag("settings_sections_list").performTouchInput {
@@ -1538,7 +1528,7 @@ class RedesignUiAndLogicTest {
 
         composeRule.onNodeWithTag("settings_section_about").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("حول SONIX IPTV").assertIsDisplayed()
+        composeRule.onNodeWithText("حول SONIX ADDONS").assertIsDisplayed()
         composeRule.onAllNodesWithText("Media3", substring = true, ignoreCase = true)
             .let { assertEquals(0, it.fetchSemanticsNodes().size) }
         composeRule.onAllNodesWithText("XMLTV", substring = true, ignoreCase = true)
