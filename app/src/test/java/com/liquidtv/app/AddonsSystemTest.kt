@@ -162,6 +162,21 @@ class AddonsSystemTest {
             StremioAddonClient(OkHttpClient(), context),
         )
         assertEquals("org.stremio.vavoo.clean", audioRepo.findCandidateAddon(defaults)?.id)
+
+        // Video addon must NEVER be selected as external audio even if its name mimics SONIX ADDONS
+        val videoAddon = StremioAddon(
+            id = DefaultAddonsRegistry.SONIX_VIDEO_ADDON_ID,
+            name = "SONIX ADDONS Video",
+            version = "5.1.0",
+            description = "Independent video addon",
+            url = "https://example.invalid/video/manifest.json",
+            types = listOf("tv"),
+            resources = listOf("catalog", "meta", "stream"),
+            enabled = true,
+            source = AddonSource.CUSTOM,
+        )
+        assertNull(audioRepo.findCandidateAddon(listOf(videoAddon)))
+        assertEquals("org.stremio.vavoo.clean", audioRepo.findCandidateAddon(listOf(videoAddon, sonix))?.id)
     }
 
     @Test
