@@ -83,6 +83,7 @@ data class Channel(
     val sourceOrder: Int = 0,
     val addonId: String? = null,
     val addonItemId: String? = null,
+    val addonItemType: String? = null,
     val imdbId: String? = null,
     val sourceSeriesName: String? = null,
     val seasonNumber: Int = 0,
@@ -131,6 +132,8 @@ data class EpisodeItem(
     val lastWatchedAt: Long? = null,
     val resumePositionMs: Long = 0L,
     val addonId: String? = null,
+    val addonItemType: String? = null,
+    val metaSourceAddonId: String? = null,
     val imdbId: String? = null,
     val seriesName: String? = null,
 )

@@ -4,7 +4,6 @@ import com.liquidtv.app.data.remote.StremioAddonClient
 import com.liquidtv.app.data.remote.StremioCatalogMeta
 import com.liquidtv.app.data.remote.StremioStreamItem
 import com.liquidtv.app.domain.model.AddonContentStatus
-import com.liquidtv.app.domain.model.AddonRole
 import com.liquidtv.app.domain.model.Category
 import com.liquidtv.app.domain.model.Channel
 import com.liquidtv.app.domain.model.DefaultAddonsRegistry
@@ -29,6 +28,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -63,6 +63,10 @@ class AddonContentRepository @Inject constructor(
     private val _episodesBySeries = MutableStateFlow<Map<String, List<EpisodeItem>>>(emptyMap())
     private val _status = MutableStateFlow(AddonContentStatus())
     private val _installedAddonsCache = MutableStateFlow<List<StremioAddon>>(emptyList())
+
+    // Bounded cache for items discovered via remote search-only/search-capable catalogs
+    private val _searchDiscoveredChannels = ConcurrentHashMap<String, Channel>()
+    private val _searchDiscoveredSeries = ConcurrentHashMap<String, SeriesItem>()
 
     // Stable user-state overlays keyed by canonical item id ("addon:<addonId>:<type>:<itemId>")
     private val _favoriteChannelIds = MutableStateFlow<Set<String>>(emptySet())
@@ -139,7 +143,11 @@ class AddonContentRepository @Inject constructor(
         _seriesRaw,
     ) { status, live, vod, ser ->
         val failedSections = buildSet {
-            if (status.addonErrors.isNotEmpty()) {
+            if (status.sectionErrors.isNotEmpty()) {
+                if (status.sectionErrors.containsKey(SyncSection.LIVE) && live.isEmpty()) add(SyncSection.LIVE)
+                if (status.sectionErrors.containsKey(SyncSection.MOVIE) && vod.isEmpty()) add(SyncSection.MOVIE)
+                if (status.sectionErrors.containsKey(SyncSection.SERIES) && ser.isEmpty()) add(SyncSection.SERIES)
+            } else if (status.addonErrors.isNotEmpty()) {
                 if (status.hasEnabledLiveAddon && live.isEmpty()) add(SyncSection.LIVE)
                 if (status.hasEnabledMovieAddon && vod.isEmpty()) add(SyncSection.MOVIE)
                 if (status.hasEnabledSeriesAddon && ser.isEmpty()) add(SyncSection.SERIES)
@@ -151,6 +159,15 @@ class AddonContentRepository @Inject constructor(
             status.lastSyncedAtMs != null -> SyncStage.COMPLETED
             else -> SyncStage.IDLE
         }
+        val effectiveError = when {
+            status.sectionErrors.isNotEmpty() ->
+                status.sectionErrors.entries.firstOrNull { it.key in failedSections }?.value
+            status.addonErrors.isNotEmpty() && failedSections.isNotEmpty() ->
+                status.primaryErrorMessage
+            status.addonErrors.containsKey("sync") ->
+                status.addonErrors["sync"]
+            else -> null
+        }
         PlaylistInfo(
             subscriptionId = ADDON_SOURCE_SUBSCRIPTION_ID,
             name = "SONIX ADDONS",
@@ -161,7 +178,7 @@ class AddonContentRepository @Inject constructor(
             isLoading = status.isSyncing,
             loadingProgress = status.syncProgress,
             statusMessage = status.syncMessage,
-            error = status.primaryErrorMessage,
+            error = effectiveError,
             stage = stage,
             failedSections = failedSections,
         )
@@ -176,9 +193,7 @@ class AddonContentRepository @Inject constructor(
                     addonById.clear()
                     addons.forEach { addonById[it.id] = it }
                     val contentAddons = selectEnabledContentAddons(addons)
-                    val signature = contentAddons
-                        .sortedBy { it.id }
-                        .joinToString("|") { "${it.id}@${it.version}:${it.url}:${it.enabled}" }
+                    val signature = computeContentSignature(contentAddons)
                     if (signature != lastLoadedSignature) {
                         lastLoadedSignature = signature
                         syncContentAddons(contentAddons)
@@ -188,7 +203,15 @@ class AddonContentRepository @Inject constructor(
     }
 
     fun getSeriesById(seriesId: String): Flow<SeriesItem?> =
-        series.map { list -> list.firstOrNull { it.id == seriesId } }
+        series.map { list ->
+            list.firstOrNull { it.id == seriesId }
+                ?: _searchDiscoveredSeries[seriesId]?.let { item ->
+                    item.copy(
+                        isFavorite = item.id in _favoriteSeriesIds.value,
+                        lastWatchedAt = _lastWatchedByItemId.value[item.id] ?: item.lastWatchedAt,
+                    )
+                }
+        }
 
     fun getEpisodesForSeries(seriesId: String): Flow<List<EpisodeItem>> = combine(
         _episodesBySeries,
@@ -234,30 +257,65 @@ class AddonContentRepository @Inject constructor(
     fun searchChannels(query: String): Flow<List<Channel>> {
         val q = query.trim()
         if (q.isEmpty()) return MutableStateFlow(emptyList())
-        return combine(liveChannels, movies) { live, vod ->
+        val localFlow = combine(liveChannels, movies) { live, vod ->
             (live + vod).filter { ch ->
                 ch.name.contains(q, ignoreCase = true) ||
                     (ch.groupTitle?.contains(q, ignoreCase = true) == true)
             }
+        }
+        val remoteFlow = flow {
+            emit(emptyList<Channel>())
+            val remote = queryRemoteChannelSearchCatalogs(q)
+            if (remote.isNotEmpty()) {
+                remote.forEach { _searchDiscoveredChannels[it.id] = it }
+                emit(remote)
+            }
+        }
+        return combine(localFlow, remoteFlow, _favoriteChannelIds, _lastWatchedByItemId, _resumeByItemId) { local, remote, favs, watched, resumes ->
+            val remoteDecorated = remote.map { ch ->
+                ch.copy(
+                    isFavorite = ch.id in favs,
+                    lastWatchedAt = watched[ch.id] ?: ch.lastWatchedAt,
+                    resumePositionMs = resumes[ch.id] ?: ch.resumePositionMs,
+                )
+            }
+            deduplicateChannels(local + remoteDecorated)
         }
     }
 
     fun searchSeries(query: String): Flow<List<SeriesItem>> {
         val q = query.trim()
         if (q.isEmpty()) return MutableStateFlow(emptyList())
-        return series.map { list ->
+        val localFlow = series.map { list ->
             list.filter { item ->
                 item.name.contains(q, ignoreCase = true) ||
                     (item.categoryName?.contains(q, ignoreCase = true) == true) ||
                     (item.genre?.contains(q, ignoreCase = true) == true)
             }
         }
+        val remoteFlow = flow {
+            emit(emptyList<SeriesItem>())
+            val remote = queryRemoteSeriesSearchCatalogs(q)
+            if (remote.isNotEmpty()) {
+                remote.forEach { _searchDiscoveredSeries[it.id] = it }
+                emit(remote)
+            }
+        }
+        return combine(localFlow, remoteFlow, _favoriteSeriesIds, _lastWatchedByItemId) { local, remote, favs, watched ->
+            val remoteDecorated = remote.map { item ->
+                item.copy(
+                    isFavorite = item.id in favs,
+                    lastWatchedAt = watched[item.id] ?: item.lastWatchedAt,
+                )
+            }
+            deduplicateSeries(local + remoteDecorated)
+        }
     }
 
     suspend fun getChannelById(id: String): Channel? {
         val live = _liveChannelsRaw.value.firstOrNull { it.id == id }
         val vod = if (live == null) _moviesRaw.value.firstOrNull { it.id == id } else null
-        val found = live ?: vod ?: return null
+        val found = live ?: vod ?: _searchDiscoveredChannels[id] ?: return null
         return found.copy(
             isFavorite = found.id in _favoriteChannelIds.value,
             lastWatchedAt = _lastWatchedByItemId.value[found.id] ?: found.lastWatchedAt,
@@ -328,44 +386,72 @@ class AddonContentRepository @Inject constructor(
 
     suspend fun loadSeriesDetails(seriesId: String): Result<Unit> = withContext(Dispatchers.IO) {
         val item = _seriesRaw.value.firstOrNull { it.id == seriesId }
+            ?: _searchDiscoveredSeries[seriesId]
             ?: return@withContext Result.failure(IllegalArgumentException("لم يتم العثور على المسلسل"))
-        val addon = item.addonId?.let { addonById[it] }
-            ?: return@withContext Result.failure(IllegalStateException("الإضافة المصدر لهذا المسلسل غير مفعّلة حالياً"))
+        val installedAddons = currentAddonsSnapshot()
+        val sourceAddon = item.addonId?.let { id -> installedAddons.firstOrNull { it.id == id } }
 
         try {
-            var detailed = if (addon.supportsResource("meta")) {
-                runCatching {
-                    stremioAddonClient.fetchAddonMeta(addon, "series", item.externalSeriesId)
+            var detailed: com.liquidtv.app.data.remote.StremioDetailedMeta? = null
+            var videosSourceAddonId: String? = null
+
+            if (sourceAddon != null && sourceAddon.enabled && sourceAddon.supportsMetaForType("series", item.externalSeriesId)) {
+                val primaryMeta = runCatching {
+                    stremioAddonClient.fetchAddonMeta(sourceAddon, "series", item.externalSeriesId)
                 }.getOrNull()
-            } else {
-                null
+                if (primaryMeta != null) {
+                    detailed = primaryMeta
+                    if (primaryMeta.videos.isNotEmpty()) {
+                        videosSourceAddonId = sourceAddon.id
+                    }
+                }
             }
 
-            // Fallback strictly to Cinemeta for metadata/episodes list when content addon lacks meta
-            val imdbFallbackId = item.imdbId ?: detailed?.imdbId
-            if ((detailed == null || detailed.videos.isEmpty()) && !imdbFallbackId.isNullOrBlank()) {
-                val cinemeta = addonById[DefaultAddonsRegistry.CINEMETA_ID]
-                    ?: _installedAddonsCache.value.firstOrNull {
-                        it.id.equals(DefaultAddonsRegistry.CINEMETA_ID, ignoreCase = true)
+            val imdbFallbackId = item.imdbId
+                ?: detailed?.imdbId
+                ?: item.externalSeriesId.takeIf { IMDB_REGEX.matches(it) }
+
+            // Try enabled Meta-capable addons (Cinemeta first when IMDb ID is available, then other custom Meta addons)
+            if (detailed == null || detailed.videos.isEmpty()) {
+                val metaCandidates = installedAddons
+                    .filter { candidate ->
+                        candidate.enabled &&
+                            candidate.id != sourceAddon?.id &&
+                            !candidate.isDedicatedExternalAudioAddon() &&
+                            candidate.id != DefaultAddonsRegistry.OPENSUBTITLES_V3_ID &&
+                            candidate.id != DefaultAddonsRegistry.OPENSUBTITLES_PRO_ID &&
+                            candidate.supportsMetaForType("series") &&
+                            !candidate.configurationRequired &&
+                            !candidate.url.contains("/[config]/")
                     }
-                if (cinemeta != null && cinemeta.enabled) {
-                    val cinemetaMeta = runCatching {
-                        stremioAddonClient.fetchAddonMeta(cinemeta, "series", imdbFallbackId)
-                    }.getOrNull()
-                    if (cinemetaMeta != null) {
-                        detailed = detailed?.mergeWithFallback(
-                            plotFallback = cinemetaMeta.description,
-                            fallbackImdbId = cinemetaMeta.imdbId ?: imdbFallbackId,
-                            fallbackVideos = cinemetaMeta.videos,
-                        ) ?: cinemetaMeta
+                    .sortedBy { if (it.id.equals(DefaultAddonsRegistry.CINEMETA_ID, ignoreCase = true)) 0 else 1 }
+
+                for (metaAddon in metaCandidates) {
+                    val lookupId = when {
+                        !imdbFallbackId.isNullOrBlank() && metaAddon.matchesIdPrefix("meta", imdbFallbackId) -> imdbFallbackId
+                        metaAddon.matchesIdPrefix("meta", item.externalSeriesId) -> item.externalSeriesId
+                        else -> continue
                     }
+                    val fallbackMeta = runCatching {
+                        stremioAddonClient.fetchAddonMeta(metaAddon, "series", lookupId)
+                    }.getOrNull() ?: continue
+                    val hadVideos = detailed?.videos?.isNotEmpty() == true
+                    detailed = detailed?.mergeWithFallback(
+                        plotFallback = fallbackMeta.description,
+                        fallbackImdbId = fallbackMeta.imdbId ?: imdbFallbackId,
+                        fallbackVideos = fallbackMeta.videos,
+                    ) ?: fallbackMeta
+                    if (!hadVideos && fallbackMeta.videos.isNotEmpty()) {
+                        videosSourceAddonId = metaAddon.id
+                    }
+                    if (detailed.videos.isNotEmpty()) break
                 }
             }
 
             val resolvedMeta = detailed
                 ?: return@withContext Result.failure(IllegalStateException("تعذر جلب حلقات المسلسل من الإضافة"))
 
-            val resolvedImdbId = resolvedMeta.imdbId ?: item.imdbId
+            val resolvedImdbId = resolvedMeta.imdbId ?: imdbFallbackId
             val updatedSeries = item.copy(
                 plot = resolvedMeta.description ?: item.plot,
                 cast = resolvedMeta.cast.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: item.cast,
@@ -380,11 +466,17 @@ class AddonContentRepository @Inject constructor(
             _seriesRaw.value = _seriesRaw.value.map { existing ->
                 if (existing.id == seriesId) updatedSeries else existing
             }
+            if (_searchDiscoveredSeries.containsKey(seriesId)) {
+                _searchDiscoveredSeries[seriesId] = updatedSeries
+            }
 
+            val ownerAddonId = sourceAddon?.id ?: videosSourceAddonId ?: item.addonId
+            val actualMetaSourceId = videosSourceAddonId ?: ownerAddonId
             val episodes = resolvedMeta.videos
                 .sortedWith(compareBy({ it.season }, { it.episode }))
                 .map { v ->
-                    val epId = buildEpisodeItemId(addon.id, v.id)
+                    val epIdKey = actualMetaSourceId ?: "unknown"
+                    val epId = buildEpisodeItemId(epIdKey, v.id)
                     EpisodeItem(
                         id = epId,
                         subscriptionId = ADDON_SOURCE_SUBSCRIPTION_ID,
@@ -393,10 +485,12 @@ class AddonContentRepository @Inject constructor(
                         seasonNumber = v.season,
                         episodeNumber = v.episode,
                         title = v.title,
-                        streamUrl = buildAddonStreamPlaceholder("series", addon.id, v.id),
+                        streamUrl = buildAddonStreamPlaceholder("series", epIdKey, v.id),
                         plot = v.overview,
                         coverUrl = v.thumbnail ?: updatedSeries.coverUrl,
-                        addonId = addon.id,
+                        addonId = ownerAddonId,
+                        addonItemType = "series",
+                        metaSourceAddonId = actualMetaSourceId,
                         imdbId = resolvedImdbId,
                         seriesName = updatedSeries.name,
                     )
@@ -412,51 +506,80 @@ class AddonContentRepository @Inject constructor(
     }
 
     /**
-     * Resolves real playable HTTP/HTTPS streams for an addon-backed channel, movie, or series episode
-     * using [StremioAddonClient.fetchAddonContentStreams] (no audio-addon policy filtering).
+     * Resolves real playable HTTP/HTTPS streams across ALL enabled compatible Stream-capable addons
+     * (including Stream-only addons collaborating with Catalog-only discovery addons), with per-addon
+     * failure isolation and provenance tracking.
      */
     suspend fun resolvePlayableStreams(channel: Channel): Result<List<StremioStreamItem>> =
         withContext(Dispatchers.IO) {
-            val addonId = channel.addonId
-                ?: return@withContext Result.failure(IllegalArgumentException("العنصر لا ينتمي إلى إضافة"))
-            val itemId = channel.addonItemId ?: channel.externalId
-                ?: return@withContext Result.failure(IllegalArgumentException("معرّف العنصر غير متوفر"))
-            val addon = addonById[addonId]
-                ?: runCatching { addonPreferencesRepository.getInstalledAddonsOnce() }
-                    .getOrDefault(emptyList())
-                    .firstOrNull { it.id == addonId }
-                ?: return@withContext Result.failure(IllegalStateException("الإضافة المصدر غير مثبتة"))
-
-            if (!addon.enabled) {
-                return@withContext Result.failure(IllegalStateException("تم تعطيل الإضافة المصدر (${addon.name})"))
-            }
-
-            val stremioType = when (channel.mediaType) {
-                MediaType.LIVE -> if (addon.supportsType("tv")) "tv" else "channel"
-                MediaType.MOVIE -> "movie"
-                MediaType.SERIES_EPISODE -> "series"
-            }
-
-            try {
-                val streams = stremioAddonClient.fetchAddonContentStreams(
-                    addon = addon,
-                    type = stremioType,
-                    itemId = itemId,
-                )
-                if (streams.isEmpty()) {
-                    Result.failure(IllegalStateException("لم تُرجع الإضافة (${addon.name}) أي روابط بث متاحة لهذا المحتوى."))
-                } else {
-                    Result.success(streams)
+            val allAddons = currentAddonsSnapshot()
+            val candidateTypes = resolveCandidateStremioTypes(channel)
+            val streamAddons = selectEnabledStreamAddons(allAddons)
+                .filter { addon ->
+                    !addon.configurationRequired &&
+                        !addon.url.contains("/[config]/") &&
+                        candidateTypes.any { type -> addon.supportsStreamForType(type) }
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Result.failure(IllegalStateException("تعذر جلب رابط البث من ${addon.name}: ${e.message ?: "خطأ في الاتصال"}"))
+                .sortedBy { addon ->
+                    if (addon.id == channel.addonId) 0 else 1
+                }
+
+            if (streamAddons.isEmpty()) {
+                val sourceAddon = channel.addonId?.let { id -> allAddons.firstOrNull { it.id == id } }
+                val message = when {
+                    sourceAddon != null && !sourceAddon.enabled ->
+                        "تم تعطيل الإضافة المصدر (${sourceAddon.name}) ولا توجد إضافة بث بديلة مفعّلة."
+                    else ->
+                        "لا توجد إضافة بث متوافقة مفعّلة لتشغيل هذا المحتوى."
+                }
+                return@withContext Result.failure(IllegalStateException(message))
+            }
+
+            val errors = ConcurrentHashMap<String, String>()
+            val results = coroutineScope {
+                streamAddons.map { addon ->
+                    async {
+                        val effectiveType = candidateTypes.firstOrNull { addon.supportsStreamForType(it) }
+                            ?: return@async emptyList()
+                        val requestId = resolveStreamRequestIdForAddon(addon, channel)
+                            ?: return@async emptyList()
+                        try {
+                            stremioAddonClient.fetchAddonContentStreams(
+                                addon = addon,
+                                type = effectiveType,
+                                itemId = requestId,
+                            ).map { stream ->
+                                if (stream.sourceAddonId.isNullOrBlank()) {
+                                    stream.copy(sourceAddonId = addon.id, sourceAddonName = addon.name)
+                                } else {
+                                    stream
+                                }
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            errors[addon.id] = "${addon.name}: ${e.message ?: "خطأ في الاتصال"}"
+                            emptyList()
+                        }
+                    }
+                }.awaitAll().flatten()
+            }
+
+            val deduped = results.distinctBy { it.url }
+            if (deduped.isNotEmpty()) {
+                Result.success(deduped)
+            } else if (errors.isNotEmpty()) {
+                val detail = errors.values.joinToString(" | ")
+                Result.failure(IllegalStateException("تعذر جلب رابط البث من الإضافات: $detail"))
+            } else {
+                Result.failure(IllegalStateException("لم تُرجع الإضافات المتوافقة أي روابط بث متاحة لهذا المحتوى."))
             }
         }
 
     private suspend fun syncContentAddons(contentAddons: List<StremioAddon>): Result<Unit> =
         refreshMutex.withLock {
+            val catalogAddons = selectEnabledCatalogAddons(contentAddons)
+            val streamAddons = selectEnabledStreamAddons(contentAddons)
             val hasLive = contentAddons.any { it.supportsLiveTvContent() }
             val hasMovies = contentAddons.any { it.supportsMoviesContent() }
             val hasSeries = contentAddons.any { it.supportsSeriesContent() }
@@ -475,7 +598,32 @@ class AddonContentRepository @Inject constructor(
                     syncProgress = 0f,
                     syncMessage = null,
                     addonErrors = emptyMap(),
+                    sectionErrors = emptyMap(),
+                    searchOnlyAddonsCount = 0,
+                    enabledStreamAddonsCount = 0,
                     lastSyncedAtMs = null,
+                )
+                return@withLock Result.success(Unit)
+            }
+
+            if (catalogAddons.isEmpty()) {
+                // Only Stream-only addons are enabled — valid state, no catalog error!
+                _liveChannelsRaw.value = emptyList()
+                _moviesRaw.value = emptyList()
+                _seriesRaw.value = emptyList()
+                _status.value = AddonContentStatus(
+                    enabledContentAddonsCount = contentAddons.size,
+                    hasEnabledLiveAddon = hasLive,
+                    hasEnabledMovieAddon = hasMovies,
+                    hasEnabledSeriesAddon = hasSeries,
+                    isSyncing = false,
+                    syncProgress = 1f,
+                    syncMessage = "تم تفعيل إضافات البث. أضف إضافة كتالوج لعرض القوائم.",
+                    addonErrors = emptyMap(),
+                    sectionErrors = emptyMap(),
+                    searchOnlyAddonsCount = 0,
+                    enabledStreamAddonsCount = streamAddons.size,
+                    lastSyncedAtMs = System.currentTimeMillis(),
                 )
                 return@withLock Result.success(Unit)
             }
@@ -489,17 +637,21 @@ class AddonContentRepository @Inject constructor(
                 syncProgress = 0.15f,
                 syncMessage = "جاري جلب المحتوى من الإضافات المفعّلة...",
                 addonErrors = emptyMap(),
+                sectionErrors = emptyMap(),
+                enabledStreamAddonsCount = streamAddons.size,
             )
 
             val errors = ConcurrentHashMap<String, String>()
+            val sectionErrors = ConcurrentHashMap<SyncSection, String>()
+            val searchOnlyCounter = java.util.concurrent.atomic.AtomicInteger(0)
             val liveItems = mutableListOf<Channel>()
             val movieItems = mutableListOf<Channel>()
             val seriesItems = mutableListOf<SeriesItem>()
 
             try {
                 val results = coroutineScope {
-                    contentAddons.map { addon ->
-                        async { fetchAllCatalogsForAddon(addon, errors) }
+                    catalogAddons.map { addon ->
+                        async { fetchAllCatalogsForAddon(addon, errors, sectionErrors, searchOnlyCounter) }
                     }.awaitAll()
                 }
                 for (result in results) {
@@ -512,11 +664,24 @@ class AddonContentRepository @Inject constructor(
                 _moviesRaw.value = deduplicateChannels(movieItems)
                 _seriesRaw.value = deduplicateSeries(seriesItems)
 
+                val effectiveSectionErrors = buildMap {
+                    sectionErrors.forEach { (section, msg) ->
+                        val hasItems = when (section) {
+                            SyncSection.LIVE -> liveItems.isNotEmpty()
+                            SyncSection.MOVIE -> movieItems.isNotEmpty()
+                            SyncSection.SERIES -> seriesItems.isNotEmpty()
+                        }
+                        if (!hasItems) put(section, msg)
+                    }
+                }
+
                 val statusMessage = when {
                     errors.isNotEmpty() && liveItems.isEmpty() && movieItems.isEmpty() && seriesItems.isEmpty() ->
                         errors.values.first()
                     errors.isNotEmpty() ->
                         "تمت المزامنة مع بعض التنبيهات في ${errors.size} إضافة"
+                    searchOnlyCounter.get() > 0 && liveItems.isEmpty() && movieItems.isEmpty() && seriesItems.isEmpty() ->
+                        "الإضافات المفعّلة تعتمد على البحث. استخدم شريط البحث للوصول إلى المحتوى."
                     else -> null
                 }
 
@@ -529,6 +694,9 @@ class AddonContentRepository @Inject constructor(
                     syncProgress = 1f,
                     syncMessage = statusMessage,
                     addonErrors = errors.toMap(),
+                    sectionErrors = effectiveSectionErrors,
+                    searchOnlyAddonsCount = searchOnlyCounter.get(),
+                    enabledStreamAddonsCount = streamAddons.size,
                     lastSyncedAtMs = System.currentTimeMillis(),
                 )
 
@@ -554,10 +722,43 @@ class AddonContentRepository @Inject constructor(
     private suspend fun fetchAllCatalogsForAddon(
         addon: StremioAddon,
         errors: ConcurrentHashMap<String, String>,
+        sectionErrors: ConcurrentHashMap<SyncSection, String>,
+        searchOnlyCounter: java.util.concurrent.atomic.AtomicInteger,
     ): AddonCatalogBundle {
         val compatIssue = addon.compatibilityIssueAr()
         if (compatIssue != null) {
-            errors[addon.id] = "${addon.name}: $compatIssue"
+            val msg = "${addon.name}: $compatIssue"
+            errors[addon.id] = msg
+            recordSectionErrorsForAddon(addon, msg, sectionErrors)
+            return AddonCatalogBundle()
+        }
+
+        val hydratedCatalogs = if (addon.catalogs.isNotEmpty()) {
+            addon.catalogs
+        } else {
+            try {
+                stremioAddonClient.fetchCatalogDescriptors(addon)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val msg = "${addon.name}: ${e.message ?: "تعذر قراءة الكتالوجات من ملف التعريف"}"
+                errors[addon.id] = msg
+                recordSectionErrorsForAddon(addon, msg, sectionErrors)
+                return AddonCatalogBundle()
+            }
+        }
+
+        if (hydratedCatalogs.isEmpty()) {
+            val msg = "${addon.name}: لا تحتوي الإضافة على كتالوج قابل للتصفح."
+            errors[addon.id] = msg
+            recordSectionErrorsForAddon(addon, msg, sectionErrors)
+            return AddonCatalogBundle()
+        }
+
+        val browsableCatalogs = hydratedCatalogs.filter { !it.searchRequired }
+        if (browsableCatalogs.isEmpty()) {
+            // Valid search-only addon (e.g., all catalogs require `search` extra)
+            searchOnlyCounter.incrementAndGet()
             return AddonCatalogBundle()
         }
 
@@ -566,63 +767,264 @@ class AddonContentRepository @Inject constructor(
         val series = mutableListOf<SeriesItem>()
         var anyCatalogSucceeded = false
         var lastError: String? = null
+        val failedSectionsInAddon = mutableListOf<Pair<SyncSection, String>>()
 
-        val targetCatalogs = addon.catalogs.filter { !it.searchRequired }.ifEmpty {
-            // If manifest declared types + catalog resource without explicit descriptors, skip safely
-            emptyList()
-        }
-
-        if (targetCatalogs.isEmpty()) {
-            errors[addon.id] = "${addon.name}: لا تحتوي الإضافة على كتالوج قابل للتصفح."
-            return AddonCatalogBundle()
-        }
-
-        for (catalog in targetCatalogs) {
+        for (catalog in browsableCatalogs) {
             val typeLower = catalog.type.lowercase()
-            val mappedRole = when {
-                typeLower == "tv" || typeLower == "channel" -> AddonRole.CHANNELS
-                typeLower == "movie" -> AddonRole.MOVIES
-                typeLower == "series" -> AddonRole.SERIES
+            val mappedSection = when {
+                typeLower == "tv" || typeLower == "channel" -> SyncSection.LIVE
+                typeLower == "movie" -> SyncSection.MOVIE
+                typeLower == "series" -> SyncSection.SERIES
                 else -> continue
             }
 
+            val requiredExtraParams = resolveRequiredNonSearchExtras(catalog)
+            if (requiredExtraParams == null) {
+                val msg = "${addon.name}: الكتالوج (${catalog.id}) يتطلب معاملات إضافية غير متاحة."
+                lastError = msg
+                failedSectionsInAddon += mappedSection to msg
+                continue
+            }
+
             try {
-                val metas = stremioAddonClient.fetchAddonCatalog(
+                val metas = fetchCatalogWithPagination(
                     addon = addon,
-                    catalogId = catalog.id,
-                    type = catalog.type,
+                    catalog = catalog,
+                    baseParams = requiredExtraParams,
                 )
                 anyCatalogSucceeded = true
                 val defaultGroup = catalog.name.ifBlank { addon.name }
                 metas.forEachIndexed { idx, meta ->
-                    when (mappedRole) {
-                        AddonRole.CHANNELS -> live += meta.toChannel(addon, MediaType.LIVE, defaultGroup, idx)
-                        AddonRole.MOVIES -> movies += meta.toChannel(addon, MediaType.MOVIE, defaultGroup, idx)
-                        AddonRole.SERIES -> series += meta.toSeriesItem(addon, defaultGroup, idx)
-                        else -> Unit
+                    when (mappedSection) {
+                        SyncSection.LIVE -> live += meta.toChannel(addon, MediaType.LIVE, catalog.type, defaultGroup, idx)
+                        SyncSection.MOVIE -> movies += meta.toChannel(addon, MediaType.MOVIE, catalog.type, defaultGroup, idx)
+                        SyncSection.SERIES -> series += meta.toSeriesItem(addon, defaultGroup, idx)
                     }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                lastError = "${addon.name}: ${e.message ?: "تعذر قراءة الكتالوج"}"
+                val msg = "${addon.name}: ${e.message ?: "تعذر قراءة الكتالوج"}"
+                lastError = msg
+                failedSectionsInAddon += mappedSection to msg
             }
         }
 
         if (!anyCatalogSucceeded && lastError != null) {
             errors[addon.id] = lastError
         }
+        for ((section, msg) in failedSectionsInAddon) {
+            sectionErrors.putIfAbsent(section, msg)
+        }
 
         return AddonCatalogBundle(live = live, movies = movies, series = series)
+    }
+
+    private suspend fun fetchCatalogWithPagination(
+        addon: StremioAddon,
+        catalog: com.liquidtv.app.domain.model.StremioCatalogDescriptor,
+        baseParams: Map<String, String>,
+    ): List<StremioCatalogMeta> {
+        val collected = mutableListOf<StremioCatalogMeta>()
+        val seenIds = HashSet<String>()
+        val supportsSkip = catalog.supportsSkip()
+        var firstPageSize = 0
+        var skip = 0
+
+        for (page in 0 until MAX_CATALOG_PAGES) {
+            val params = if (page == 0) {
+                baseParams
+            } else {
+                baseParams + ("skip" to skip.toString())
+            }
+            val extraQuery = StremioAddonClient.formatCatalogExtraQuery(params)
+            val batch = stremioAddonClient.fetchAddonCatalog(
+                addon = addon,
+                catalogId = catalog.id,
+                type = catalog.type,
+                extraQuery = extraQuery,
+            )
+            if (batch.isEmpty()) break
+            if (page == 0) firstPageSize = batch.size
+            var addedCount = 0
+            for (meta in batch) {
+                if (seenIds.add("${meta.type}:${meta.id}")) {
+                    collected += meta
+                    addedCount++
+                }
+            }
+            if (!supportsSkip || addedCount == 0 || batch.size < MIN_PAGE_SIZE_FOR_PAGINATION || batch.size < firstPageSize) {
+                break
+            }
+            skip += batch.size
+        }
+        return collected
+    }
+
+    private suspend fun queryRemoteChannelSearchCatalogs(query: String): List<Channel> {
+        val addons = selectEnabledCatalogAddons(currentAddonsSnapshot())
+            .filter { !it.configurationRequired && !it.url.contains("/[config]/") }
+        if (addons.isEmpty()) return emptyList()
+        return coroutineScope {
+            addons.flatMap { addon ->
+                val searchCatalogs = buildList {
+                    addAll(addon.searchCatalogsForType("tv"))
+                    addAll(addon.searchCatalogsForType("channel"))
+                    addAll(addon.searchCatalogsForType("movie"))
+                }.distinctBy { "${it.type.lowercase()}:${it.id}" }
+                searchCatalogs.map { catalog ->
+                    async {
+                        val extraQuery = StremioAddonClient.formatCatalogExtraQuery(mapOf("search" to query))
+                        runCatching {
+                            val metas = stremioAddonClient.fetchAddonCatalog(
+                                addon = addon,
+                                catalogId = catalog.id,
+                                type = catalog.type,
+                                extraQuery = extraQuery,
+                            )
+                            val mediaType = if (catalog.type.equals("movie", true)) MediaType.MOVIE else MediaType.LIVE
+                            val defaultGroup = catalog.name.ifBlank { addon.name }
+                            metas.mapIndexed { idx, meta ->
+                                meta.toChannel(addon, mediaType, catalog.type, defaultGroup, idx)
+                            }
+                        }.getOrDefault(emptyList())
+                    }
+                }
+            }.awaitAll().flatten()
+        }
+    }
+
+    private suspend fun queryRemoteSeriesSearchCatalogs(query: String): List<SeriesItem> {
+        val addons = selectEnabledCatalogAddons(currentAddonsSnapshot())
+            .filter { !it.configurationRequired && !it.url.contains("/[config]/") }
+        if (addons.isEmpty()) return emptyList()
+        return coroutineScope {
+            addons.flatMap { addon ->
+                addon.searchCatalogsForType("series")
+                    .distinctBy { it.id }
+                    .map { catalog ->
+                        async {
+                            val extraQuery = StremioAddonClient.formatCatalogExtraQuery(mapOf("search" to query))
+                            runCatching {
+                                val metas = stremioAddonClient.fetchAddonCatalog(
+                                    addon = addon,
+                                    catalogId = catalog.id,
+                                    type = catalog.type,
+                                    extraQuery = extraQuery,
+                                )
+                                val defaultGroup = catalog.name.ifBlank { addon.name }
+                                metas.mapIndexed { idx, meta ->
+                                    meta.toSeriesItem(addon, defaultGroup, idx)
+                                }
+                            }.getOrDefault(emptyList())
+                        }
+                    }
+            }.awaitAll().flatten()
+        }
+    }
+
+    private fun resolveRequiredNonSearchExtras(
+        catalog: com.liquidtv.app.domain.model.StremioCatalogDescriptor,
+    ): Map<String, String>? {
+        val params = linkedMapOf<String, String>()
+        for (reqName in catalog.extraRequired) {
+            if (reqName.equals("search", ignoreCase = true)) continue
+            val firstOption = catalog.extraOptions.entries
+                .firstOrNull { it.key.equals(reqName, ignoreCase = true) }
+                ?.value
+                ?.firstOrNull { it.isNotBlank() }
+                ?: return null
+            params[reqName] = firstOption
+        }
+        return params
+    }
+
+    private fun recordSectionErrorsForAddon(
+        addon: StremioAddon,
+        message: String,
+        sectionErrors: ConcurrentHashMap<SyncSection, String>,
+    ) {
+        if (addon.supportsLiveTvContent()) sectionErrors.putIfAbsent(SyncSection.LIVE, message)
+        if (addon.supportsMoviesContent()) sectionErrors.putIfAbsent(SyncSection.MOVIE, message)
+        if (addon.supportsSeriesContent()) sectionErrors.putIfAbsent(SyncSection.SERIES, message)
+    }
+
+    private suspend fun currentAddonsSnapshot(): List<StremioAddon> {
+        val cached = _installedAddonsCache.value
+        if (cached.isNotEmpty()) return cached
+        val fetched = runCatching { addonPreferencesRepository.getInstalledAddonsOnce() }.getOrDefault(emptyList())
+        if (fetched.isNotEmpty()) {
+            _installedAddonsCache.value = fetched
+            addonById.clear()
+            fetched.forEach { addonById[it.id] = it }
+        }
+        return fetched
+    }
+
+    private fun resolveCandidateStremioTypes(channel: Channel): List<String> {
+        val explicit = channel.addonItemType?.trim()?.takeIf { it.isNotEmpty() }
+        return when (channel.mediaType) {
+            MediaType.LIVE -> listOfNotNull(explicit, "tv", "channel").distinct()
+            MediaType.MOVIE -> listOfNotNull(explicit, "movie").distinct()
+            MediaType.SERIES_EPISODE -> listOfNotNull(explicit, "series").distinct()
+        }
+    }
+
+    private fun resolveStreamRequestIdForAddon(
+        addon: StremioAddon,
+        channel: Channel,
+    ): String? {
+        val rawItemId = (channel.addonItemId ?: channel.externalId)?.trim()?.takeIf { it.isNotEmpty() }
+        val imdbSeriesEpisodeId = if (
+            channel.mediaType == MediaType.SERIES_EPISODE &&
+            !channel.imdbId.isNullOrBlank() &&
+            channel.seasonNumber > 0 &&
+            channel.episodeNumber > 0
+        ) {
+            StremioAddonClient.formatResourceId(
+                imdbId = channel.imdbId.trim(),
+                isSeries = true,
+                season = channel.seasonNumber,
+                episode = channel.episodeNumber,
+            )
+        } else {
+            null
+        }
+        val imdbMovieId = if (
+            channel.mediaType == MediaType.MOVIE &&
+            !channel.imdbId.isNullOrBlank()
+        ) {
+            channel.imdbId.trim()
+        } else {
+            null
+        }
+        val canonicalImdbId = imdbSeriesEpisodeId ?: imdbMovieId
+
+        if (addon.id == channel.addonId) {
+            if (rawItemId != null && addon.matchesIdPrefix("stream", rawItemId)) return rawItemId
+            if (canonicalImdbId != null && addon.matchesIdPrefix("stream", canonicalImdbId)) return canonicalImdbId
+            return null
+        }
+
+        // Third-party Stream addon: prefer canonical IMDb id (or imdb:S:E) when available
+        if (canonicalImdbId != null && addon.matchesIdPrefix("stream", canonicalImdbId)) {
+            return canonicalImdbId
+        }
+        if (rawItemId != null && addon.matchesIdPrefix("stream", rawItemId)) {
+            return rawItemId
+        }
+        return null
     }
 
     private fun StremioCatalogMeta.toChannel(
         addon: StremioAddon,
         mediaType: MediaType,
+        catalogType: String,
         defaultGroup: String,
         index: Int,
     ): Channel {
-        val typeKey = if (mediaType == MediaType.LIVE) "tv" else "movie"
+        val typeKey = type.trim().ifBlank { catalogType.trim() }
+            .ifBlank { if (mediaType == MediaType.LIVE) "tv" else "movie" }
         val group = genres.firstOrNull()?.takeIf { it.isNotBlank() } ?: defaultGroup
         return Channel(
             id = buildContentItemId(addon.id, typeKey, id),
@@ -640,6 +1042,7 @@ class AddonContentRepository @Inject constructor(
             sourceOrder = index,
             addonId = addon.id,
             addonItemId = id,
+            addonItemType = typeKey,
             imdbId = imdbId,
         )
     }
@@ -727,9 +1130,28 @@ class AddonContentRepository @Inject constructor(
     companion object {
         const val ADDON_SOURCE_SUBSCRIPTION_ID = "sonix_addons_source"
         const val ADDON_STREAM_SCHEME = "addon-stream://"
+        private const val MAX_CATALOG_PAGES = 3
+        private const val MIN_PAGE_SIZE_FOR_PAGINATION = 20
+        private val IMDB_REGEX = Regex("^tt\\d+$")
 
         fun selectEnabledContentAddons(addons: List<StremioAddon>): List<StremioAddon> =
             addons.filter { it.enabled && it.isPlayableContentAddon() }
+
+        fun selectEnabledCatalogAddons(addons: List<StremioAddon>): List<StremioAddon> =
+            addons.filter { it.enabled && it.canProvideCatalogContent() }
+
+        fun selectEnabledStreamAddons(addons: List<StremioAddon>): List<StremioAddon> =
+            addons.filter { it.enabled && it.canProvideStreams() }
+
+        fun computeContentSignature(addons: List<StremioAddon>): String =
+            addons.sortedBy { it.id }.joinToString("|") { addon ->
+                val res = addon.resources.sorted().joinToString(",")
+                val types = addon.types.sorted().joinToString(",")
+                val prefixes = addon.idPrefixes.sorted().joinToString(",")
+                val cats = addon.catalogs.sortedBy { "${it.type}:${it.id}" }
+                    .joinToString(",") { "${it.type}:${it.id}:${it.searchRequired}" }
+                "${addon.id}@${addon.version}:${addon.url}:${addon.enabled}:${addon.configurationRequired}:r=[$res]:t=[$types]:p=[$prefixes]:c=[$cats]:rd=${addon.resourceDescriptors.size}"
+            }
 
         fun buildContentItemId(addonId: String, type: String, itemId: String): String =
             "addon:$addonId:$type:$itemId"

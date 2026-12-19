@@ -12,6 +12,7 @@ import com.liquidtv.app.domain.model.MediaType
 import com.liquidtv.app.domain.model.OnlineSubtitleResult
 import com.liquidtv.app.domain.model.StremioAddon
 import com.liquidtv.app.domain.model.StremioCatalogDescriptor
+import com.liquidtv.app.domain.model.StremioResourceDescriptor
 import com.liquidtv.app.domain.model.SubtitleLanguageCatalog
 import com.liquidtv.app.domain.model.SubtitleMediaMetadata
 import com.liquidtv.app.domain.model.TimedSubtitleCue
@@ -110,7 +111,13 @@ data class StremioStreamItem(
     val url: String,
     val headers: Map<String, String> = emptyMap(),
     val notWebReady: Boolean = false,
+    val sourceAddonId: String? = null,
+    val sourceAddonName: String? = null,
 )
+
+class AddonSchemaException(
+    message: String,
+) : IllegalStateException(message)
 
 class AddonHttpStatusException(
     val statusCode: Int,
@@ -333,11 +340,14 @@ class StremioAddonClient @Inject constructor(
         SubtitleSearchOutcome(identity = identity, results = deduped)
     }
 
-    suspend fun fetchCatalogDescriptors(addon: StremioAddon): List<StremioCatalogDescriptor> =
+    suspend fun fetchCatalogDescriptors(
+        addon: StremioAddon,
+        forceRefresh: Boolean = false,
+    ): List<StremioCatalogDescriptor> =
         withContext(Dispatchers.IO) {
-            if (addon.catalogs.isNotEmpty()) return@withContext addon.catalogs
+            if (!forceRefresh && addon.catalogs.isNotEmpty()) return@withContext addon.catalogs
             val body = fetchText(addon.url)
-            val manifest = JSONObject(body)
+            val manifest = parseJsonObject(body, "تعذر قراءة ملف تعريف الإضافة (${addon.name})")
             extractCatalogDescriptors(manifest)
         }
 
@@ -350,11 +360,16 @@ class StremioAddonClient @Inject constructor(
         val base = addon.baseUrl()
         val encodedType = encodePathParam(type)
         val encodedCatalog = encodePathParam(catalogId)
-        val extraSuffix = extraQuery?.trim()?.takeIf { it.isNotEmpty() }?.let { "/$it" }.orEmpty()
+        val extraSuffix = extraQuery?.trim()?.trimStart('/')?.takeIf { it.isNotEmpty() }?.let { "/$it" }.orEmpty()
         val url = "$base/catalog/$encodedType/$encodedCatalog$extraSuffix.json"
         val payload = fetchText(url, callTimeoutMs = ADDON_CATALOG_TIMEOUT_MS)
-        val root = JSONObject(payload)
-        val metas = root.optJSONArray("metas") ?: return@withContext emptyList()
+        val root = parseJsonObject(payload, "استجابة كتالوج غير صالحة من ${addon.name} ($type/$catalogId)")
+        val remoteError = root.optString("error").trim().takeIf { it.isNotBlank() && !it.equals("null", true) }
+        if (remoteError != null && !root.has("metas")) {
+            throw AddonSchemaException("خطأ من ${addon.name} ($type/$catalogId): $remoteError")
+        }
+        val metas = root.optJSONArray("metas")
+            ?: throw AddonSchemaException("استجابة الكتالوج لا تحتوي على مصفوفة metas صالحة (${addon.name}: $type/$catalogId)")
         buildList {
             for (i in 0 until metas.length()) {
                 val obj = metas.optJSONObject(i) ?: continue
@@ -407,7 +422,11 @@ class StremioAddonClient @Inject constructor(
         val encodedItemId = encodePathParam(itemId)
         val url = "$base/meta/$encodedType/$encodedItemId.json"
         val payload = fetchText(url, callTimeoutMs = ADDON_CATALOG_TIMEOUT_MS)
-        val root = JSONObject(payload)
+        val root = parseJsonObject(payload, "استجابة بيانات وصفية غير صالحة من ${addon.name} ($type/$itemId)")
+        val remoteError = root.optString("error").trim().takeIf { it.isNotBlank() && !it.equals("null", true) }
+        if (remoteError != null && !root.has("meta")) {
+            throw AddonSchemaException("خطأ من ${addon.name} ($type/$itemId): $remoteError")
+        }
         val metaObj = root.optJSONObject("meta") ?: return@withContext null
         val id = metaObj.optString("id").trim().ifBlank { itemId }
         val name = metaObj.optString("name").trim().ifBlank { metaObj.optString("title").trim() }
@@ -508,8 +527,13 @@ class StremioAddonClient @Inject constructor(
         val encodedItemId = encodePathParam(itemId)
         val url = "$base/stream/$encodedType/$encodedItemId.json"
         val payload = fetchText(url, callTimeoutMs = ADDON_STREAM_TIMEOUT_MS)
-        val root = JSONObject(payload)
-        val rows = root.optJSONArray("streams") ?: return@withContext emptyList()
+        val root = parseJsonObject(payload, "استجابة روابط بث غير صالحة من ${addon.name} ($type/$itemId)")
+        val remoteError = root.optString("error").trim().takeIf { it.isNotBlank() && !it.equals("null", true) }
+        if (remoteError != null && !root.has("streams")) {
+            throw AddonSchemaException("خطأ من ${addon.name} ($type/$itemId): $remoteError")
+        }
+        val rows = root.optJSONArray("streams")
+            ?: throw AddonSchemaException("استجابة البث لا تحتوي على مصفوفة streams صالحة (${addon.name}: $type/$itemId)")
         val parsedItems = buildList {
             for (i in 0 until rows.length()) {
                 val obj = rows.optJSONObject(i) ?: continue
@@ -539,6 +563,8 @@ class StremioAddonClient @Inject constructor(
                         url = streamUrl,
                         headers = headers,
                         notWebReady = notWebReady,
+                        sourceAddonId = addon.id,
+                        sourceAddonName = addon.name,
                     ),
                 )
             }
@@ -773,15 +799,24 @@ class StremioAddonClient @Inject constructor(
             .ifBlank { manifest.optString("description").trim() }
             .ifBlank { fallback?.description.orEmpty() }
 
-        val resources = extractStringList(manifest.optJSONArray("resources")) { item ->
-            when (item) {
-                is String -> item
-                is JSONObject -> item.optString("name")
-                else -> ""
-            }
-        }.ifEmpty { fallback?.resources.orEmpty() }
+        val resourceDescriptors = extractResourceDescriptors(manifest.optJSONArray("resources"))
+            .ifEmpty { fallback?.resourceDescriptors.orEmpty() }
+        val resources = resourceDescriptors.map { it.name }.distinct()
+            .ifEmpty { fallback?.resources.orEmpty() }
+
+        val searchCatalogs = extractSearchCatalogIds(manifest)
+        val catalogDescriptors = extractCatalogDescriptors(manifest)
+            .ifEmpty { fallback?.catalogs.orEmpty() }
+        val idPrefixes = extractStringList(manifest.optJSONArray("idPrefixes")) { it.toString() }
+            .ifEmpty { fallback?.idPrefixes.orEmpty() }
+
+        val derivedTypesFromDescriptors = buildList {
+            catalogDescriptors.forEach { add(it.type) }
+            resourceDescriptors.forEach { addAll(it.types) }
+        }.map { it.trim() }.filter { it.isNotBlank() }.distinct()
 
         val types = extractStringList(manifest.optJSONArray("types")) { it.toString() }
+            .ifEmpty { derivedTypesFromDescriptors }
             .ifEmpty { fallback?.types.orEmpty() }
             .ifEmpty { listOf("movie", "series") }
 
@@ -801,12 +836,6 @@ class StremioAddonClient @Inject constructor(
             explicitConfigureUrl
         }
 
-        val searchCatalogs = extractSearchCatalogIds(manifest)
-        val catalogDescriptors = extractCatalogDescriptors(manifest)
-            .ifEmpty { fallback?.catalogs.orEmpty() }
-        val idPrefixes = extractStringList(manifest.optJSONArray("idPrefixes")) { it.toString() }
-            .ifEmpty { fallback?.idPrefixes.orEmpty() }
-
         return StremioAddon(
             id = id,
             name = name,
@@ -823,7 +852,49 @@ class StremioAddonClient @Inject constructor(
             searchCatalogIdsByType = if (searchCatalogs.isNotEmpty()) searchCatalogs else fallback?.searchCatalogIdsByType.orEmpty(),
             catalogs = catalogDescriptors,
             idPrefixes = idPrefixes,
+            resourceDescriptors = resourceDescriptors,
         )
+    }
+
+    private fun parseJsonObject(payload: String, errorMessage: String): JSONObject {
+        val trimmed = payload.trim()
+        if (trimmed.isEmpty()) throw AddonSchemaException("$errorMessage (استجابة فارغة)")
+        return runCatching { JSONObject(trimmed) }
+            .getOrElse { throw AddonSchemaException(errorMessage) }
+    }
+
+    private fun extractResourceDescriptors(array: JSONArray?): List<StremioResourceDescriptor> {
+        if (array == null) return emptyList()
+        val merged = linkedMapOf<String, StremioResourceDescriptor>()
+        for (i in 0 until array.length()) {
+            val item = array.opt(i) ?: continue
+            when (item) {
+                is String -> {
+                    val name = item.trim()
+                    if (name.isNotBlank() && !merged.containsKey(name.lowercase(Locale.ROOT))) {
+                        merged[name.lowercase(Locale.ROOT)] = StremioResourceDescriptor(name = name)
+                    }
+                }
+                is JSONObject -> {
+                    val name = item.optString("name").trim()
+                    if (name.isBlank()) continue
+                    val types = extractStringList(item.optJSONArray("types")) { it.toString() }
+                    val prefixes = extractStringList(item.optJSONArray("idPrefixes")) { it.toString() }
+                    val key = name.lowercase(Locale.ROOT)
+                    val prev = merged[key]
+                    merged[key] = if (prev == null) {
+                        StremioResourceDescriptor(name = name, types = types, idPrefixes = prefixes)
+                    } else {
+                        StremioResourceDescriptor(
+                            name = prev.name,
+                            types = (prev.types + types).distinct(),
+                            idPrefixes = (prev.idPrefixes + prefixes).distinct(),
+                        )
+                    }
+                }
+            }
+        }
+        return merged.values.toList()
     }
 
     private fun extractHeadersObject(obj: JSONObject?, out: MutableMap<String, String>) {
@@ -852,6 +923,7 @@ class StremioAddonClient @Inject constructor(
                 val name = cat.optString("name").trim()
                 val extraNames = mutableListOf<String>()
                 val extraRequiredNames = mutableListOf<String>()
+                val extraOptions = linkedMapOf<String, List<String>>()
                 var searchRequired = false
                 val extra = cat.optJSONArray("extra")
                 if (extra != null) {
@@ -860,6 +932,10 @@ class StremioAddonClient @Inject constructor(
                         val eName = extraObj.optString("name").trim()
                         if (eName.isNotBlank()) {
                             extraNames += eName
+                            val opts = extractStringList(extraObj.optJSONArray("options")) { it.toString() }
+                            if (opts.isNotEmpty()) {
+                                extraOptions[eName] = opts
+                            }
                             if (extraObj.optBoolean("isRequired", false)) {
                                 extraRequiredNames += eName
                                 if (eName == "search") {
@@ -894,6 +970,7 @@ class StremioAddonClient @Inject constructor(
                         extraNames = extraNames.distinct(),
                         searchRequired = searchRequired,
                         extraRequired = extraRequiredNames.distinct(),
+                        extraOptions = extraOptions,
                     ),
                 )
             }
@@ -951,11 +1028,24 @@ class StremioAddonClient @Inject constructor(
 
         fun normalizeManifestUrl(url: String): String {
             val trimmed = url.trim()
-            return if (trimmed.lowercase(Locale.ROOT).endsWith("/manifest.json")) {
-                trimmed
+            val fragmentIdx = trimmed.indexOf('#')
+            val withoutFragment = if (fragmentIdx >= 0) trimmed.substring(0, fragmentIdx) else trimmed
+            val queryIdx = withoutFragment.indexOf('?')
+            val pathPart = if (queryIdx >= 0) withoutFragment.substring(0, queryIdx) else withoutFragment
+            val queryPart = if (queryIdx >= 0) withoutFragment.substring(queryIdx) else ""
+            val normalizedPath = if (pathPart.lowercase(Locale.ROOT).endsWith("/manifest.json")) {
+                pathPart
             } else {
-                trimmed.trimEnd('/') + "/manifest.json"
+                pathPart.trimEnd('/') + "/manifest.json"
             }
+            return normalizedPath + queryPart
+        }
+
+        fun formatCatalogExtraQuery(params: Map<String, String>): String? {
+            val parts = params.entries
+                .filter { (k, v) -> k.isNotBlank() && v.isNotBlank() }
+                .map { (k, v) -> "${encodePathParam(k)}=${encodePathParam(v)}" }
+            return parts.takeIf { it.isNotEmpty() }?.joinToString("&")
         }
 
         fun formatResourceId(
@@ -995,7 +1085,7 @@ class StremioAddonClient @Inject constructor(
             return a.intersect(b).size
         }
 
-        private fun encodePathParam(value: String): String =
+        fun encodePathParam(value: String): String =
             URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
         private fun sha256Short(value: String): String {

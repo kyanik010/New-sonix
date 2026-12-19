@@ -851,6 +851,7 @@ class PlayerViewModel @Inject constructor(
                         resumePositionMs = episode.resumePositionMs,
                         addonId = episode.addonId,
                         addonItemId = episode.externalEpisodeId,
+                        addonItemType = episode.addonItemType ?: "series",
                         imdbId = resolvedImdbId,
                         sourceSeriesName = seriesDisplayName,
                         seasonNumber = episode.seasonNumber,

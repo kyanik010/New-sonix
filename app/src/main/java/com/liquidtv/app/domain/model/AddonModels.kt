@@ -13,6 +13,13 @@ enum class AddonSource {
 }
 
 @Serializable
+data class StremioResourceDescriptor(
+    val name: String,
+    val types: List<String> = emptyList(),
+    val idPrefixes: List<String> = emptyList(),
+)
+
+@Serializable
 data class StremioCatalogDescriptor(
     val type: String,
     val id: String,
@@ -20,7 +27,17 @@ data class StremioCatalogDescriptor(
     val extraNames: List<String> = emptyList(),
     val searchRequired: Boolean = false,
     val extraRequired: List<String> = emptyList(),
-)
+    val extraOptions: Map<String, List<String>> = emptyMap(),
+) {
+    fun supportsExtra(name: String): Boolean =
+        extraNames.any { it.equals(name, ignoreCase = true) }
+
+    fun supportsSearch(): Boolean =
+        supportsExtra("search") || searchRequired
+
+    fun supportsSkip(): Boolean =
+        supportsExtra("skip")
+}
 
 /**
  * Functional classification for installed Stremio addons so content sections
@@ -54,28 +71,126 @@ data class StremioAddon(
     val searchCatalogIdsByType: Map<String, List<String>> = emptyMap(),
     val catalogs: List<StremioCatalogDescriptor> = emptyList(),
     val idPrefixes: List<String> = emptyList(),
+    val resourceDescriptors: List<StremioResourceDescriptor> = emptyList(),
 ) {
+    fun resourceDescriptor(resourceName: String): StremioResourceDescriptor? =
+        resourceDescriptors.firstOrNull { it.name.equals(resourceName, ignoreCase = true) }
+
     fun supportsResource(resourceName: String): Boolean =
-        resources.any { it.equals(resourceName, ignoreCase = true) }
+        resources.any { it.equals(resourceName, ignoreCase = true) } ||
+            resourceDescriptors.any { it.name.equals(resourceName, ignoreCase = true) }
 
     fun supportsType(typeName: String): Boolean =
         types.any { it.equals(typeName, ignoreCase = true) }
+
+    private fun effectiveTypesForResource(resourceName: String): List<String> {
+        val descTypes = resourceDescriptor(resourceName)?.types?.filter { it.isNotBlank() }.orEmpty()
+        return if (descTypes.isNotEmpty()) descTypes else types
+    }
+
+    private fun effectiveIdPrefixesForResource(resourceName: String): List<String> {
+        val descPrefixes = resourceDescriptor(resourceName)?.idPrefixes?.filter { it.isNotBlank() }.orEmpty()
+        return if (descPrefixes.isNotEmpty()) descPrefixes else idPrefixes
+    }
+
+    fun matchesIdPrefix(resourceName: String, itemId: String?): Boolean {
+        if (itemId.isNullOrBlank()) return true
+        val prefixes = effectiveIdPrefixesForResource(resourceName)
+        if (prefixes.isEmpty()) return true
+        return prefixes.any { prefix -> itemId.startsWith(prefix, ignoreCase = false) }
+    }
+
+    fun supportsResourceForType(resourceName: String, typeName: String, itemId: String? = null): Boolean {
+        if (!supportsResource(resourceName)) return false
+        val effectiveTypes = effectiveTypesForResource(resourceName)
+        val typeMatches = effectiveTypes.any { it.equals(typeName, ignoreCase = true) } ||
+            (resourceName.equals("catalog", ignoreCase = true) && catalogs.any { it.type.equals(typeName, ignoreCase = true) })
+        if (!typeMatches) return false
+        return matchesIdPrefix(resourceName, itemId)
+    }
+
+    fun supportsCatalogForType(typeName: String): Boolean =
+        supportsResourceForType("catalog", typeName)
+
+    fun supportsStreamForType(typeName: String, itemId: String? = null): Boolean =
+        supportsResourceForType("stream", typeName, itemId)
+
+    fun supportsMetaForType(typeName: String, itemId: String? = null): Boolean =
+        supportsResourceForType("meta", typeName, itemId)
 
     fun baseUrl(): String =
         url.replace(Regex("/manifest\\.json(?:\\?.*)?$", RegexOption.IGNORE_CASE), "")
             .trimEnd('/')
 
-    fun browsableCatalogsForType(typeName: String): List<StremioCatalogDescriptor> {
-        val explicit = catalogs.filter {
+    fun browsableCatalogsForType(typeName: String): List<StremioCatalogDescriptor> =
+        catalogs.filter {
             it.type.equals(typeName, ignoreCase = true) && !it.searchRequired
         }
-        return explicit
+
+    fun searchCatalogsForType(typeName: String): List<StremioCatalogDescriptor> {
+        val fromDescriptors = catalogs.filter {
+            it.type.equals(typeName, ignoreCase = true) && it.supportsSearch()
+        }
+        if (fromDescriptors.isNotEmpty()) return fromDescriptors
+        return searchCatalogIdsByType.entries
+            .firstOrNull { it.key.equals(typeName, ignoreCase = true) }
+            ?.value
+            ?.map { id ->
+                StremioCatalogDescriptor(
+                    type = typeName,
+                    id = id,
+                    name = name,
+                    extraNames = listOf("search"),
+                    searchRequired = false,
+                )
+            }
+            .orEmpty()
     }
 
     fun isProtectedDefault(): Boolean = DefaultAddonsRegistry.isDefaultAddon(id)
 
     fun isDedicatedExternalAudioAddon(): Boolean =
         id.equals(DefaultAddonsRegistry.SONIX_ADDONS_ID, ignoreCase = true)
+
+    private fun isProtectedNonContentDefault(): Boolean =
+        isDedicatedExternalAudioAddon() ||
+            id.equals(DefaultAddonsRegistry.CINEMETA_ID, ignoreCase = true) ||
+            id.equals(DefaultAddonsRegistry.OPENSUBTITLES_V3_ID, ignoreCase = true) ||
+            id.equals(DefaultAddonsRegistry.OPENSUBTITLES_PRO_ID, ignoreCase = true)
+
+    private fun declaresContentType(vararg targetTypes: String): Boolean =
+        targetTypes.any { t ->
+            supportsType(t) ||
+                catalogs.any { it.type.equals(t, ignoreCase = true) } ||
+                effectiveTypesForResource("catalog").any { it.equals(t, ignoreCase = true) } ||
+                effectiveTypesForResource("stream").any { it.equals(t, ignoreCase = true) }
+        }
+
+    /**
+     * True if this custom addon can discover content via `/catalog/` (either browsable or search-based),
+     * even if it does NOT declare `/stream/`.
+     */
+    fun canProvideCatalogContent(): Boolean {
+        if (isProtectedNonContentDefault()) return false
+        if (!supportsResource("catalog")) return false
+        return declaresContentType("tv", "channel", "movie", "series")
+    }
+
+    /**
+     * True if this custom addon can resolve playable streams via `/stream/`,
+     * even if it does NOT declare `/catalog/` (Stream-only addon).
+     */
+    fun canProvideStreams(): Boolean {
+        if (isProtectedNonContentDefault()) return false
+        if (!supportsResource("stream")) return false
+        return declaresContentType("tv", "channel", "movie", "series")
+    }
+
+    /**
+     * True if this addon can supply metadata via `/meta/`.
+     */
+    fun canProvideMetadata(): Boolean =
+        id.equals(DefaultAddonsRegistry.CINEMETA_ID, ignoreCase = true) || supportsResource("meta")
 
     fun roles(): Set<AddonRole> = buildSet {
         val isCinemeta = id.equals(DefaultAddonsRegistry.CINEMETA_ID, ignoreCase = true)
@@ -91,19 +206,19 @@ data class StremioAddon(
             add(AddonRole.SUBTITLES)
         }
 
-        if (isCinemeta || (supportsResource("meta") && !supportsResource("stream"))) {
+        if (isCinemeta || supportsResource("meta")) {
             add(AddonRole.METADATA)
         }
 
-        val providesContent = !isCinemeta && supportsResource("catalog") && supportsResource("stream")
-        if (providesContent) {
-            if (supportsType("tv") || supportsType("channel") || catalogs.any { it.type.equals("tv", true) || it.type.equals("channel", true) }) {
+        val providesCatalogOrStream = !isCinemeta && (supportsResource("catalog") || supportsResource("stream"))
+        if (providesCatalogOrStream) {
+            if (declaresContentType("tv", "channel")) {
                 add(AddonRole.CHANNELS)
             }
-            if (supportsType("movie") || catalogs.any { it.type.equals("movie", true) }) {
+            if (declaresContentType("movie")) {
                 add(AddonRole.MOVIES)
             }
-            if (supportsType("series") || catalogs.any { it.type.equals("series", true) }) {
+            if (declaresContentType("series")) {
                 add(AddonRole.SERIES)
             }
         }
@@ -114,16 +229,13 @@ data class StremioAddon(
     }
 
     /**
-     * Returns true ONLY when this addon provides playable Live TV, Movie, or Series content.
+     * Returns true when this custom addon participates in Live TV, Movie, or Series discovery
+     * (`catalog`) or playback (`stream`), including independent Catalog-only and Stream-only addons.
      * Explicitly returns false for OpenSubtitles, Cinemeta, and the protected SONIX ADDONS audio addon.
      */
     fun isPlayableContentAddon(): Boolean {
-        if (isDedicatedExternalAudioAddon()) return false
-        if (id.equals(DefaultAddonsRegistry.CINEMETA_ID, ignoreCase = true)) return false
-        if (id.equals(DefaultAddonsRegistry.OPENSUBTITLES_V3_ID, ignoreCase = true)) return false
-        if (id.equals(DefaultAddonsRegistry.OPENSUBTITLES_PRO_ID, ignoreCase = true)) return false
-        val r = roles()
-        return AddonRole.CHANNELS in r || AddonRole.MOVIES in r || AddonRole.SERIES in r
+        if (isProtectedNonContentDefault()) return false
+        return canProvideCatalogContent() || canProvideStreams()
     }
 
     fun supportsLiveTvContent(): Boolean =
@@ -138,7 +250,7 @@ data class StremioAddon(
     fun compatibilityIssueAr(): String? = when {
         configurationRequired || url.contains("/[config]/") ->
             "تتطلب هذه الإضافة إكمال التهيئة الخارجية قبل جلب المحتوى."
-        resources.isEmpty() ->
+        resources.isEmpty() && resourceDescriptors.isEmpty() ->
             "لم تُعلن هذه الإضافة عن أي موارد مدعومة في ملف Manifest."
         !supportsResource("catalog") && !supportsResource("meta") && !supportsResource("stream") && !supportsResource("subtitles") ->
             "موارد هذه الإضافة غير مدعومة حالياً في SONIX ADDONS."
@@ -159,6 +271,9 @@ data class AddonContentStatus(
     val syncProgress: Float = 0f,
     val syncMessage: String? = null,
     val addonErrors: Map<String, String> = emptyMap(),
+    val sectionErrors: Map<SyncSection, String> = emptyMap(),
+    val searchOnlyAddonsCount: Int = 0,
+    val enabledStreamAddonsCount: Int = 0,
     val lastSyncedAtMs: Long? = null,
 ) {
     val hasAnyContentAddonEnabled: Boolean
