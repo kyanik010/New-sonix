@@ -61,6 +61,7 @@ fun LiquidTVApp(
     val context = LocalContext.current
     val rootState by startupViewModel.rootState.collectAsStateWithLifecycle()
     val isSplashFinished by startupViewModel.isSplashFinished.collectAsStateWithLifecycle()
+    val welcomeDismissedInSession by startupViewModel.welcomeDismissedInSession.collectAsStateWithLifecycle()
     val updateState by updateViewModel.updateState.collectAsStateWithLifecycle()
     val lastInteractionMs = remember { mutableLongStateOf(System.currentTimeMillis()) }
     var splashFadeStarted by remember { mutableStateOf(false) }
@@ -203,6 +204,7 @@ fun LiquidTVApp(
 
                     if (isSplashFinished) {
                         val shouldShowWelcome = !welcomeDismissedThisSession &&
+                            !welcomeDismissedInSession &&
                             !rootState.preferences.telegramWelcomeDismissed
                         if (shouldShowWelcome) {
                             SonixTelegramWelcomeDialog(

@@ -13,8 +13,10 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
@@ -901,10 +903,14 @@ class FirstLoginSyncReliabilityTest {
         composeRule.onNodeWithTag("home_header_logo_block").assertIsDisplayed()
         assertTrue(composeRule.onAllNodes(hasTestTag("login_brand_title")).fetchSemanticsNodes().isEmpty())
         composeRule.onNodeWithTag("sonix_telegram_welcome_dialog").assertIsDisplayed()
-        composeRule.onNodeWithTag("sonix_welcome_later_button").performClick()
+        composeRule.onNodeWithTag("sonix_welcome_later_button")
+            .assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodes(hasTestTag("sonix_telegram_welcome_dialog")).fetchSemanticsNodes().isEmpty()
+            startupVm.welcomeDismissedInSession.value &&
+                composeRule.onAllNodes(hasTestTag("sonix_telegram_welcome_dialog")).fetchSemanticsNodes().isEmpty()
         }
+        assertTrue(startupVm.welcomeDismissedInSession.value)
         assertTrue(composeRule.onAllNodes(hasTestTag("sonix_telegram_welcome_dialog")).fetchSemanticsNodes().isEmpty())
     }
 

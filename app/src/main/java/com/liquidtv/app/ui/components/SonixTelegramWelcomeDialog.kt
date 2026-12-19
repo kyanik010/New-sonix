@@ -9,7 +9,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -41,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -235,10 +235,10 @@ fun SonixTelegramWelcomeDialog(
                                 color = if (laterFocused) colors.focus else colors.border,
                                 shape = RoundedCornerShape(14.dp),
                             )
-                            .focusable(interactionSource = laterInteraction)
                             .clickable(
                                 interactionSource = laterInteraction,
                                 indication = null,
+                                role = Role.Button,
                                 onClick = onLaterClick,
                             )
                             .padding(vertical = 12.dp),
@@ -270,10 +270,10 @@ fun SonixTelegramWelcomeDialog(
                                 shape = RoundedCornerShape(14.dp),
                             )
                             .focusRequester(joinFocusRequester)
-                            .focusable(interactionSource = joinInteraction)
                             .clickable(
                                 interactionSource = joinInteraction,
                                 indication = null,
+                                role = Role.Button,
                             ) {
                                 openExternalUrl(
                                     context = context,

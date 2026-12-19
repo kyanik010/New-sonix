@@ -58,6 +58,9 @@ class StartupViewModel @Inject constructor(
     private val _isSplashFinished = MutableStateFlow(false)
     val isSplashFinished: StateFlow<Boolean> = _isSplashFinished.asStateFlow()
 
+    private val _welcomeDismissedInSession = MutableStateFlow(false)
+    val welcomeDismissedInSession: StateFlow<Boolean> = _welcomeDismissedInSession.asStateFlow()
+
     @Volatile
     var splashResumeProgress: Float = 0f
         private set
@@ -108,6 +111,7 @@ class StartupViewModel @Inject constructor(
     }
 
     fun dismissTelegramWelcome() {
+        _welcomeDismissedInSession.value = true
         viewModelScope.launch {
             userPreferencesRepository.setTelegramWelcomeDismissed(true)
         }
