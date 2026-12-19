@@ -244,6 +244,15 @@ class AddonsViewModel @Inject constructor(
                     fallbackAddon = addon,
                 )
             }.onSuccess { updated ->
+                if (!updated.id.equals(addon.id, ignoreCase = true)) {
+                    _uiState.update {
+                        it.copy(
+                            busyAddonId = null,
+                            errorMessage = "تم رفض التحديث لأن معرف الإضافة الجديد (${updated.id}) لا يطابق الإضافة الحالية (${addon.id}).",
+                        )
+                    }
+                    return@onSuccess
+                }
                 addonPreferencesRepository.upsertAddon(updated.copy(enabled = addon.enabled))
                 val compatWarning = updated.compatibilityIssueAr()
                 _uiState.update {
