@@ -109,23 +109,19 @@ class DefaultAddonAudioCatalogRepository(
     @Volatile
     private var cachedEntry: CacheEntry? = null
 
+    /**
+     * Strictly resolves ONLY the dedicated External Audio Addon by canonical Manifest ID
+     * and verified manifest capabilities. Never falls back to a video/content addon.
+     */
     override fun findCandidateAddon(addons: List<StremioAddon>): StremioAddon? {
-        val validAddons = addons.filterNot {
-            DefaultAddonsRegistry.isExcludedLegacyAddon(it.id, it.name) ||
-                (DefaultAddonsRegistry.isDefaultAddon(it.id) &&
-                    !it.id.equals(SONIX_ADDONS_ID, ignoreCase = true))
+        return addons.firstOrNull { addon ->
+            !DefaultAddonsRegistry.isExcludedLegacyAddon(addon.id, addon.name) &&
+                !addon.isDedicatedVideoAddon() &&
+                addon.id.equals(SONIX_ADDONS_ID, ignoreCase = true) &&
+                addon.supportsType("tv") &&
+                addon.supportsResource("catalog") &&
+                addon.supportsResource("stream")
         }
-        return validAddons.firstOrNull { it.id.equals(SONIX_ADDONS_ID, ignoreCase = true) }
-            ?: validAddons.firstOrNull {
-                it.name.contains("sonix addons", ignoreCase = true) &&
-                    it.supportsResource("catalog") &&
-                    it.supportsResource("stream")
-            }
-            ?: validAddons.firstOrNull {
-                it.supportsType("tv") &&
-                    it.supportsResource("catalog") &&
-                    it.supportsResource("stream")
-            }
     }
 
     override fun peekCached(manifestUrl: String): AddonAudioCatalogOutcome? {
@@ -268,7 +264,7 @@ class DefaultAddonAudioCatalogRepository(
         val itemId = channel.addonItemId?.trim().takeIf { !it.isNullOrEmpty() }
             ?: return Result.failure(IllegalStateException("معرّف القناة داخل الإضافة غير متاح."))
 
-        val cacheKey = "${addon.id}:$itemId"
+        val cacheKey = "audio:${addon.id}:$itemId"
         if (!forceRefresh) {
             val cached = streamCache[cacheKey]
             val validCachedCandidates = if (cached != null &&
@@ -453,7 +449,14 @@ class DefaultAddonAudioCatalogRepository(
 
     private fun findAddonForChannel(addons: List<StremioAddon>, targetAddonId: String?): StremioAddon? {
         if (!targetAddonId.isNullOrBlank()) {
-            addons.firstOrNull { it.id == targetAddonId }?.let { return it }
+            if (!targetAddonId.equals(SONIX_ADDONS_ID, ignoreCase = true)) return null
+            return addons.firstOrNull {
+                it.id.equals(targetAddonId, ignoreCase = true) &&
+                    !it.isDedicatedVideoAddon() &&
+                    it.supportsType("tv") &&
+                    it.supportsResource("catalog") &&
+                    it.supportsResource("stream")
+            }
         }
         return findCandidateAddon(addons)
     }
