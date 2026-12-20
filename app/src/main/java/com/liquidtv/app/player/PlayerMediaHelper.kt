@@ -59,16 +59,26 @@ object PlayerMediaHelper {
      * Query strings and URL fragments are intentionally ignored so tokens like `?ref=foo.m3u8`
      * never misroute MPEG-TS/MP4/extensionless streams to the wrong MediaSource.
      */
-    fun detectMimeType(url: String, explicitExtension: String? = null): String? {
+    fun detectMimeType(
+        url: String,
+        explicitExtension: String? = null,
+        explicitMimeType: String? = null,
+    ): String? {
+        val normalizedExplicitMime = VideoHttpHeaderPolicy.normalizeMimeType(explicitMimeType)
+        if (normalizedExplicitMime != null) {
+            return normalizedExplicitMime
+        }
         val ext = explicitExtension?.trim()?.lowercase(Locale.ROOT)?.removePrefix(".")
         val path = extractCleanPathLower(url)
 
         return when {
-            ext == "m3u8" || path.endsWith(".m3u8") -> MimeTypes.APPLICATION_M3U8
+            ext == "m3u8" || ext == "m3u" || path.endsWith(".m3u8") || path.endsWith(".m3u") -> MimeTypes.APPLICATION_M3U8
             ext == "mpd" || path.endsWith(".mpd") -> MimeTypes.APPLICATION_MPD
             ext == "ism" || ext == "isml" || path.endsWith(".ism") || path.endsWith(".isml") ->
                 MimeTypes.APPLICATION_SS
-            ext == "ts" || ext == "mpegts" || path.endsWith(".ts") -> MimeTypes.VIDEO_MP2T
+            ext == "ts" || ext == "mpegts" || ext == "m2ts" || ext == "mts" ||
+                path.endsWith(".ts") || path.endsWith(".mpegts") || path.endsWith(".m2ts") || path.endsWith(".mts") ->
+                MimeTypes.VIDEO_MP2T
             ext == "mp4" || ext == "m4v" || ext == "mov" ||
                 path.endsWith(".mp4") || path.endsWith(".m4v") || path.endsWith(".mov") ->
                 MimeTypes.VIDEO_MP4
@@ -100,7 +110,8 @@ object PlayerMediaHelper {
      * Explicit MIME type always takes precedence over URL path guesses.
      */
     fun resolveContentType(uri: Uri?, explicitMimeType: String?): Int {
-        val trimmedMime = explicitMimeType?.trim()?.takeIf { it.isNotEmpty() }
+        val trimmedMime = VideoHttpHeaderPolicy.normalizeMimeType(explicitMimeType)
+            ?: explicitMimeType?.trim()?.takeIf { it.isNotEmpty() }
         val effectiveMime = trimmedMime ?: uri?.toString()?.let { detectMimeType(it, null) }
         return when {
             effectiveMime.equals(MimeTypes.APPLICATION_M3U8, ignoreCase = true) -> C.CONTENT_TYPE_HLS
@@ -136,8 +147,10 @@ object PlayerMediaHelper {
         externalSubtitleUrl: String? = null,
         externalSubtitleLang: String = "und",
         forceAutoSniff: Boolean = false,
+        explicitMimeType: String? = null,
+        isLive: Boolean = false,
     ): MediaItem {
-        val mimeType = if (forceAutoSniff) null else detectMimeType(streamUrl, explicitExtension)
+        val mimeType = if (forceAutoSniff) null else detectMimeType(streamUrl, explicitExtension, explicitMimeType)
         val headersBundle = Bundle().apply {
             headers.forEach { (k, v) -> putString(k, v) }
         }
@@ -168,6 +181,9 @@ object PlayerMediaHelper {
             .setRequestMetadata(requestMetadata)
 
         mimeType?.let { builder.setMimeType(it) }
+        if (isLive && mimeType in setOf(MimeTypes.APPLICATION_M3U8, MimeTypes.APPLICATION_MPD, MimeTypes.APPLICATION_SS)) {
+            builder.setLiveConfiguration(MediaItem.LiveConfiguration.Builder().build())
+        }
 
         if (!externalSubtitleUrl.isNullOrBlank()) {
             val subtitleConfig = MediaItem.SubtitleConfiguration.Builder(Uri.parse(externalSubtitleUrl))
@@ -279,6 +295,7 @@ object PlayerMediaHelper {
         val builder = current.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
             .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
             // Let Media3 honor the stream's DEFAULT audio flag / policy rather than forcing an arbitrary track.
             .setPreferredAudioLanguages()

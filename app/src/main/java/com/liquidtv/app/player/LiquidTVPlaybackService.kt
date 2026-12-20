@@ -278,7 +278,7 @@ class LiquidTVPlaybackService : MediaSessionService() {
     ) {
         private val streamHeadersByUri = ConcurrentHashMap<String, Map<String, String>>()
         private val streamHeadersByOriginHost = ConcurrentHashMap<String, Pair<String, Map<String, String>>>()
-        private val redirectedHostHeaders = ConcurrentHashMap<String, Map<String, String>>()
+        private val redirectedHostHeaders = ConcurrentHashMap<String, Pair<String, Map<String, String>>>()
 
         fun clear() {
             streamHeadersByUri.clear()
@@ -296,7 +296,7 @@ class LiquidTVPlaybackService : MediaSessionService() {
             }
             for (item in mediaItems) {
                 val rawHeaders = PlayerMediaHelper.extractHeaders(item)
-                val normalized = AudioHttpHeaderPolicy.normalizeHeaders(rawHeaders)
+                val normalized = VideoHttpHeaderPolicy.normalizeHeaders(rawHeaders)
                 val uri = item.localConfiguration?.uri ?: item.requestMetadata.mediaUri ?: continue
                 val uriString = uri.toString()
                 val host = uri.host?.lowercase(Locale.ROOT)
@@ -328,7 +328,7 @@ class LiquidTVPlaybackService : MediaSessionService() {
                 val originEntry = streamHeadersByOriginHost[host]
                 if (originEntry != null) {
                     val (originUrl, headers) = originEntry
-                    val filtered = AudioHttpHeaderPolicy.filterHeadersForTargetUrl(
+                    val filtered = VideoHttpHeaderPolicy.filterHeadersForTargetUrl(
                         headers = headers,
                         originUrl = originUrl,
                         targetUrl = requestUrl,
@@ -339,7 +339,7 @@ class LiquidTVPlaybackService : MediaSessionService() {
                     )
                 }
                 val trustedOriginMatch = streamHeadersByOriginHost.values.firstOrNull { (originUrl, _) ->
-                    AudioHttpHeaderPolicy.isSameTrustedOrigin(originUrl, requestUrl)
+                    VideoHttpHeaderPolicy.isSameTrustedOrigin(originUrl, requestUrl)
                 }
                 if (trustedOriginMatch != null) {
                     return AudioHttpHeaderPolicy.RequestHeaderContext(
@@ -349,9 +349,15 @@ class LiquidTVPlaybackService : MediaSessionService() {
                 }
                 val redirected = redirectedHostHeaders[host]
                 if (redirected != null) {
+                    val (originUrl, headers) = redirected
+                    val filtered = VideoHttpHeaderPolicy.filterHeadersForTargetUrl(
+                        headers = headers,
+                        originUrl = originUrl,
+                        targetUrl = requestUrl,
+                    )
                     return AudioHttpHeaderPolicy.RequestHeaderContext(
-                        originUrl = requestUrl,
-                        baseHeaders = redirected,
+                        originUrl = originUrl,
+                        baseHeaders = filtered,
                     )
                 }
             }
@@ -362,16 +368,21 @@ class LiquidTVPlaybackService : MediaSessionService() {
             val targetHost = runCatching { Uri.parse(targetUrl).host?.lowercase(Locale.ROOT) }.getOrNull()
                 ?: return
             val originHost = runCatching { Uri.parse(originUrl).host?.lowercase(Locale.ROOT) }.getOrNull()
-            val baseHeaders = streamHeadersByUri[originUrl]
-                ?: originHost?.let { streamHeadersByOriginHost[it]?.second }
-                ?: return
-            val filtered = AudioHttpHeaderPolicy.filterHeadersForTargetUrl(
+            val (effectiveOriginUrl, baseHeaders) = when {
+                streamHeadersByUri[originUrl] != null -> originUrl to streamHeadersByUri.getValue(originUrl)
+                originHost != null && streamHeadersByOriginHost[originHost] != null ->
+                    streamHeadersByOriginHost.getValue(originHost)
+                originHost != null && redirectedHostHeaders[originHost] != null ->
+                    redirectedHostHeaders.getValue(originHost)
+                else -> return
+            }
+            val filtered = VideoHttpHeaderPolicy.filterHeadersForTargetUrl(
                 headers = baseHeaders,
-                originUrl = originUrl,
+                originUrl = effectiveOriginUrl,
                 targetUrl = targetUrl,
             )
             if (filtered.isNotEmpty()) {
-                redirectedHostHeaders[targetHost] = filtered
+                redirectedHostHeaders[targetHost] = effectiveOriginUrl to filtered
             } else {
                 redirectedHostHeaders.remove(targetHost)
             }
@@ -567,6 +578,8 @@ class LiquidTVPlaybackService : MediaSessionService() {
         internal fun buildTrackSelector(context: Context): DefaultTrackSelector =
             DefaultTrackSelector(context).apply {
                 parameters = buildUponParameters()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
+                    .setExceedVideoConstraintsIfNecessary(true)
                     .setAllowVideoMixedMimeTypeAdaptiveness(true)
                     .setAllowVideoNonSeamlessAdaptiveness(true)
                     .setAllowInvalidateSelectionsOnRendererCapabilitiesChange(true)
@@ -586,6 +599,7 @@ class LiquidTVPlaybackService : MediaSessionService() {
             val extractorsFactory = DefaultExtractorsFactory()
                 .setConstantBitrateSeekingEnabled(true)
                 .setTsExtractorFlags(tsExtractorFlags)
+                .setTsExtractorTimestampSearchBytes(1500 * 188)
                 .setAdtsExtractorFlags(AdtsExtractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING)
                 .setMp3ExtractorFlags(Mp3Extractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING)
 

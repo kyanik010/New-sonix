@@ -48,4 +48,5 @@ jobs:
             --tests "com.liquidtv.app.PlayerAndRetryTest" \
             --tests "com.liquidtv.app.PlayerOverhaulAndGuideTest" \
             --tests "com.liquidtv.app.VideoRenderingAndTrackSelectionTest" \
+            --tests "com.liquidtv.app.VideoPlaybackPipelineTest" \
             --stacktrace

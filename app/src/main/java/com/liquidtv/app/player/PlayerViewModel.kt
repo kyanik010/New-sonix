@@ -10,6 +10,7 @@ import androidx.annotation.VisibleForTesting
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.C
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
@@ -244,6 +245,7 @@ class PlayerViewModel @Inject constructor(
     private var lastAudioCapableCandidateIndex: Int? = null
     private var videoFallbackTriggeredForKey: String? = null
     private val failedCandidateIndices: MutableSet<Int> = mutableSetOf()
+    private val audioOnlyCandidateIndices: MutableSet<Int> = mutableSetOf()
     private val candidateRetryEligibility: MutableMap<Int, Boolean> = mutableMapOf()
     private var sessionStartedElapsedMs: Long = 0L
     private var attemptStartedElapsedMs: Long = 0L
@@ -261,6 +263,12 @@ class PlayerViewModel @Inject constructor(
         val headers: Map<String, String> = emptyMap(),
         val kind: CandidateKind = CandidateKind.PRIMARY_STORED,
         val addedReason: String = "stored_primary",
+        val explicitMimeType: String? = null,
+        val isLive: Boolean = false,
+        val sourceAddonId: String? = null,
+        val sourceAddonName: String? = null,
+        val isAddonAlternate: Boolean = false,
+        val isLikelyAudioOnly: Boolean = false,
     )
 
     private val playerListener = object : Player.Listener {
@@ -899,7 +907,13 @@ class PlayerViewModel @Inject constructor(
                         )
                     }
                     val resolvedEpisode = resolveAddonPlaybackChannel(syntheticChannel, sessionId) ?: return@launch
-                    startPlayback(resolvedEpisode.channel, resumeMs = episode.resumePositionMs, sessionId = sessionId, extraCandidates = resolvedEpisode.extraCandidates)
+                    startPlayback(
+                        channel = resolvedEpisode.channel,
+                        resumeMs = episode.resumePositionMs,
+                        sessionId = sessionId,
+                        extraCandidates = resolvedEpisode.extraCandidates,
+                        primaryCandidate = resolvedEpisode.primaryCandidate,
+                    )
                     channelRepository.recordEpisodeWatch(episode.id, episode.resumePositionMs, (episode.durationSec ?: 0) * 1000L)
                 }
                 MediaType.LIVE, MediaType.MOVIE -> {
@@ -964,7 +978,13 @@ class PlayerViewModel @Inject constructor(
                     }
                     val startPos = if (channel.mediaType == MediaType.MOVIE) channel.resumePositionMs else 0L
                     val resolvedChannel = resolveAddonPlaybackChannel(channel, sessionId) ?: return@launch
-                    startPlayback(resolvedChannel.channel, resumeMs = startPos, sessionId = sessionId, extraCandidates = resolvedChannel.extraCandidates)
+                    startPlayback(
+                        channel = resolvedChannel.channel,
+                        resumeMs = startPos,
+                        sessionId = sessionId,
+                        extraCandidates = resolvedChannel.extraCandidates,
+                        primaryCandidate = resolvedChannel.primaryCandidate,
+                    )
                     channelRepository.recordWatch(channel.id, startPos, (channel.durationSec ?: 0) * 1000L)
                     if (channel.mediaType == MediaType.LIVE) {
                         observeEpgForChannel(channel)
@@ -1022,6 +1042,7 @@ class PlayerViewModel @Inject constructor(
     private data class ResolvedAddonPlayback(
         val channel: Channel,
         val extraCandidates: List<PlaybackCandidate> = emptyList(),
+        val primaryCandidate: PlaybackCandidate? = null,
     )
 
     private suspend fun resolveAddonPlaybackChannel(
@@ -1054,22 +1075,43 @@ class PlayerViewModel @Inject constructor(
             }
             return null
         }
+        val resolvedHeaders = primary.headers.ifEmpty { channel.httpHeaders }
         val resolvedChannel = channel.copy(
             streamUrl = primary.url,
-            httpHeaders = primary.headers.ifEmpty { channel.httpHeaders },
+            httpHeaders = resolvedHeaders,
+        )
+        val primaryCandidate = PlaybackCandidate(
+            url = primary.url.trim(),
+            explicitExtension = null,
+            forceAutoSniff = false,
+            headers = resolvedHeaders,
+            kind = CandidateKind.PRIMARY_STORED,
+            addedReason = "addon_stream_primary",
+            explicitMimeType = primary.mimeType,
+            isLive = primary.isLive ?: (channel.mediaType == MediaType.LIVE),
+            sourceAddonId = primary.sourceAddonId,
+            sourceAddonName = primary.sourceAddonName,
+            isAddonAlternate = false,
+            isLikelyAudioOnly = primary.isLikelyAudioOnly,
         )
         val extra = streams.drop(1).take(MAX_PLAYBACK_CANDIDATES - 1).mapIndexed { idx, s ->
             PlaybackCandidate(
-                url = s.url,
+                url = s.url.trim(),
                 explicitExtension = null,
                 forceAutoSniff = false,
                 headers = s.headers,
                 kind = CandidateKind.DIRECT_SOURCE,
                 addedReason = "addon_stream_alt_${idx + 1}",
+                explicitMimeType = s.mimeType,
+                isLive = s.isLive ?: (channel.mediaType == MediaType.LIVE),
+                sourceAddonId = s.sourceAddonId,
+                sourceAddonName = s.sourceAddonName,
+                isAddonAlternate = true,
+                isLikelyAudioOnly = s.isLikelyAudioOnly,
             )
         }
         _state.update { it.copy(channel = resolvedChannel) }
-        return ResolvedAddonPlayback(resolvedChannel, extra)
+        return ResolvedAddonPlayback(resolvedChannel, extra, primaryCandidate)
     }
 
     private fun startPlayback(
@@ -1078,12 +1120,13 @@ class PlayerViewModel @Inject constructor(
         resetCandidatePlan: Boolean = true,
         sessionId: Long = activeSessionId,
         extraCandidates: List<PlaybackCandidate> = emptyList(),
+        primaryCandidate: PlaybackCandidate? = null,
     ) {
         if (sessionId != activeSessionId) return
         if (resetCandidatePlan || activeCandidateChannelId != channel.id || activeCandidates.isEmpty()) {
             activeCandidateChannelId = channel.id
             activeInitialResumeMs = if (channel.mediaType != MediaType.LIVE) resumeMs.coerceAtLeast(0L) else 0L
-            activeCandidates = buildInitialCandidates(channel).apply {
+            activeCandidates = (primaryCandidate?.let { mutableListOf(it) } ?: buildInitialCandidates(channel)).apply {
                 if (extraCandidates.isNotEmpty()) {
                     addAll(extraCandidates.take((MAX_PLAYBACK_CANDIDATES - size).coerceAtLeast(0)))
                 }
@@ -1094,6 +1137,7 @@ class PlayerViewModel @Inject constructor(
             lastAudioCapableCandidateIndex = null
             videoFallbackTriggeredForKey = null
             failedCandidateIndices.clear()
+            audioOnlyCandidateIndices.clear()
             candidateRetryEligibility.clear()
         }
         startCandidateAt(
@@ -1132,7 +1176,7 @@ class PlayerViewModel @Inject constructor(
         val resolvedMime = if (candidate.forceAutoSniff) {
             null
         } else {
-            PlayerMediaHelper.detectMimeType(candidate.url, candidate.explicitExtension)
+            PlayerMediaHelper.detectMimeType(candidate.url, candidate.explicitExtension, candidate.explicitMimeType)
         }
         val contentType = PlayerMediaHelper.resolveContentType(
             uri = runCatching { Uri.parse(candidate.url) }.getOrNull(),
@@ -1185,6 +1229,8 @@ class PlayerViewModel @Inject constructor(
                     explicitExtension = candidate.explicitExtension,
                     headers = candidate.headers,
                     forceAutoSniff = candidate.forceAutoSniff,
+                    explicitMimeType = candidate.explicitMimeType,
+                    isLive = candidate.isLive || channel.mediaType == MediaType.LIVE,
                 )
                 controller.stop()
                 controller.clearMediaItems()
@@ -1227,15 +1273,21 @@ class PlayerViewModel @Inject constructor(
         player: Player,
         videoSummary: VideoTrackSummary,
     ) {
-        if (!videoSummary.hasVideoTrackGroups || videoSummary.hasSelectedVideoTrack) return
+        val activeChannel = _state.value.channel ?: return
+        val isAddonVideoChannel = !activeChannel.addonId.isNullOrBlank()
+        if (videoSummary.hasSelectedVideoTrack) return
+        if (!isAddonVideoChannel && !videoSummary.hasVideoTrackGroups) return
+
         val sessionId = activeSessionId
         val fallbackKey = "$sessionId:$activeCandidateIndex"
         if (videoFallbackTriggeredForKey == fallbackKey) return
         if (transitionInFlight) return
-        val activeChannel = _state.value.channel ?: return
 
         videoFallbackTriggeredForKey = fallbackKey
-        if (lastAudioCapableCandidateIndex == null) {
+        if (isAddonVideoChannel && !videoSummary.hasVideoTrackGroups) {
+            audioOnlyCandidateIndices += activeCandidateIndex
+            failedCandidateIndices += activeCandidateIndex
+        } else if (lastAudioCapableCandidateIndex == null) {
             lastAudioCapableCandidateIndex = activeCandidateIndex
         }
 
@@ -1257,18 +1309,31 @@ class PlayerViewModel @Inject constructor(
                         shouldTryAlternateCandidate = true,
                     ),
                 )
+                val nextIdx = if (isAddonVideoChannel) {
+                    findNextUntriedCandidateIndex(
+                        afterIndex = activeCandidateIndex,
+                        failedHost = null,
+                        allowSameHost = true,
+                    )
+                } else {
+                    (activeCandidateIndex + 1).takeIf { it < activeCandidates.size }
+                }
                 if (isActive &&
                     sessionId == activeSessionId &&
                     _state.value.channel?.id == activeChannel.id &&
-                    activeCandidateIndex + 1 < activeCandidates.size
+                    nextIdx != null
                 ) {
-                    activeCandidateIndex++
+                    activeCandidateIndex = nextIdx
                     _state.update {
                         it.copy(
                             isRetrying = true,
                             isBuffering = true,
                             isError = false,
-                            errorMessage = "جارٍ تجربة مسار فيديو بديل...",
+                            errorMessage = if (!videoSummary.hasVideoTrackGroups) {
+                                "المصدر يوفّر صوتاً فقط؛ جارٍ البحث عن رابط فيديو بديل..."
+                            } else {
+                                "جارٍ تجربة مسار فيديو بديل..."
+                            },
                         )
                     }
                     startCandidateAt(
@@ -1276,10 +1341,48 @@ class PlayerViewModel @Inject constructor(
                         candidateIndex = activeCandidateIndex,
                         resumeMs = resumeAt,
                         sessionId = sessionId,
-                        transitionReason = "missing_or_unselected_video_track",
+                        transitionReason = if (!videoSummary.hasVideoTrackGroups) {
+                            "addon_audio_only_fallback"
+                        } else {
+                            "missing_or_unselected_video_track"
+                        },
                     )
                 } else {
                     transitionInFlight = false
+                    if (isAddonVideoChannel && isActive && sessionId == activeSessionId && _state.value.channel?.id == activeChannel.id) {
+                        val terminalState = when {
+                            !videoSummary.hasVideoTrackGroups -> VideoPlaybackState.NO_VIDEO_TRACKS
+                            !videoSummary.hasSupportedVideoTrack -> VideoPlaybackState.UNSUPPORTED_VIDEO_TRACK
+                            else -> VideoPlaybackState.UNSELECTED_VIDEO_TRACK
+                        }
+                        val terminalMsg = when {
+                            !videoSummary.hasVideoTrackGroups ->
+                                "هذا المصدر يوفّر صوتاً فقط بدون صورة (لا يوجد مسار فيديو)."
+                            !videoSummary.hasSupportedVideoTrack ->
+                                "ترميز الفيديو في هذا المصدر غير مدعوم على هذا الجهاز."
+                            else ->
+                                "لم يتم اختيار مسار فيديو قابل للعرض لهذا المصدر."
+                        }
+                        updateCurrentMetrics {
+                            it.copy(
+                                videoState = terminalState,
+                                finalOutcomeReason = if (!videoSummary.hasVideoTrackGroups) {
+                                    "terminal_addon_audio_only"
+                                } else {
+                                    "terminal_addon_${terminalState.name.lowercase()}"
+                                },
+                            )
+                        }
+                        _state.update {
+                            it.copy(
+                                isRetrying = false,
+                                isBuffering = false,
+                                isError = true,
+                                errorMessage = terminalMsg,
+                                videoPlaybackState = terminalState,
+                            )
+                        }
+                    }
                 }
             } catch (t: Throwable) {
                 transitionInFlight = false
@@ -1316,19 +1419,22 @@ class PlayerViewModel @Inject constructor(
             if (!allowSameHost && failedHost != null && extractHostLower(candidate.url) == failedHost) {
                 return
             }
-            val ua = candidate.headers.entries.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value.orEmpty()
+            val normHeaders = VideoHttpHeaderPolicy.normalizeHeaders(candidate.headers)
             val exists = activeCandidates.any { existing ->
                 existing.url == candidate.url &&
                     existing.forceAutoSniff == candidate.forceAutoSniff &&
-                    (existing.forceAutoSniff || existing.explicitExtension == candidate.explicitExtension) &&
-                    existing.headers.entries.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value.orEmpty() == ua
+                    (existing.forceAutoSniff || (
+                        existing.explicitExtension == candidate.explicitExtension &&
+                            existing.explicitMimeType == candidate.explicitMimeType
+                        )) &&
+                    VideoHttpHeaderPolicy.normalizeHeaders(existing.headers) == normHeaders
             }
             if (!exists) {
                 activeCandidates += candidate
             }
         }
 
-        // First quick container-sniff fallback on current failed candidate ONLY when failure is container/MIME/video-track related
+        // First quick container-sniff or extensionless MIME-override fallback on current failed candidate
         val failedCand = activeCandidates.getOrNull(activeCandidateIndex)
         val isFormatOrTrackIssue = classification == null ||
             classification.category in setOf(
@@ -1337,20 +1443,48 @@ class PlayerViewModel @Inject constructor(
                 PlaybackFailureCategory.VIDEO_TRACK_MISSING_OR_UNSELECTED,
                 PlaybackFailureCategory.HTTP_5XX_SERVER,
             )
-        if (isFormatOrTrackIssue &&
-            allowSameHost &&
-            failedCand != null &&
-            !failedCand.forceAutoSniff &&
-            PlayerMediaHelper.detectMimeType(failedCand.url, failedCand.explicitExtension) != null
-        ) {
-            addUnique(
-                failedCand.copy(
-                    explicitExtension = null,
-                    forceAutoSniff = true,
-                    kind = CandidateKind.AUTO_SNIFF_SAME_URL,
-                    addedReason = "auto_sniff_after_${classification?.category?.name ?: "video_fallback"}",
-                ),
+        if (isFormatOrTrackIssue && allowSameHost && failedCand != null) {
+            val detectedMime = PlayerMediaHelper.detectMimeType(
+                failedCand.url,
+                failedCand.explicitExtension,
+                failedCand.explicitMimeType,
             )
+            if (!failedCand.forceAutoSniff && detectedMime != null) {
+                addUnique(
+                    failedCand.copy(
+                        explicitExtension = null,
+                        explicitMimeType = null,
+                        forceAutoSniff = true,
+                        kind = CandidateKind.AUTO_SNIFF_SAME_URL,
+                        addedReason = "auto_sniff_after_${classification?.category?.name ?: "video_fallback"}",
+                    ),
+                )
+            }
+            val isExtensionlessUrl = PlayerMediaHelper.detectMimeType(failedCand.url, failedCand.explicitExtension) == null
+            val isParsingOrFormatError = classification != null && classification.category in setOf(
+                PlaybackFailureCategory.INVALID_MANIFEST_OR_CONTAINER,
+                PlaybackFailureCategory.HTTP_4XX_FORMAT_OR_HEADERS,
+            )
+            if (isExtensionlessUrl && isParsingOrFormatError && !failedCand.isLikelyAudioOnly) {
+                addUnique(
+                    failedCand.copy(
+                        explicitExtension = null,
+                        explicitMimeType = MimeTypes.APPLICATION_M3U8,
+                        forceAutoSniff = false,
+                        kind = CandidateKind.AUTO_SNIFF_SAME_URL,
+                        addedReason = "extensionless_hls_override",
+                    ),
+                )
+                addUnique(
+                    failedCand.copy(
+                        explicitExtension = null,
+                        explicitMimeType = MimeTypes.APPLICATION_MPD,
+                        forceAutoSniff = false,
+                        kind = CandidateKind.AUTO_SNIFF_SAME_URL,
+                        addedReason = "extensionless_dash_override",
+                    ),
+                )
+            }
         }
 
         if (!candidatesResolvedFromRepo && classification?.shouldTryAlternateCandidate != false) {
@@ -1417,7 +1551,7 @@ class PlayerViewModel @Inject constructor(
                             }
                     }
                 }
-            } else if (channel.mediaType == MediaType.LIVE) {
+            } else if (channel.addonId.isNullOrBlank() && channel.mediaType == MediaType.LIVE) {
                 val cleanUrl = channel.streamUrl.trim()
                 val cleanPathNoQuery = cleanUrl.substringBefore('?').substringBefore('#')
                 val suffixTail = cleanUrl.substring(cleanPathNoQuery.length)
@@ -1559,20 +1693,45 @@ class PlayerViewModel @Inject constructor(
         } else 0L
 
         val maxRetries = currentPrefs.maxRetries.coerceIn(0, 5)
-        val hasCustomUa = activeChannel.httpHeaders.keys.any { it.equals("User-Agent", ignoreCase = true) }
+        val failedCandidate = activeCandidates.getOrNull(activeCandidateIndex)
+        val failedHost = extractHostLower(failedCandidate?.url)
+        val isAddonChannel = !activeChannel.addonId.isNullOrBlank()
+        val isAuthOrLegalRejection = classification.category in setOf(
+            PlaybackFailureCategory.HTTP_401_UNAUTHORIZED,
+            PlaybackFailureCategory.HTTP_403_FORBIDDEN,
+            PlaybackFailureCategory.HTTP_451_UNAVAILABLE_LEGAL,
+        )
+        val distinctAddonAlternateIdx = if (isAddonChannel) {
+            findNextDistinctAddonAlternateIndex(
+                afterIndex = activeCandidateIndex,
+                failedCandidate = failedCandidate,
+                failedHost = failedHost,
+                requireDifferentAddonOrHost = isAuthOrLegalRejection,
+            )
+        } else {
+            null
+        }
+        val activeHeaders = failedCandidate?.headers ?: activeChannel.httpHeaders
+        val hasCustomUa = activeHeaders.keys.any { it.equals("User-Agent", ignoreCase = true) }
         val canTryUaFallback = classification.allowUserAgentFallback && !hasCustomUa && !uaFallbackInjected
-        val tryAlternate = classification.shouldTryAlternateCandidate || canTryUaFallback
+        val tryAlternate = classification.shouldTryAlternateCandidate || canTryUaFallback || distinctAddonAlternateIdx != null
 
         retryJob?.cancel()
         retryJob = viewModelScope.launch {
             try {
                 if (tryAlternate) {
-                    resolveAndAppendFallbackCandidates(activeChannel, classification)
-                    val nextUntriedIdx = findNextUntriedCandidateIndex(
-                        afterIndex = activeCandidateIndex,
-                        failedHost = extractHostLower(activeCandidates.getOrNull(activeCandidateIndex)?.url),
-                        allowSameHost = classification.sameHostAlternatesViable,
-                    )
+                    val nextUntriedIdx = if (distinctAddonAlternateIdx != null && !classification.shouldTryAlternateCandidate) {
+                        distinctAddonAlternateIdx
+                    } else {
+                        if (classification.shouldTryAlternateCandidate || canTryUaFallback) {
+                            resolveAndAppendFallbackCandidates(activeChannel, classification)
+                        }
+                        findNextUntriedCandidateIndex(
+                            afterIndex = activeCandidateIndex,
+                            failedHost = failedHost,
+                            allowSameHost = classification.sameHostAlternatesViable,
+                        ) ?: distinctAddonAlternateIdx
+                    }
                     if (isActive &&
                         sessionId == activeSessionId &&
                         _state.value.channel?.id == activeChannel.id &&
@@ -1584,7 +1743,11 @@ class PlayerViewModel @Inject constructor(
                                 isRetrying = true,
                                 isBuffering = true,
                                 isError = false,
-                                errorMessage = "جارٍ تجربة صيغة بث بديلة...",
+                                errorMessage = if (activeCandidates[nextUntriedIdx].isAddonAlternate) {
+                                    "جارٍ تجربة مصدر بث بديل..."
+                                } else {
+                                    "جارٍ تجربة صيغة بث بديلة..."
+                                },
                                 videoPlaybackState = VideoPlaybackState.BUFFERING,
                             )
                         }
@@ -1593,22 +1756,27 @@ class PlayerViewModel @Inject constructor(
                             candidateIndex = activeCandidateIndex,
                             resumeMs = resumeAt,
                             sessionId = sessionId,
-                            transitionReason = "alternate_after_${classification.category.name}",
+                            transitionReason = if (activeCandidates[nextUntriedIdx].isAddonAlternate) {
+                                "addon_alternate_after_${classification.category.name}"
+                            } else {
+                                "alternate_after_${classification.category.name}"
+                            },
                         )
                         return@launch
                     }
                 }
 
                 val fallbackAudioIdx = lastAudioCapableCandidateIndex
-                val allowAudioFallbackRestore = classification.category !in setOf(
-                    PlaybackFailureCategory.DECODER_UNSUPPORTED,
-                    PlaybackFailureCategory.DECODER_INIT_OR_RENDER_FAILED,
-                    PlaybackFailureCategory.DRM_ERROR,
-                    PlaybackFailureCategory.HTTP_401_UNAUTHORIZED,
-                    PlaybackFailureCategory.HTTP_403_FORBIDDEN,
-                    PlaybackFailureCategory.HTTP_410_GONE,
-                    PlaybackFailureCategory.HTTP_451_UNAVAILABLE_LEGAL,
-                )
+                val allowAudioFallbackRestore = (fallbackAudioIdx == null || fallbackAudioIdx !in audioOnlyCandidateIndices) &&
+                    classification.category !in setOf(
+                        PlaybackFailureCategory.DECODER_UNSUPPORTED,
+                        PlaybackFailureCategory.DECODER_INIT_OR_RENDER_FAILED,
+                        PlaybackFailureCategory.DRM_ERROR,
+                        PlaybackFailureCategory.HTTP_401_UNAUTHORIZED,
+                        PlaybackFailureCategory.HTTP_403_FORBIDDEN,
+                        PlaybackFailureCategory.HTTP_410_GONE,
+                        PlaybackFailureCategory.HTTP_451_UNAVAILABLE_LEGAL,
+                    )
                 if (allowAudioFallbackRestore &&
                     fallbackAudioIdx != null &&
                     fallbackAudioIdx != activeCandidateIndex &&
@@ -1691,6 +1859,28 @@ class PlayerViewModel @Inject constructor(
                 throw t
             }
         }
+    }
+
+    private fun findNextDistinctAddonAlternateIndex(
+        afterIndex: Int,
+        failedCandidate: PlaybackCandidate?,
+        failedHost: String?,
+        requireDifferentAddonOrHost: Boolean,
+    ): Int? {
+        val failedUrl = failedCandidate?.url?.trim()
+        for (i in (afterIndex + 1) until activeCandidates.size) {
+            if (i in failedCandidateIndices) continue
+            val candidate = activeCandidates[i]
+            if (!candidate.isAddonAlternate) continue
+            if (failedUrl != null && candidate.url.trim() == failedUrl) continue
+            if (requireDifferentAddonOrHost) {
+                val candHost = extractHostLower(candidate.url)
+                val sameHost = failedHost != null && candHost != null && candHost == failedHost
+                if (sameHost) continue
+            }
+            return i
+        }
+        return null
     }
 
     private fun findNextUntriedCandidateIndex(
@@ -2641,7 +2831,7 @@ class PlayerViewModel @Inject constructor(
 
     companion object {
         private const val TAG = "PlayerViewModel"
-        private const val MAX_PLAYBACK_CANDIDATES = 6
+        private const val MAX_PLAYBACK_CANDIDATES = 12
         private const val MAX_DIAGNOSTIC_HISTORY = 32
         private const val SURFACE_ATTACH_WAIT_MS = 250L
         private const val FALLBACK_IPTV_USER_AGENT = "VLC/3.0.20 LibVLC/3.0.20"

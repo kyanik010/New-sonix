@@ -113,6 +113,11 @@ data class StremioStreamItem(
     val notWebReady: Boolean = false,
     val sourceAddonId: String? = null,
     val sourceAddonName: String? = null,
+    val description: String = "",
+    val isLive: Boolean? = null,
+    val mimeType: String? = null,
+    val filename: String? = null,
+    val isLikelyAudioOnly: Boolean = false,
 )
 
 class AddonSchemaException(
@@ -542,10 +547,20 @@ class StremioAddonClient @Inject constructor(
                     continue
                 }
                 val name = obj.optString("name").trim()
+                val description = obj.optString("description").trim()
                 val title = obj.optString("title").trim()
-                    .ifBlank { obj.optString("description").trim() }
+                    .ifBlank { description }
                 val hints = obj.optJSONObject("behaviorHints")
                 val notWebReady = hints?.optBoolean("notWebReady", false) == true
+                val isLiveHint = if (hints != null && hints.has("isLive")) hints.optBoolean("isLive") else null
+                val filenameHint = hints?.optString("filename")?.trim()?.takeIf { it.isNotBlank() }
+                val rawMimeHint = if (!applyAudioSourcePolicy) {
+                    hints?.optString("mimeType")?.trim()?.takeIf { it.isNotBlank() }
+                        ?: obj.optString("mimeType").trim().takeIf { it.isNotBlank() }
+                        ?: obj.optString("contentType").trim().takeIf { it.isNotBlank() }
+                } else {
+                    null
+                }
                 val proxyHeadersObj = hints?.optJSONObject("proxyHeaders")
                 val rawHeaders = buildMap {
                     extractHeadersObject(hints?.optJSONObject("headers"), this)
@@ -555,7 +570,27 @@ class StremioAddonClient @Inject constructor(
                     }
                     extractHeadersObject(proxyHeadersObj?.optJSONObject("request"), this)
                 }
-                val headers = AudioHttpHeaderPolicy.normalizeHeaders(rawHeaders)
+                val headers = if (applyAudioSourcePolicy) {
+                    AudioHttpHeaderPolicy.normalizeHeaders(rawHeaders)
+                } else {
+                    com.liquidtv.app.player.VideoHttpHeaderPolicy.normalizeHeaders(rawHeaders)
+                }
+                val normalizedMime = if (!applyAudioSourcePolicy) {
+                    com.liquidtv.app.player.VideoHttpHeaderPolicy.normalizeMimeType(rawMimeHint)
+                } else {
+                    null
+                }
+                val likelyAudioOnly = if (!applyAudioSourcePolicy) {
+                    com.liquidtv.app.player.VideoHttpHeaderPolicy.isLikelyAudioOnlyStream(
+                        url = streamUrl,
+                        name = name,
+                        title = title,
+                        description = description,
+                        mimeType = normalizedMime,
+                    )
+                } else {
+                    false
+                }
                 add(
                     StremioStreamItem(
                         name = name,
@@ -565,6 +600,11 @@ class StremioAddonClient @Inject constructor(
                         notWebReady = notWebReady,
                         sourceAddonId = addon.id,
                         sourceAddonName = addon.name,
+                        description = description,
+                        isLive = isLiveHint,
+                        mimeType = normalizedMime,
+                        filename = filenameHint,
+                        isLikelyAudioOnly = likelyAudioOnly,
                     ),
                 )
             }

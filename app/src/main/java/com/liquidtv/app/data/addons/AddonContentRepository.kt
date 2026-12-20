@@ -535,45 +535,122 @@ class AddonContentRepository @Inject constructor(
             }
 
             val errors = ConcurrentHashMap<String, String>()
+            val skippedByPrefix = ConcurrentHashMap<String, String>()
+            val testedCount = java.util.concurrent.atomic.AtomicInteger(0)
+
             val results = coroutineScope {
                 streamAddons.map { addon ->
                     async {
-                        val effectiveType = candidateTypes.firstOrNull { addon.supportsStreamForType(it) }
-                            ?: return@async emptyList()
+                        val compatibleTypes = candidateTypes.filter { addon.supportsStreamForType(it) }
+                        if (compatibleTypes.isEmpty()) return@async emptyList()
                         val requestId = resolveStreamRequestIdForAddon(addon, channel)
-                            ?: return@async emptyList()
-                        try {
-                            stremioAddonClient.fetchAddonContentStreams(
-                                addon = addon,
-                                type = effectiveType,
-                                itemId = requestId,
-                            ).map { stream ->
-                                if (stream.sourceAddonId.isNullOrBlank()) {
-                                    stream.copy(sourceAddonId = addon.id, sourceAddonName = addon.name)
-                                } else {
-                                    stream
-                                }
-                            }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            errors[addon.id] = "${addon.name}: ${e.message ?: "خطأ في الاتصال"}"
-                            emptyList()
+                        if (requestId == null) {
+                            skippedByPrefix[addon.id] = addon.name
+                            return@async emptyList()
                         }
+                        testedCount.incrementAndGet()
+                        val collected = mutableListOf<StremioStreamItem>()
+                        var addonLastError: String? = null
+                        for (effectiveType in compatibleTypes) {
+                            try {
+                                val streams = stremioAddonClient.fetchAddonContentStreams(
+                                    addon = addon,
+                                    type = effectiveType,
+                                    itemId = requestId,
+                                ).map { stream ->
+                                    if (stream.sourceAddonId.isNullOrBlank()) {
+                                        stream.copy(sourceAddonId = addon.id, sourceAddonName = addon.name)
+                                    } else {
+                                        stream
+                                    }
+                                }
+                                if (streams.isNotEmpty()) {
+                                    collected += streams
+                                    // Stop checking secondary declared type once this addon returned valid streams.
+                                    break
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                addonLastError = "${addon.name}: ${e.message ?: "خطأ في الاتصال"}"
+                            }
+                        }
+                        if (collected.isEmpty() && addonLastError != null) {
+                            errors[addon.id] = addonLastError
+                        }
+                        collected
                     }
                 }.awaitAll().flatten()
             }
 
-            val deduped = results.distinctBy { it.url }
-            if (deduped.isNotEmpty()) {
-                Result.success(deduped)
+            val ranked = rankVideoStreamCandidates(
+                candidates = results,
+                preferredSourceAddonId = channel.addonId,
+            )
+            if (ranked.isNotEmpty()) {
+                Result.success(ranked)
             } else if (errors.isNotEmpty()) {
                 val detail = errors.values.joinToString(" | ")
                 Result.failure(IllegalStateException("تعذر جلب رابط البث من الإضافات: $detail"))
+            } else if (testedCount.get() == 0 && skippedByPrefix.isNotEmpty()) {
+                val names = skippedByPrefix.values.joinToString("، ")
+                Result.failure(
+                    IllegalStateException("معرّف القناة غير متوافق مع بادئة المعرّفات (idPrefixes) في الإضافات: $names"),
+                )
             } else {
                 Result.failure(IllegalStateException("لم تُرجع الإضافات المتوافقة أي روابط بث متاحة لهذا المحتوى."))
             }
         }
+
+    internal fun rankVideoStreamCandidates(
+        candidates: List<StremioStreamItem>,
+        preferredSourceAddonId: String?,
+    ): List<StremioStreamItem> {
+        if (candidates.isEmpty()) return emptyList()
+        val deduped = linkedMapOf<String, StremioStreamItem>()
+        for (item in candidates) {
+            val cleanUrl = item.url.trim()
+            if (cleanUrl.isEmpty()) continue
+            val existing = deduped[cleanUrl]
+            if (existing == null) {
+                deduped[cleanUrl] = item
+            } else {
+                deduped[cleanUrl] = existing.copy(
+                    headers = existing.headers.ifEmpty { item.headers },
+                    mimeType = existing.mimeType ?: item.mimeType,
+                    filename = existing.filename ?: item.filename,
+                    description = existing.description.ifBlank { item.description },
+                    isLive = existing.isLive ?: item.isLive,
+                    isLikelyAudioOnly = existing.isLikelyAudioOnly && item.isLikelyAudioOnly,
+                )
+            }
+        }
+        return deduped.values.sortedWith(
+            compareBy<StremioStreamItem>(
+                // 1. Always prefer video-capable streams before likely audio-only streams.
+                { if (it.isLikelyAudioOnly) 1 else 0 },
+                // 2. Prefer streams from the addon that discovered the channel.
+                { if (preferredSourceAddonId != null && it.sourceAddonId == preferredSourceAddonId) 0 else 1 },
+                // 3. Prefer streams with explicit/recognized playable video container/protocol.
+                { streamFormatPriority(it) },
+            ),
+        )
+    }
+
+    private fun streamFormatPriority(item: StremioStreamItem): Int {
+        val path = item.url.substringBefore('?').substringBefore('#').lowercase()
+        val mime = item.mimeType?.lowercase().orEmpty()
+        return when {
+            mime == "application/x-mpegurl" || path.endsWith(".m3u8") -> 0
+            mime == "application/dash+xml" || path.endsWith(".mpd") -> 1
+            mime == "video/mp2t" || path.endsWith(".ts") || path.endsWith(".mpegts") -> 2
+            mime == "video/mp4" || path.endsWith(".mp4") -> 3
+            mime == "video/x-matroska" || path.endsWith(".mkv") -> 4
+            mime == "video/webm" || path.endsWith(".webm") -> 5
+            mime.startsWith("video/") -> 6
+            else -> 7
+        }
+    }
 
     private suspend fun syncContentAddons(
         contentAddons: List<StremioAddon>,
