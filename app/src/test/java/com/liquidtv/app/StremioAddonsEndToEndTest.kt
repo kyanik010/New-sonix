@@ -16,6 +16,8 @@ import com.liquidtv.app.domain.model.StremioAddon
 import com.liquidtv.app.domain.model.StremioCatalogDescriptor
 import com.liquidtv.app.domain.model.StremioResourceDescriptor
 import com.liquidtv.app.domain.model.SyncSection
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
@@ -778,7 +780,7 @@ class StremioAddonsEndToEndTest {
             allPagesBySkip[cursor] = """{"metas":[$metasJson]}"""
             cursor += size
         }
-        val requestedPaths = mutableListOf<String>()
+        val requestedPaths = CopyOnWriteArrayList<String>()
 
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
@@ -840,10 +842,12 @@ class StremioAddonsEndToEndTest {
     @Test
     fun `pagination stops safely when server ignores skip and repeats page 0 without duplicating items`() = runTest {
         val baseUrl = server.url("/").toString().trimEnd('/')
-        var calls = 0
+        val calls = AtomicInteger(0)
+        val requestedPaths = CopyOnWriteArrayList<String>()
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
-                calls++
+                calls.incrementAndGet()
+                requestedPaths += request.path.orEmpty()
                 return MockResponse().setResponseCode(200).setBody(
                     """
                     {
@@ -872,10 +876,18 @@ class StremioAddonsEndToEndTest {
             InMemoryAddonPreferencesRepository(DefaultAddonsRegistry.defaultAddons + repeatingAddon),
             newClient(),
         )
-        assertTrue(repo.refreshAll(force = true).isSuccess)
+        // Await the single initial auto-sync triggered by AddonContentRepository.init
+        repo.contentStatus.first { !it.isSyncing && it.lastSyncedAtMs != null }
         val channels = repo.liveChannels.first()
         assertEquals(2, channels.size)
-        assertEquals(2, calls) // page 0 + single repeated skip=2 page -> stopped immediately
+        assertEquals(2, calls.get()) // page 0 + single repeated skip=2 page -> stopped immediately
+        assertEquals(
+            listOf(
+                "/repeat/catalog/channel/all.json",
+                "/repeat/catalog/channel/all/skip=2.json",
+            ),
+            requestedPaths.toList(),
+        )
     }
 
     @Test
