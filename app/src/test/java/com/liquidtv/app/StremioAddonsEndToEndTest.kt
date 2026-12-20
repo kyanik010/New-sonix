@@ -46,6 +46,11 @@ class StremioAddonsEndToEndTest {
     private val server = MockWebServer()
     private val utilityDefaultsOnly = DefaultAddonsRegistry.defaultAddons
         .filterNot { it.id == DefaultAddonsRegistry.SONIX_ADDONS_ID }
+    // InMemoryAddonPreferencesRepository calls DefaultAddonsRegistry.ensureDefaults(),
+    // so keep SONIX ADDONS explicitly disabled to prevent MockWebServer tests from hitting the live server.
+    private val isolatedDefaults = DefaultAddonsRegistry.defaultAddons.map {
+        if (it.id == DefaultAddonsRegistry.SONIX_ADDONS_ID) it.copy(enabled = false) else it
+    }
 
     @Before
     fun setUp() {
@@ -335,7 +340,7 @@ class StremioAddonsEndToEndTest {
             catalogs = emptyList(),
         )
         val repo = AddonContentRepository(
-            InMemoryAddonPreferencesRepository(utilityDefaultsOnly + storedAddon),
+            InMemoryAddonPreferencesRepository(isolatedDefaults + storedAddon),
             newClient(),
         )
         val syncResult = repo.refreshAll(force = true)
@@ -390,7 +395,7 @@ class StremioAddonsEndToEndTest {
             ),
         )
         val repo = AddonContentRepository(
-            InMemoryAddonPreferencesRepository(utilityDefaultsOnly + searchAddon),
+            InMemoryAddonPreferencesRepository(isolatedDefaults + searchAddon),
             newClient(),
         )
         assertTrue(repo.refreshAll(force = true).isSuccess)
@@ -491,7 +496,7 @@ class StremioAddonsEndToEndTest {
 
         val repo = AddonContentRepository(
             InMemoryAddonPreferencesRepository(
-                utilityDefaultsOnly + listOf(catAddon, failingStreamAddon, healthyStreamAddon),
+                isolatedDefaults + listOf(catAddon, failingStreamAddon, healthyStreamAddon),
             ),
             newClient(),
         )
@@ -581,8 +586,11 @@ class StremioAddonsEndToEndTest {
             idPrefixes = listOf("tt"),
         )
 
+        val disabledSonix = DefaultAddonsRegistry.defaultAddons
+            .first { it.id == DefaultAddonsRegistry.SONIX_ADDONS_ID }
+            .copy(enabled = false)
         val repo = AddonContentRepository(
-            InMemoryAddonPreferencesRepository(listOf(cinemeta) + listOf(seriesCatAddon, epStreamAddon)),
+            InMemoryAddonPreferencesRepository(listOf(cinemeta, disabledSonix) + listOf(seriesCatAddon, epStreamAddon)),
             newClient(),
         )
         assertTrue(repo.refreshAll(force = true).isSuccess)
@@ -668,7 +676,7 @@ class StremioAddonsEndToEndTest {
         )
 
         val repo = AddonContentRepository(
-            InMemoryAddonPreferencesRepository(utilityDefaultsOnly + listOf(liveCat, liveStream)),
+            InMemoryAddonPreferencesRepository(isolatedDefaults + listOf(liveCat, liveStream)),
             newClient(),
         )
         assertTrue(repo.refreshAll(force = true).isSuccess)
@@ -714,7 +722,7 @@ class StremioAddonsEndToEndTest {
         )
 
         val repo = AddonContentRepository(
-            InMemoryAddonPreferencesRepository(utilityDefaultsOnly + listOf(brokenMovies, okTv)),
+            InMemoryAddonPreferencesRepository(isolatedDefaults + listOf(brokenMovies, okTv)),
             newClient(),
         )
         repo.refreshAll(force = true)
@@ -831,7 +839,7 @@ class StremioAddonsEndToEndTest {
             ),
         )
         val repo = AddonContentRepository(
-            InMemoryAddonPreferencesRepository(utilityDefaultsOnly + allTvAddon),
+            InMemoryAddonPreferencesRepository(isolatedDefaults + allTvAddon),
             newClient(),
         )
         val result = repo.refreshAll(force = true)
@@ -882,7 +890,7 @@ class StremioAddonsEndToEndTest {
             ),
         )
         val repo = AddonContentRepository(
-            InMemoryAddonPreferencesRepository(utilityDefaultsOnly + repeatingAddon),
+            InMemoryAddonPreferencesRepository(isolatedDefaults + repeatingAddon),
             newClient(),
         )
         // Await the single initial auto-sync triggered by AddonContentRepository.init
@@ -929,7 +937,7 @@ class StremioAddonsEndToEndTest {
             ),
         )
         val repo = AddonContentRepository(
-            InMemoryAddonPreferencesRepository(utilityDefaultsOnly + partialAddon),
+            InMemoryAddonPreferencesRepository(isolatedDefaults + partialAddon),
             newClient(),
         )
         val result = repo.refreshAll(force = true)
@@ -1012,7 +1020,7 @@ class StremioAddonsEndToEndTest {
             ),
         )
         val repo = AddonContentRepository(
-            InMemoryAddonPreferencesRepository(utilityDefaultsOnly + listOf(multiAddon1, multiAddon2)),
+            InMemoryAddonPreferencesRepository(isolatedDefaults + listOf(multiAddon1, multiAddon2)),
             newClient(),
         )
         assertTrue(repo.refreshAll(force = true).isSuccess)
@@ -1098,7 +1106,7 @@ class StremioAddonsEndToEndTest {
         )
         val client = newClient()
         val repo = AddonContentRepository(
-            InMemoryAddonPreferencesRepository(utilityDefaultsOnly + listOf(sonixVideoCatOnly, streamOnly)),
+            InMemoryAddonPreferencesRepository(isolatedDefaults + listOf(sonixVideoCatOnly, streamOnly)),
             client,
         )
         assertTrue(repo.refreshAll(force = true).isSuccess)
@@ -1115,7 +1123,7 @@ class StremioAddonsEndToEndTest {
         // Missing/failing stream MUST return failure (no fake stream URL)
         val failRepo = AddonContentRepository(
             InMemoryAddonPreferencesRepository(
-                utilityDefaultsOnly + StremioAddon(
+                isolatedDefaults + StremioAddon(
                     id = "com.test.failstream",
                     name = "Fail Stream",
                     url = "$baseUrl/failstream/manifest.json",
