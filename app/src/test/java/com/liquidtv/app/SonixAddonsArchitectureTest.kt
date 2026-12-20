@@ -146,4 +146,73 @@ class SonixAddonsArchitectureTest {
         assertEquals("org.stremio.vavoo.clean", DefaultAddonsRegistry.SONIX_ADDONS_ID)
         assertEquals("org.stremio.sonix.video", DefaultAddonsRegistry.SONIX_VIDEO_ADDON_ID)
     }
+
+    @Test
+    fun dedicatedVideoAddon_catalogOnlyAndStreamOnly_areClassifiedWithoutExternalAudio() {
+        val catalogOnly = StremioAddon(
+            id = DefaultAddonsRegistry.SONIX_VIDEO_ADDON_ID,
+            name = "SONIX VIDEO CAT",
+            url = "https://video-cat.example/manifest.json",
+            types = listOf("tv"),
+            resources = listOf("catalog"),
+            enabled = true,
+            source = AddonSource.CUSTOM,
+            catalogs = listOf(StremioCatalogDescriptor(type = "tv", id = "all_tv", name = "All TV")),
+        )
+        assertTrue(catalogOnly.isDedicatedVideoAddon())
+        assertTrue(catalogOnly.canProvideCatalogContent())
+        assertFalse(catalogOnly.canProvideStreams())
+        assertTrue(catalogOnly.isPlayableContentAddon())
+        assertTrue(catalogOnly.supportsLiveTvContent())
+        assertTrue(AddonRole.CHANNELS in catalogOnly.roles())
+        assertFalse(AddonRole.EXTERNAL_AUDIO in catalogOnly.roles())
+
+        val streamOnly = StremioAddon(
+            id = DefaultAddonsRegistry.SONIX_VIDEO_ADDON_ID,
+            name = "SONIX VIDEO STREAM",
+            url = "https://video-stream.example/manifest.json",
+            types = listOf("channel"),
+            resources = listOf("stream"),
+            enabled = true,
+            source = AddonSource.CUSTOM,
+        )
+        assertTrue(streamOnly.isDedicatedVideoAddon())
+        assertFalse(streamOnly.canProvideCatalogContent())
+        assertTrue(streamOnly.canProvideStreams())
+        assertTrue(streamOnly.isPlayableContentAddon())
+        assertTrue(streamOnly.supportsLiveTvContent())
+        assertTrue(AddonRole.CHANNELS in streamOnly.roles())
+        assertFalse(AddonRole.EXTERNAL_AUDIO in streamOnly.roles())
+    }
+
+    @Test
+    fun dedicatedVideoAddon_withDeclaredMoviesAndSeries_keepsContentRolesWithoutExternalAudio() {
+        val multiTypeVideo = StremioAddon(
+            id = DefaultAddonsRegistry.SONIX_VIDEO_ADDON_ID,
+            name = "SONIX VIDEO MULTI",
+            url = "https://video-multi.example/manifest.json",
+            types = listOf("tv", "channel", "movie", "series"),
+            resources = listOf("catalog", "meta"),
+            enabled = true,
+            source = AddonSource.CUSTOM,
+        )
+        val roles = multiTypeVideo.roles()
+        assertTrue(AddonRole.CHANNELS in roles)
+        assertTrue(AddonRole.MOVIES in roles)
+        assertTrue(AddonRole.SERIES in roles)
+        assertTrue(AddonRole.METADATA in roles)
+        assertFalse(AddonRole.EXTERNAL_AUDIO in roles)
+
+        val metaOnly = StremioAddon(
+            id = DefaultAddonsRegistry.SONIX_VIDEO_ADDON_ID,
+            name = "SONIX VIDEO META",
+            url = "https://video-meta.example/manifest.json",
+            types = listOf("tv"),
+            resources = listOf("meta"),
+            enabled = true,
+            source = AddonSource.CUSTOM,
+        )
+        assertEquals(setOf(AddonRole.METADATA), metaOnly.roles())
+        assertFalse(metaOnly.isPlayableContentAddon())
+    }
 }

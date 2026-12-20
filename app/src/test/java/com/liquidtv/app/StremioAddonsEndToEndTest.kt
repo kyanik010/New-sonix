@@ -311,6 +311,8 @@ class StremioAddonsEndToEndTest {
                         MockResponse().setResponseCode(200).setBody("""{"metas":[$page1Metas]}""")
                     "/paged/catalog/movie/by_genre/genre=Action&skip=20.json" ->
                         MockResponse().setResponseCode(200).setBody("""{"metas":[$page2Metas]}""")
+                    "/paged/catalog/movie/by_genre/genre=Action&skip=25.json" ->
+                        MockResponse().setResponseCode(200).setBody("""{"metas":[]}""")
                     else -> MockResponse().setResponseCode(404)
                 }
             }
@@ -754,5 +756,365 @@ class StremioAddonsEndToEndTest {
         )
         val res = repo.resolvePlayableStreams(movie)
         assertTrue(res.isFailure)
+    }
+
+    // ------------------------------------------------------------------
+    // H. All Video Channels Discovery, Uncapped Skip Pagination, Merge & Audio Isolation
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `live tv pagination fetches more than 3 variable-size pages including non-beIN tv and channel entries`() = runTest {
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val pageSizes = listOf(12, 10, 7, 15, 4) // 5 pages, total = 48 unique channels (> 3 pages & < 20 per page)
+        val categories = listOf("News", "Documentary", "Kids", "Entertainment", "Cinema")
+        val allPagesBySkip = linkedMapOf<Int, String>()
+        var cursor = 0
+        for ((pageIdx, size) in pageSizes.withIndex()) {
+            val metasJson = (1..size).joinToString(",") { offset ->
+                val globalIdx = cursor + offset
+                val cat = categories[pageIdx % categories.size]
+                """{"id":"ch_$globalIdx","type":"tv","name":"$cat Channel $globalIdx","genres":["$cat"]}"""
+            }
+            allPagesBySkip[cursor] = """{"metas":[$metasJson]}"""
+            cursor += size
+        }
+        val requestedPaths = mutableListOf<String>()
+
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                requestedPaths += path
+                return when (path) {
+                    "/alltv/catalog/tv/live_all.json" ->
+                        MockResponse().setResponseCode(200).setBody(allPagesBySkip[0]!!)
+                    "/alltv/catalog/tv/live_all/skip=12.json" ->
+                        MockResponse().setResponseCode(200).setBody(allPagesBySkip[12]!!)
+                    "/alltv/catalog/tv/live_all/skip=22.json" ->
+                        MockResponse().setResponseCode(200).setBody(allPagesBySkip[22]!!)
+                    "/alltv/catalog/tv/live_all/skip=29.json" ->
+                        MockResponse().setResponseCode(200).setBody(allPagesBySkip[29]!!)
+                    "/alltv/catalog/tv/live_all/skip=44.json" ->
+                        MockResponse().setResponseCode(200).setBody(allPagesBySkip[44]!!)
+                    "/alltv/catalog/tv/live_all/skip=48.json" ->
+                        MockResponse().setResponseCode(200).setBody("""{"metas":[]}""")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val allTvAddon = StremioAddon(
+            id = "com.test.alltv",
+            name = "All TV Channels",
+            url = "$baseUrl/alltv/manifest.json",
+            types = listOf("tv"),
+            resources = listOf("catalog"),
+            enabled = true,
+            source = AddonSource.CUSTOM,
+            catalogs = listOf(
+                StremioCatalogDescriptor(
+                    type = "tv",
+                    id = "live_all",
+                    name = "All Live",
+                    extraNames = listOf("skip"),
+                ),
+            ),
+        )
+        val repo = AddonContentRepository(
+            InMemoryAddonPreferencesRepository(DefaultAddonsRegistry.defaultAddons + allTvAddon),
+            newClient(),
+        )
+        val result = repo.refreshAll(force = true)
+        assertTrue(result.isSuccess)
+        val channels = repo.liveChannels.first()
+        assertEquals(48, channels.size)
+        assertTrue(channels.none { it.name.contains("beIN", ignoreCase = true) })
+        assertTrue(channels.any { it.groupTitle == "News" })
+        assertTrue(channels.any { it.groupTitle == "Documentary" })
+        assertTrue(channels.any { it.groupTitle == "Kids" })
+        assertTrue(channels.any { it.groupTitle == "Cinema" })
+        assertEquals(listOf(0, 1, 2, 47), listOf(channels[0].sourceOrder, channels[1].sourceOrder, channels[2].sourceOrder, channels[47].sourceOrder))
+        assertTrue(requestedPaths.contains("/alltv/catalog/tv/live_all/skip=48.json"))
+        assertTrue(repo.contentStatus.value.addonErrors.isEmpty())
+    }
+
+    @Test
+    fun `pagination stops safely when server ignores skip and repeats page 0 without duplicating items`() = runTest {
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        var calls = 0
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                calls++
+                return MockResponse().setResponseCode(200).setBody(
+                    """
+                    {
+                      "metas": [
+                        {"id":"rep_1","type":"channel","name":"News One"},
+                        {"id":"rep_2","type":"channel","name":"Kids One"}
+                      ]
+                    }
+                    """.trimIndent(),
+                )
+            }
+        }
+        val repeatingAddon = StremioAddon(
+            id = "com.test.repeat",
+            name = "Repeating Addon",
+            url = "$baseUrl/repeat/manifest.json",
+            types = listOf("channel"),
+            resources = listOf("catalog"),
+            enabled = true,
+            source = AddonSource.CUSTOM,
+            catalogs = listOf(
+                StremioCatalogDescriptor(type = "channel", id = "all", name = "All", extraNames = listOf("skip")),
+            ),
+        )
+        val repo = AddonContentRepository(
+            InMemoryAddonPreferencesRepository(DefaultAddonsRegistry.defaultAddons + repeatingAddon),
+            newClient(),
+        )
+        assertTrue(repo.refreshAll(force = true).isSuccess)
+        val channels = repo.liveChannels.first()
+        assertEquals(2, channels.size)
+        assertEquals(2, calls) // page 0 + single repeated skip=2 page -> stopped immediately
+    }
+
+    @Test
+    fun `pagination preserves collected channels when later skip page fails with HTTP 500`() = runTest {
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                return when (request.path) {
+                    "/partial/catalog/tv/live.json" -> MockResponse().setResponseCode(200).setBody(
+                        """{"metas":[{"id":"p1","type":"tv","name":"News A"},{"id":"p2","type":"tv","name":"News B"}]}""",
+                    )
+                    "/partial/catalog/tv/live/skip=2.json" -> MockResponse().setResponseCode(200).setBody(
+                        """{"metas":[{"id":"p3","type":"tv","name":"Doc C"},{"id":"p4","type":"tv","name":"Kids D"}]}""",
+                    )
+                    "/partial/catalog/tv/live/skip=4.json" -> MockResponse().setResponseCode(500).setBody("server error")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+        val partialAddon = StremioAddon(
+            id = "com.test.partial",
+            name = "Partial TV",
+            url = "$baseUrl/partial/manifest.json",
+            types = listOf("tv"),
+            resources = listOf("catalog"),
+            enabled = true,
+            source = AddonSource.CUSTOM,
+            catalogs = listOf(
+                StremioCatalogDescriptor(type = "tv", id = "live", name = "Live", extraNames = listOf("skip")),
+            ),
+        )
+        val repo = AddonContentRepository(
+            InMemoryAddonPreferencesRepository(DefaultAddonsRegistry.defaultAddons + partialAddon),
+            newClient(),
+        )
+        val result = repo.refreshAll(force = true)
+        assertTrue(result.isSuccess)
+        val channels = repo.liveChannels.first()
+        assertEquals(listOf("p1", "p2", "p3", "p4"), channels.map { it.addonItemId })
+        assertNotNull(repo.contentStatus.value.addonErrors["com.test.partial"])
+        assertNull(repo.contentStatus.value.sectionErrors[SyncSection.LIVE])
+    }
+
+    @Test
+    fun `multi-catalog merge deduplicates same canonical id while enriching missing fields and preserves same-name different-id channels`() = runTest {
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                return when (request.path) {
+                    "/multi/catalog/tv/cat_one.json" -> MockResponse().setResponseCode(200).setBody(
+                        """
+                        {
+                          "metas": [
+                            {"id":"shared_1","type":"tv","name":"News HD"},
+                            {"id":"distinct_2","type":"tv","name":"News HD","logo":"https://cdn.example/news2.png"}
+                          ]
+                        }
+                        """.trimIndent(),
+                    )
+                    "/multi/catalog/tv/cat_two.json" -> MockResponse().setResponseCode(200).setBody(
+                        """
+                        {
+                          "metas": [
+                            {
+                              "id":"shared_1",
+                              "type":"tv",
+                              "name":"News HD",
+                              "logo":"https://cdn.example/news1.png",
+                              "description":"24/7 World News",
+                              "imdb_id":"tt9999999"
+                            },
+                            {"id":"doc_3","type":"tv","name":"Nature Earth","genres":["Documentary"]}
+                          ]
+                        }
+                        """.trimIndent(),
+                    )
+                    "/multi2/catalog/channel/kids.json" -> MockResponse().setResponseCode(200).setBody(
+                        """
+                        {
+                          "metas": [
+                            {"id":"kids_1","type":"channel","name":"Cartoon Fun","genres":["Kids"]}
+                          ]
+                        }
+                        """.trimIndent(),
+                    )
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+        val multiAddon1 = StremioAddon(
+            id = "com.test.multi1",
+            name = "Multi TV 1",
+            url = "$baseUrl/multi/manifest.json",
+            types = listOf("tv"),
+            resources = listOf("catalog"),
+            enabled = true,
+            source = AddonSource.CUSTOM,
+            catalogs = listOf(
+                StremioCatalogDescriptor(type = "tv", id = "cat_one", name = "First"),
+                StremioCatalogDescriptor(type = "tv", id = "cat_two", name = "Second"),
+            ),
+        )
+        val multiAddon2 = StremioAddon(
+            id = "com.test.multi2",
+            name = "Multi Channel 2",
+            url = "$baseUrl/multi2/manifest.json",
+            types = listOf("channel"),
+            resources = listOf("catalog"),
+            enabled = true,
+            source = AddonSource.CUSTOM,
+            catalogs = listOf(
+                StremioCatalogDescriptor(type = "channel", id = "kids", name = "Kids"),
+            ),
+        )
+        val repo = AddonContentRepository(
+            InMemoryAddonPreferencesRepository(DefaultAddonsRegistry.defaultAddons + listOf(multiAddon1, multiAddon2)),
+            newClient(),
+        )
+        assertTrue(repo.refreshAll(force = true).isSuccess)
+        val channels = repo.liveChannels.first()
+        assertEquals(4, channels.size)
+
+        val shared = channels.first { it.addonItemId == "shared_1" }
+        assertEquals("https://cdn.example/news1.png", shared.logoUrl)
+        assertEquals("24/7 World News", shared.plot)
+        assertEquals("tt9999999", shared.imdbId)
+        assertEquals("com.test.multi1", shared.addonId)
+        assertEquals("tv", shared.addonItemType)
+
+        val sameNameDistinctId = channels.first { it.addonItemId == "distinct_2" }
+        assertEquals("News HD", sameNameDistinctId.name)
+        assertEquals("https://cdn.example/news2.png", sameNameDistinctId.logoUrl)
+
+        val kids = channels.first { it.addonItemId == "kids_1" }
+        assertEquals("com.test.multi2", kids.addonId)
+        assertEquals("channel", kids.addonItemType)
+    }
+
+    @Test
+    fun `sonix video catalogOnly discovers non-beIN channels resolves via streamOnly without clean filter and keeps fetchAddonStreams isolated`() = runTest {
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                return when (request.path) {
+                    "/sonixvideo/catalog/tv/all.json" -> MockResponse().setResponseCode(200).setBody(
+                        """
+                        {
+                          "metas": [
+                            {"id":"sv_doc_1","type":"tv","name":"Science TV HD","genres":["Documentary"]}
+                          ]
+                        }
+                        """.trimIndent(),
+                    )
+                    "/vstream/stream/tv/sv_doc_1.json" -> MockResponse().setResponseCode(200).setBody(
+                        """
+                        {
+                          "streams": [
+                            {"name":"Standard","title":"Direct Feed","url":"https://video.example/science/index.m3u8"},
+                            {"name":"V2","title":"Backup (V2)","url":"https://video.example/v2/science.m3u8"}
+                          ]
+                        }
+                        """.trimIndent(),
+                    )
+                    "/failstream/stream/tv/missing_ch.json" -> MockResponse().setResponseCode(500).setBody("down")
+                    "/audioaddon/stream/tv/au_1.json" -> MockResponse().setResponseCode(200).setBody(
+                        """
+                        {
+                          "streams": [
+                            {"name":"Clean","title":"Clean Audio","url":"https://audio.example/clean/index.m3u8"},
+                            {"name":"V2","title":"Blocked (V2)","url":"https://audio.example/v2/blocked.m3u8"},
+                            {"name":"Direct","title":"Direct Audio","url":"https://audio.example/direct/index.m3u8"}
+                          ]
+                        }
+                        """.trimIndent(),
+                    )
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val sonixVideoCatOnly = StremioAddon(
+            id = DefaultAddonsRegistry.SONIX_VIDEO_ADDON_ID,
+            name = "SONIX VIDEO",
+            url = "$baseUrl/sonixvideo/manifest.json",
+            types = listOf("tv"),
+            resources = listOf("catalog"),
+            enabled = true,
+            source = AddonSource.CUSTOM,
+            catalogs = listOf(StremioCatalogDescriptor(type = "tv", id = "all", name = "All Channels")),
+        )
+        val streamOnly = StremioAddon(
+            id = "com.test.vstream",
+            name = "Video Stream Provider",
+            url = "$baseUrl/vstream/manifest.json",
+            types = listOf("tv"),
+            resources = listOf("stream"),
+            enabled = true,
+            source = AddonSource.CUSTOM,
+        )
+        val client = newClient()
+        val repo = AddonContentRepository(
+            InMemoryAddonPreferencesRepository(DefaultAddonsRegistry.defaultAddons + listOf(sonixVideoCatOnly, streamOnly)),
+            client,
+        )
+        assertTrue(repo.refreshAll(force = true).isSuccess)
+        val ch = repo.liveChannels.first().single()
+        assertEquals(DefaultAddonsRegistry.SONIX_VIDEO_ADDON_ID, ch.addonId)
+        assertEquals("Science TV HD", ch.name)
+
+        // Video stream resolution MUST NOT apply CLEAN/NO_FREEZE policy
+        val videoStreams = repo.resolvePlayableStreams(ch).getOrThrow()
+        assertEquals(2, videoStreams.size)
+        assertTrue(videoStreams.any { it.url == "https://video.example/science/index.m3u8" })
+        assertTrue(videoStreams.any { it.url == "https://video.example/v2/science.m3u8" })
+
+        // Missing/failing stream MUST return failure (no fake stream URL)
+        val failRepo = AddonContentRepository(
+            InMemoryAddonPreferencesRepository(
+                DefaultAddonsRegistry.defaultAddons + StremioAddon(
+                    id = "com.test.failstream",
+                    name = "Fail Stream",
+                    url = "$baseUrl/failstream/manifest.json",
+                    types = listOf("tv"),
+                    resources = listOf("stream"),
+                    enabled = true,
+                    source = AddonSource.CUSTOM,
+                ),
+            ),
+            client,
+        )
+        val missingChannel = ch.copy(addonItemId = "missing_ch", externalId = "missing_ch")
+        assertTrue(failRepo.resolvePlayableStreams(missingChannel).isFailure)
+
+        // Audio Addons fetchAddonStreams() MUST remain strictly filtered by AddonAudioSourcePolicy
+        val audioAddon = DefaultAddonsRegistry.defaultAddons
+            .first { it.id == DefaultAddonsRegistry.SONIX_ADDONS_ID }
+            .copy(url = "$baseUrl/audioaddon/manifest.json")
+        val audioStreams = client.fetchAddonStreams(audioAddon, "tv", "au_1")
+        assertEquals(1, audioStreams.size)
+        assertEquals("https://audio.example/clean/index.m3u8", audioStreams.single().url)
     }
 }

@@ -787,18 +787,28 @@ class AddonContentRepository @Inject constructor(
             }
 
             try {
-                val metas = fetchCatalogWithPagination(
+                val pageResult = fetchCatalogWithPagination(
                     addon = addon,
                     catalog = catalog,
                     baseParams = requiredExtraParams,
                 )
                 anyCatalogSucceeded = true
+                if (pageResult.partialError != null) {
+                    lastError = pageResult.partialError
+                    errors.putIfAbsent(addon.id, pageResult.partialError)
+                }
                 val defaultGroup = catalog.name.ifBlank { addon.name }
-                metas.forEachIndexed { idx, meta ->
+                val baseOrder = when (mappedSection) {
+                    SyncSection.LIVE -> live.size
+                    SyncSection.MOVIE -> movies.size
+                    SyncSection.SERIES -> series.size
+                }
+                pageResult.items.forEachIndexed { idx, meta ->
+                    val order = baseOrder + idx
                     when (mappedSection) {
-                        SyncSection.LIVE -> live += meta.toChannel(addon, MediaType.LIVE, catalog.type, defaultGroup, idx)
-                        SyncSection.MOVIE -> movies += meta.toChannel(addon, MediaType.MOVIE, catalog.type, defaultGroup, idx)
-                        SyncSection.SERIES -> series += meta.toSeriesItem(addon, defaultGroup, idx)
+                        SyncSection.LIVE -> live += meta.toChannel(addon, MediaType.LIVE, catalog.type, defaultGroup, order)
+                        SyncSection.MOVIE -> movies += meta.toChannel(addon, MediaType.MOVIE, catalog.type, defaultGroup, order)
+                        SyncSection.SERIES -> series += meta.toSeriesItem(addon, defaultGroup, order)
                     }
                 }
             } catch (e: CancellationException) {
@@ -824,28 +834,41 @@ class AddonContentRepository @Inject constructor(
         addon: StremioAddon,
         catalog: com.liquidtv.app.domain.model.StremioCatalogDescriptor,
         baseParams: Map<String, String>,
-    ): List<StremioCatalogMeta> {
+    ): PaginatedCatalogResult {
         val collected = mutableListOf<StremioCatalogMeta>()
         val seenIds = HashSet<String>()
+        val seenSkips = HashSet<Int>()
+        val seenPageFingerprints = HashSet<String>()
         val supportsSkip = catalog.supportsSkip()
-        var firstPageSize = 0
         var skip = 0
+        var page = 0
+        var partialError: String? = null
 
-        for (page in 0 until MAX_CATALOG_PAGES) {
+        while (page < MAX_CATALOG_SAFETY_PAGES) {
+            if (!seenSkips.add(skip)) break
             val params = if (page == 0) {
                 baseParams
             } else {
                 baseParams + ("skip" to skip.toString())
             }
             val extraQuery = StremioAddonClient.formatCatalogExtraQuery(params)
-            val batch = stremioAddonClient.fetchAddonCatalog(
-                addon = addon,
-                catalogId = catalog.id,
-                type = catalog.type,
-                extraQuery = extraQuery,
-            )
+            val batch = try {
+                stremioAddonClient.fetchAddonCatalog(
+                    addon = addon,
+                    catalogId = catalog.id,
+                    type = catalog.type,
+                    extraQuery = extraQuery,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (page == 0) throw e
+                partialError = "${addon.name} (${catalog.id}, skip=$skip): ${e.message ?: "تعذر قراءة الصفحة التالية"}"
+                break
+            }
             if (batch.isEmpty()) break
-            if (page == 0) firstPageSize = batch.size
+            val pageFingerprint = batch.joinToString("|") { "${it.type}:${it.id}" }
+            if (!seenPageFingerprints.add(pageFingerprint)) break
             var addedCount = 0
             for (meta in batch) {
                 if (seenIds.add("${meta.type}:${meta.id}")) {
@@ -853,12 +876,16 @@ class AddonContentRepository @Inject constructor(
                     addedCount++
                 }
             }
-            if (!supportsSkip || addedCount == 0 || batch.size < MIN_PAGE_SIZE_FOR_PAGINATION || batch.size < firstPageSize) {
-                break
-            }
-            skip += batch.size
+            if (!supportsSkip || addedCount == 0) break
+            val nextSkip = skip + batch.size
+            if (nextSkip <= skip) break
+            skip = nextSkip
+            page++
         }
-        return collected
+        if (supportsSkip && page >= MAX_CATALOG_SAFETY_PAGES && partialError == null) {
+            partialError = "${addon.name} (${catalog.id}): تم الوصول للحد التقني الأقصى للصفحات ($MAX_CATALOG_SAFETY_PAGES)"
+        }
+        return PaginatedCatalogResult(items = collected, partialError = partialError)
     }
 
     private suspend fun queryRemoteChannelSearchCatalogs(query: String): List<Channel> {
@@ -1102,14 +1129,59 @@ class AddonContentRepository @Inject constructor(
     }
 
     private fun deduplicateChannels(items: List<Channel>): List<Channel> {
-        val seen = HashSet<String>(items.size)
-        return items.filter { seen.add(it.id) }
+        val merged = LinkedHashMap<String, Channel>(items.size)
+        for (item in items) {
+            val existing = merged[item.id]
+            merged[item.id] = if (existing == null) {
+                item
+            } else {
+                existing.copy(
+                    logoUrl = preferNonBlank(existing.logoUrl, item.logoUrl),
+                    groupTitle = preferNonBlank(existing.groupTitle, item.groupTitle),
+                    categoryId = preferNonBlank(existing.categoryId, item.categoryId),
+                    plot = preferNonBlank(existing.plot, item.plot),
+                    rating = preferNonBlank(existing.rating, item.rating),
+                    releaseYear = preferNonBlank(existing.releaseYear, item.releaseYear),
+                    imdbId = preferNonBlank(existing.imdbId, item.imdbId),
+                    addonId = preferNonBlank(existing.addonId, item.addonId),
+                    addonItemId = preferNonBlank(existing.addonItemId, item.addonItemId),
+                    addonItemType = preferNonBlank(existing.addonItemType, item.addonItemType),
+                    isFavorite = existing.isFavorite || item.isFavorite,
+                    lastWatchedAt = existing.lastWatchedAt ?: item.lastWatchedAt,
+                    resumePositionMs = maxOf(existing.resumePositionMs, item.resumePositionMs),
+                )
+            }
+        }
+        return merged.values.toList()
     }
 
     private fun deduplicateSeries(items: List<SeriesItem>): List<SeriesItem> {
-        val seen = HashSet<String>(items.size)
-        return items.filter { seen.add(it.id) }
+        val merged = LinkedHashMap<String, SeriesItem>(items.size)
+        for (item in items) {
+            val existing = merged[item.id]
+            merged[item.id] = if (existing == null) {
+                item
+            } else {
+                existing.copy(
+                    coverUrl = preferNonBlank(existing.coverUrl, item.coverUrl),
+                    categoryId = preferNonBlank(existing.categoryId, item.categoryId),
+                    categoryName = preferNonBlank(existing.categoryName, item.categoryName),
+                    plot = preferNonBlank(existing.plot, item.plot),
+                    genre = preferNonBlank(existing.genre, item.genre),
+                    releaseDate = preferNonBlank(existing.releaseDate, item.releaseDate),
+                    rating = preferNonBlank(existing.rating, item.rating),
+                    addonId = preferNonBlank(existing.addonId, item.addonId),
+                    imdbId = preferNonBlank(existing.imdbId, item.imdbId),
+                    isFavorite = existing.isFavorite || item.isFavorite,
+                    lastWatchedAt = existing.lastWatchedAt ?: item.lastWatchedAt,
+                )
+            }
+        }
+        return merged.values.toList()
     }
+
+    private fun preferNonBlank(primary: String?, fallback: String?): String? =
+        primary?.takeIf { it.isNotBlank() } ?: fallback?.takeIf { it.isNotBlank() }
 
     private fun com.liquidtv.app.data.remote.StremioDetailedMeta.mergeWithFallback(
         plotFallback: String?,
@@ -1121,6 +1193,11 @@ class AddonContentRepository @Inject constructor(
         videos = this.videos.ifEmpty { fallbackVideos },
     )
 
+    private data class PaginatedCatalogResult(
+        val items: List<StremioCatalogMeta>,
+        val partialError: String? = null,
+    )
+
     private data class AddonCatalogBundle(
         val live: List<Channel> = emptyList(),
         val movies: List<Channel> = emptyList(),
@@ -1130,8 +1207,8 @@ class AddonContentRepository @Inject constructor(
     companion object {
         const val ADDON_SOURCE_SUBSCRIPTION_ID = "sonix_addons_source"
         const val ADDON_STREAM_SCHEME = "addon-stream://"
-        private const val MAX_CATALOG_PAGES = 3
-        private const val MIN_PAGE_SIZE_FOR_PAGINATION = 20
+        // Technical circuit breaker only (not a small content cap); normal pagination stops on empty/duplicate/no-progress pages.
+        private const val MAX_CATALOG_SAFETY_PAGES = 200
         private val IMDB_REGEX = Regex("^tt\\d+$")
 
         fun selectEnabledContentAddons(addons: List<StremioAddon>): List<StremioAddon> =

@@ -37,6 +37,7 @@ jobs:
         run: |
           ./gradlew testDebugUnitTest \
             --tests "com.liquidtv.app.SonixAddonsArchitectureTest" \
+            --tests "com.liquidtv.app.StremioAddonsEndToEndTest" \
             --tests "com.liquidtv.app.AddonsSystemTest" \
             --tests "com.liquidtv.app.AddonAudioSourcePolicyAndFilteringTest" \
             --tests "com.liquidtv.app.AudioAddonsAuthAndHlsIntegrationTest" \

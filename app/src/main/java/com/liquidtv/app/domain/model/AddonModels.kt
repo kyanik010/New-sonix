@@ -206,10 +206,19 @@ data class StremioAddon(
         }
 
         if (isDedicatedVideoAddon()) {
-            if (supportsResource("catalog") && supportsResource("stream")) {
-                add(AddonRole.CHANNELS)
+            if (supportsResource("catalog") || supportsResource("stream")) {
+                if (declaresContentType("tv", "channel")) {
+                    add(AddonRole.CHANNELS)
+                }
+                if (declaresContentType("movie")) {
+                    add(AddonRole.MOVIES)
+                }
+                if (declaresContentType("series")) {
+                    add(AddonRole.SERIES)
+                }
             }
             if (supportsResource("meta")) add(AddonRole.METADATA)
+            if (isEmpty()) add(AddonRole.UTILITY)
             return@buildSet
         }
 
