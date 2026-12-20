@@ -1300,15 +1300,17 @@ class PlayerViewModel @Inject constructor(
         retryJob?.cancel()
         retryJob = viewModelScope.launch {
             try {
-                resolveAndAppendFallbackCandidates(
-                    channel = activeChannel,
-                    classification = PlaybackFailureClassification(
-                        category = PlaybackFailureCategory.VIDEO_TRACK_MISSING_OR_UNSELECTED,
-                        isPermanent = false,
-                        canRetrySameUrl = false,
-                        shouldTryAlternateCandidate = true,
-                    ),
-                )
+                if (!(isAddonVideoChannel && !videoSummary.hasVideoTrackGroups)) {
+                    resolveAndAppendFallbackCandidates(
+                        channel = activeChannel,
+                        classification = PlaybackFailureClassification(
+                            category = PlaybackFailureCategory.VIDEO_TRACK_MISSING_OR_UNSELECTED,
+                            isPermanent = false,
+                            canRetrySameUrl = false,
+                            shouldTryAlternateCandidate = true,
+                        ),
+                    )
+                }
                 val nextIdx = if (isAddonVideoChannel) {
                     findNextUntriedCandidateIndex(
                         afterIndex = activeCandidateIndex,
@@ -1441,9 +1443,9 @@ class PlayerViewModel @Inject constructor(
                 PlaybackFailureCategory.HTTP_4XX_FORMAT_OR_HEADERS,
                 PlaybackFailureCategory.INVALID_MANIFEST_OR_CONTAINER,
                 PlaybackFailureCategory.VIDEO_TRACK_MISSING_OR_UNSELECTED,
-                PlaybackFailureCategory.HTTP_5XX_SERVER,
             )
-        if (isFormatOrTrackIssue && allowSameHost && failedCand != null) {
+        val isConfirmedAudioOnly = failedCand?.isLikelyAudioOnly == true || activeCandidateIndex in audioOnlyCandidateIndices
+        if (isFormatOrTrackIssue && allowSameHost && failedCand != null && !isConfirmedAudioOnly) {
             val detectedMime = PlayerMediaHelper.detectMimeType(
                 failedCand.url,
                 failedCand.explicitExtension,
@@ -1465,7 +1467,7 @@ class PlayerViewModel @Inject constructor(
                 PlaybackFailureCategory.INVALID_MANIFEST_OR_CONTAINER,
                 PlaybackFailureCategory.HTTP_4XX_FORMAT_OR_HEADERS,
             )
-            if (isExtensionlessUrl && isParsingOrFormatError && !failedCand.isLikelyAudioOnly) {
+            if (isExtensionlessUrl && isParsingOrFormatError) {
                 addUnique(
                     failedCand.copy(
                         explicitExtension = null,
