@@ -642,7 +642,7 @@ class StremioAddonsEndToEndTest {
                         """
                         {
                           "streams": [
-                            {"name":"LIVE","url":"https://live.example/news.m3u8"}
+                            {"name":"LIVE (NoFreeze)","url":"https://live.example/news.m3u8"}
                           ]
                         }
                         """.trimIndent(),

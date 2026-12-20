@@ -1084,9 +1084,10 @@ class PlayerViewModel @Inject constructor(
                 sourceAddonId = it.sourceAddonId,
             )
         }
-        val noFreezeStreams = rawStreams.filter { item ->
-            !item.isLikelyAudioOnly &&
-                VideoHttpHeaderPolicy.isNoFreezeVideoStream(
+        val requireNoFreeze = channel.mediaType == MediaType.LIVE
+        val candidateStreams = rawStreams.filter { item ->
+            if (item.isLikelyAudioOnly) return@filter false
+            if (VideoHttpHeaderPolicy.isAudioAddonStream(
                     url = item.url,
                     name = item.name,
                     title = item.title,
@@ -1094,21 +1095,39 @@ class PlayerViewModel @Inject constructor(
                     mimeType = item.mimeType,
                     sourceAddonId = item.sourceAddonId,
                 )
+            ) {
+                return@filter false
+            }
+            if (!requireNoFreeze) return@filter true
+            VideoHttpHeaderPolicy.isNoFreezeVideoStream(
+                url = item.url,
+                name = item.name,
+                title = item.title,
+                description = item.description,
+                mimeType = item.mimeType,
+                sourceAddonId = item.sourceAddonId,
+            )
         }
-        val primary = noFreezeStreams.firstOrNull()
+        val primary = candidateStreams.firstOrNull()
         if (primary == null) {
             val diagMsg = when {
                 rawStreams.isEmpty() ->
                     "لم تُرجع الإضافات المتوافقة أي روابط بث متاحة لهذه القناة."
                 audioOnlyCount == rawStreams.size ->
-                    "الإضافات المتوافقة أرجعت مصادر صوتية فقط ولا يوجد مصدر فيديو بصيغة NoFreeze لهذه القناة."
-                else ->
+                    if (requireNoFreeze) {
+                        "الإضافات المتوافقة أرجعت مصادر صوتية فقط ولا يوجد مصدر فيديو بصيغة NoFreeze لهذه القناة."
+                    } else {
+                        "الإضافات المتوافقة أرجعت مصادر صوتية فقط ولا يوجد رابط فيديو متاح لهذا المحتوى."
+                    }
+                requireNoFreeze ->
                     "لا يوجد مصدر فيديو بصيغة NoFreeze متاح لهذه القناة. تم استبعاد الصيغ غير المطلوبة (Clean/V2/Play3/Backup)."
+                else ->
+                    "لا توجد روابط فيديو متاحة لهذا المحتوى حالياً."
             }
             runCatching {
                 Log.w(
                     TAG,
-                    "Addon video resolution rejected (no NoFreeze): channel=\"${channel.name}\" " +
+                    "Addon video resolution rejected (requireNoFreeze=$requireNoFreeze): channel=\"${channel.name}\" " +
                         "type=${channel.addonItemType ?: channel.mediaType.name} " +
                         "returned=${rawStreams.size} audioOnly=$audioOnlyCount selected=NONE isNoFreeze=false",
                 )
@@ -1131,14 +1150,22 @@ class PlayerViewModel @Inject constructor(
             .filter { it.isNotEmpty() }
             .distinct()
             .joinToString(" | ")
-            .ifBlank { "NoFreeze" }
+            .ifBlank { if (requireNoFreeze) "NoFreeze" else "AddonStream" }
+        val primaryIsNoFreeze = !requireNoFreeze || VideoHttpHeaderPolicy.isNoFreezeVideoStream(
+            url = primary.url,
+            name = primary.name,
+            title = primary.title,
+            description = primary.description,
+            mimeType = primary.mimeType,
+            sourceAddonId = primary.sourceAddonId,
+        )
         val primaryCandidate = PlaybackCandidate(
             url = primary.url.trim(),
             explicitExtension = null,
             forceAutoSniff = false,
             headers = resolvedHeaders,
             kind = CandidateKind.PRIMARY_STORED,
-            addedReason = "addon_nofreeze_primary",
+            addedReason = if (requireNoFreeze) "addon_nofreeze_primary" else "addon_stream_primary",
             explicitMimeType = primary.mimeType,
             isLive = primary.isLive ?: (channel.mediaType == MediaType.LIVE),
             sourceAddonId = primary.sourceAddonId,
@@ -1146,21 +1173,21 @@ class PlayerViewModel @Inject constructor(
             isAddonAlternate = false,
             isLikelyAudioOnly = false,
             sourceLabel = primaryLabel,
-            isNoFreeze = true,
+            isNoFreeze = primaryIsNoFreeze,
         )
-        val extra = noFreezeStreams.drop(1).take(MAX_PLAYBACK_CANDIDATES - 1).mapIndexed { idx, s ->
+        val extra = candidateStreams.drop(1).take(MAX_PLAYBACK_CANDIDATES - 1).mapIndexed { idx, s ->
             val altLabel = listOf(s.name.trim(), s.title.trim())
                 .filter { it.isNotEmpty() }
                 .distinct()
                 .joinToString(" | ")
-                .ifBlank { "NoFreeze #${idx + 2}" }
+                .ifBlank { if (requireNoFreeze) "NoFreeze #${idx + 2}" else "Stream #${idx + 2}" }
             PlaybackCandidate(
                 url = s.url.trim(),
                 explicitExtension = null,
                 forceAutoSniff = false,
                 headers = VideoHttpHeaderPolicy.normalizeHeaders(s.headers),
                 kind = CandidateKind.DIRECT_SOURCE,
-                addedReason = "addon_nofreeze_alt_${idx + 1}",
+                addedReason = if (requireNoFreeze) "addon_nofreeze_alt_${idx + 1}" else "addon_stream_alt_${idx + 1}",
                 explicitMimeType = s.mimeType,
                 isLive = s.isLive ?: (channel.mediaType == MediaType.LIVE),
                 sourceAddonId = s.sourceAddonId,
@@ -1168,7 +1195,14 @@ class PlayerViewModel @Inject constructor(
                 isAddonAlternate = true,
                 isLikelyAudioOnly = false,
                 sourceLabel = altLabel,
-                isNoFreeze = true,
+                isNoFreeze = !requireNoFreeze || VideoHttpHeaderPolicy.isNoFreezeVideoStream(
+                    url = s.url,
+                    name = s.name,
+                    title = s.title,
+                    description = s.description,
+                    mimeType = s.mimeType,
+                    sourceAddonId = s.sourceAddonId,
+                ),
             )
         }
         runCatching {
@@ -1176,8 +1210,8 @@ class PlayerViewModel @Inject constructor(
                 TAG,
                 "Addon video selected: addon=\"${primary.sourceAddonName ?: primary.sourceAddonId.orEmpty()}\" " +
                     "channel=\"${channel.name}\" type=${channel.addonItemType ?: channel.mediaType.name} " +
-                    "returned=${rawStreams.size} noFreeze=${noFreezeStreams.size} " +
-                    "selected=\"$primaryLabel\" isNoFreeze=true " +
+                    "returned=${rawStreams.size} accepted=${candidateStreams.size} requireNoFreeze=$requireNoFreeze " +
+                    "selected=\"$primaryLabel\" isNoFreeze=$primaryIsNoFreeze " +
                     "linkType=${VideoHttpHeaderPolicy.classifyVideoLinkType(primary.url)} " +
                     "requiredHeaders=[${resolvedHeaders.keys.sorted().joinToString(",")}]",
             )

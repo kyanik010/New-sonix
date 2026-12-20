@@ -587,9 +587,11 @@ class AddonContentRepository @Inject constructor(
                 }.awaitAll().flatten()
             }
 
+            val requireNoFreeze = channel.mediaType == MediaType.LIVE
             val ranked = rankVideoStreamCandidates(
                 candidates = results,
                 preferredSourceAddonId = channel.addonId,
+                requireNoFreeze = requireNoFreeze,
             )
 
             val audioOnlyItems = results.filter {
@@ -602,13 +604,17 @@ class AddonContentRepository @Inject constructor(
                     sourceAddonId = it.sourceAddonId,
                 )
             }
-            val excludedItems = results.filter { item ->
-                item !in audioOnlyItems && VideoHttpHeaderPolicy.isExcludedVideoFormat(
-                    url = item.url,
-                    name = item.name,
-                    title = item.title,
-                    description = item.description,
-                )
+            val excludedItems = if (requireNoFreeze) {
+                results.filter { item ->
+                    item !in audioOnlyItems && VideoHttpHeaderPolicy.isExcludedVideoFormat(
+                        url = item.url,
+                        name = item.name,
+                        title = item.title,
+                        description = item.description,
+                    )
+                }
+            } else {
+                emptyList()
             }
             val videoClassifiedNames = results
                 .filter { it !in audioOnlyItems }
@@ -623,9 +629,18 @@ class AddonContentRepository @Inject constructor(
                 videoClassifiedNames = videoClassifiedNames,
                 excludedVideoNames = excludedItems.map { formatStreamLabel(it) }.distinct(),
                 audioOnlyCount = audioOnlyItems.size,
-                noFreezeCount = ranked.size,
+                noFreezeCount = if (requireNoFreeze) ranked.size else ranked.count {
+                    VideoHttpHeaderPolicy.isNoFreezeVideoStream(it.url, it.name, it.title, it.description, it.mimeType, it.sourceAddonId)
+                },
                 selectedSourceName = selectedPrimary?.let { formatStreamLabel(it) },
-                isNoFreezeSelected = selectedPrimary != null,
+                isNoFreezeSelected = selectedPrimary != null && VideoHttpHeaderPolicy.isNoFreezeVideoStream(
+                    selectedPrimary.url,
+                    selectedPrimary.name,
+                    selectedPrimary.title,
+                    selectedPrimary.description,
+                    selectedPrimary.mimeType,
+                    selectedPrimary.sourceAddonId,
+                ),
                 linkType = selectedPrimary?.let { VideoHttpHeaderPolicy.classifyVideoLinkType(it.url) },
                 requiredHeaderNames = selectedPrimary?.headers?.keys?.sorted().orEmpty(),
             )
@@ -644,6 +659,10 @@ class AddonContentRepository @Inject constructor(
                 )
             } else if (results.isEmpty()) {
                 Result.failure(IllegalStateException("لم تُرجع الإضافات المتوافقة أي روابط بث متاحة لهذا المحتوى."))
+            } else if (!requireNoFreeze) {
+                Result.failure(
+                    IllegalStateException("الإضافات المتوافقة أرجعت مصادر صوتية فقط ولا يوجد رابط فيديو متاح لهذا المحتوى."),
+                )
             } else if (audioOnlyItems.size == results.size) {
                 Result.failure(
                     IllegalStateException("الإضافات المتوافقة أرجعت مصادر صوتية فقط ولا يوجد مصدر فيديو بصيغة NoFreeze لهذه القناة."),
@@ -662,6 +681,7 @@ class AddonContentRepository @Inject constructor(
     internal fun rankVideoStreamCandidates(
         candidates: List<StremioStreamItem>,
         preferredSourceAddonId: String?,
+        requireNoFreeze: Boolean = true,
     ): List<StremioStreamItem> {
         if (candidates.isEmpty()) return emptyList()
         val deduped = linkedMapOf<String, StremioStreamItem>()
@@ -686,8 +706,8 @@ class AddonContentRepository @Inject constructor(
         }
         return deduped.values
             .filter { item ->
-                !item.isLikelyAudioOnly &&
-                    VideoHttpHeaderPolicy.isNoFreezeVideoStream(
+                if (item.isLikelyAudioOnly) return@filter false
+                if (VideoHttpHeaderPolicy.isAudioAddonStream(
                         url = item.url,
                         name = item.name,
                         title = item.title,
@@ -695,6 +715,18 @@ class AddonContentRepository @Inject constructor(
                         mimeType = item.mimeType,
                         sourceAddonId = item.sourceAddonId,
                     )
+                ) {
+                    return@filter false
+                }
+                if (!requireNoFreeze) return@filter true
+                VideoHttpHeaderPolicy.isNoFreezeVideoStream(
+                    url = item.url,
+                    name = item.name,
+                    title = item.title,
+                    description = item.description,
+                    mimeType = item.mimeType,
+                    sourceAddonId = item.sourceAddonId,
+                )
             }
             .sortedWith(
                 compareBy<StremioStreamItem>(
