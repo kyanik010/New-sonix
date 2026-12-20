@@ -1062,7 +1062,7 @@ class StremioAddonsEndToEndTest {
                         """
                         {
                           "streams": [
-                            {"name":"Standard","title":"Direct Feed","url":"https://video.example/science/index.m3u8"},
+                            {"name":"Standard (NoFreeze)","title":"Direct NoFreeze Feed","url":"https://video.example/science/nofreeze.m3u8"},
                             {"name":"V2","title":"Backup (V2)","url":"https://video.example/v2/science.m3u8"}
                           ]
                         }
@@ -1114,11 +1114,11 @@ class StremioAddonsEndToEndTest {
         assertEquals(DefaultAddonsRegistry.SONIX_VIDEO_ADDON_ID, ch.addonId)
         assertEquals("Science TV HD", ch.name)
 
-        // Video stream resolution MUST NOT apply CLEAN/NO_FREEZE policy
+        // Video stream resolution MUST strictly select NoFreeze only and exclude V2/Backup
         val videoStreams = repo.resolvePlayableStreams(ch).getOrThrow()
-        assertEquals(2, videoStreams.size)
-        assertTrue(videoStreams.any { it.url == "https://video.example/science/index.m3u8" })
-        assertTrue(videoStreams.any { it.url == "https://video.example/v2/science.m3u8" })
+        assertEquals(1, videoStreams.size)
+        assertEquals("https://video.example/science/nofreeze.m3u8", videoStreams.single().url)
+        assertFalse(videoStreams.any { it.url == "https://video.example/v2/science.m3u8" })
 
         // Missing/failing stream MUST return failure (no fake stream URL)
         val failRepo = AddonContentRepository(
@@ -1268,11 +1268,11 @@ class StremioAddonsEndToEndTest {
         assertTrue(status.catalogFetchSucceeded)
         assertTrue(status.addonErrors.isEmpty())
 
-        // Video resolution MUST return all playable streams without Clean/NoFreeze filtering
+        // Video resolution MUST reject audio-only + excluded Backup (V2) streams with explicit NoFreeze diagnostic error
         val skyNews = channels.first { it.name == "SKY NEWS ARABIC HD" }
-        val videoStreams = repo.resolvePlayableStreams(skyNews).getOrThrow()
-        assertEquals(2, videoStreams.size)
-        assertTrue(videoStreams.any { it.url == "https://live.example/v2/backup.m3u8" })
+        val videoResult = repo.resolvePlayableStreams(skyNews)
+        assertTrue(videoResult.isFailure)
+        assertTrue(videoResult.exceptionOrNull()?.message.orEmpty().contains("NoFreeze"))
 
         // Audio Addons fetchAddonStreams() MUST keep strict Clean/NoFreeze filtering
         val audioStreams = client.fetchAddonStreams(parsed, "tv", "vavoo_SKY NEWS ARABIC HD|group:ar")

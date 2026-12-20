@@ -529,7 +529,11 @@ class StremioAddonClient @Inject constructor(
     ): List<StremioStreamItem> = withContext(Dispatchers.IO) {
         val base = addon.baseUrl()
         val encodedType = encodePathParam(type)
-        val encodedItemId = encodePathParam(itemId)
+        val encodedItemId = if (applyAudioSourcePolicy) {
+            encodePathParam(itemId)
+        } else {
+            encodeVideoStreamItemId(itemId)
+        }
         val url = "$base/stream/$encodedType/$encodedItemId.json"
         val payload = fetchText(url, callTimeoutMs = ADDON_STREAM_TIMEOUT_MS)
         val root = parseJsonObject(payload, "استجابة روابط بث غير صالحة من ${addon.name} ($type/$itemId)")
@@ -581,12 +585,13 @@ class StremioAddonClient @Inject constructor(
                     null
                 }
                 val likelyAudioOnly = if (!applyAudioSourcePolicy) {
-                    com.liquidtv.app.player.VideoHttpHeaderPolicy.isLikelyAudioOnlyStream(
+                    com.liquidtv.app.player.VideoHttpHeaderPolicy.isAudioAddonStream(
                         url = streamUrl,
                         name = name,
                         title = title,
                         description = description,
                         mimeType = normalizedMime,
+                        sourceAddonId = addon.id,
                     )
                 } else {
                     false
@@ -1125,8 +1130,31 @@ class StremioAddonClient @Inject constructor(
             return a.intersect(b).size
         }
 
+        private val PERCENT_ENCODED_SEQ = Regex("%[0-9A-Fa-f]{2}")
+
         fun encodePathParam(value: String): String =
             URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+
+        /**
+         * Encodes a video stream `itemId` path segment without double-encoding existing `%XX`
+         * sequences returned by catalogs (e.g. `vavoo_BEIN%20SPORTS%204|group:ar`).
+         */
+        fun encodeVideoStreamItemId(value: String): String {
+            if (value.isEmpty()) return value
+            val out = StringBuilder(value.length + 8)
+            var cursor = 0
+            for (match in PERCENT_ENCODED_SEQ.findAll(value)) {
+                if (match.range.first > cursor) {
+                    out.append(encodePathParam(value.substring(cursor, match.range.first)))
+                }
+                out.append(match.value)
+                cursor = match.range.last + 1
+            }
+            if (cursor < value.length) {
+                out.append(encodePathParam(value.substring(cursor)))
+            }
+            return out.toString()
+        }
 
         private fun sha256Short(value: String): String {
             val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))

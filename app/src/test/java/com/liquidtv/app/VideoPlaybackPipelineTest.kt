@@ -526,18 +526,32 @@ class VideoPlaybackPipelineTest {
         val ranked = repo.rankVideoStreamCandidates(
             candidates = listOf(
                 StremioStreamItem(
-                    name = "Audio",
+                    name = "SONIX Audio",
+                    title = "SONIX | NoFreeze Audio",
                     url = "https://a.example/live/audio/nofreeze/manifest.m3u8",
                     isLikelyAudioOnly = true,
                     sourceAddonId = "src-addon",
                 ),
                 StremioStreamItem(
                     name = "Backup MP4",
+                    title = "Vavoo — BEIN SPORTS 4 HD (BACKUP) (V2)",
                     url = "https://b.example/live/1.mp4",
                     sourceAddonId = "other-addon",
                 ),
                 StremioStreamItem(
-                    name = "Primary HLS",
+                    name = "Clean Variant",
+                    title = "Vavoo — BEIN SPORTS 4 HD (BACKUP) (Clean)",
+                    url = "https://b.example/live/clean.m3u8",
+                    sourceAddonId = "other-addon",
+                ),
+                StremioStreamItem(
+                    name = "Play3 Variant",
+                    title = "Vavoo — BEIN SPORTS 4 HD (BACKUP) (Play3)",
+                    url = "https://b.example/live2/play3/1.m3u8",
+                    sourceAddonId = "other-addon",
+                ),
+                StremioStreamItem(
+                    name = "Primary HLS (NoFreeze)",
                     url = "https://b.example/live/1.m3u8",
                     headers = mapOf("User-Agent" to "UA1"),
                     sourceAddonId = "other-addon",
@@ -551,21 +565,19 @@ class VideoPlaybackPipelineTest {
                     sourceAddonId = "other-addon",
                 ),
                 StremioStreamItem(
-                    name = "Source TS",
+                    name = "Source TS (NoFreeze)",
                     url = "https://a.example/live/1.ts",
                     sourceAddonId = "src-addon",
                 ),
             ),
             preferredSourceAddonId = "src-addon",
         )
-        assertEquals(4, ranked.size)
+        assertEquals(2, ranked.size)
         assertEquals("https://a.example/live/1.ts", ranked[0].url)
         assertEquals("https://b.example/live/1.m3u8", ranked[1].url)
         assertEquals("application/x-mpegURL", ranked[1].mimeType)
         assertEquals("Rich desc", ranked[1].description)
         assertEquals("UA1", ranked[1].headers["User-Agent"])
-        assertEquals("https://b.example/live/1.mp4", ranked[2].url)
-        assertEquals("https://a.example/live/audio/nofreeze/manifest.m3u8", ranked[3].url)
     }
 
     @Test
@@ -577,7 +589,7 @@ class VideoPlaybackPipelineTest {
                     MockResponse().setResponseCode(200).setBody("""{"streams":[]}""")
                 request.path?.startsWith("/addon2/stream/channel/") == true ->
                     MockResponse().setResponseCode(200).setBody(
-                        """{"streams":[{"name":"Alt Channel HLS","url":"$baseUrl/live/alt.m3u8"}]}""",
+                        """{"streams":[{"name":"Alt Channel (NoFreeze)","url":"$baseUrl/live/alt-nofreeze.m3u8"}]}""",
                     )
                 else -> MockResponse().setResponseCode(200).setBody("""{"metas":[]}""")
             }
@@ -606,7 +618,7 @@ class VideoPlaybackPipelineTest {
         assertTrue(result.isSuccess)
         val streams = result.getOrThrow()
         assertEquals(1, streams.size)
-        assertEquals("$baseUrl/live/alt.m3u8", streams[0].url)
+        assertEquals("$baseUrl/live/alt-nofreeze.m3u8", streams[0].url)
         assertEquals(addon2.id, streams[0].sourceAddonId)
     }
 
@@ -696,14 +708,15 @@ class VideoPlaybackPipelineTest {
                 Result.success(
                     listOf(
                         StremioStreamItem(
-                            name = "Audio Only",
+                            name = "SONIX Audio",
+                            title = "SONIX | NoFreeze Audio",
                             url = "https://a.example/live/audio/nofreeze/manifest.m3u8",
                             sourceAddonId = "com.test.a",
                             isLikelyAudioOnly = true,
                         ),
                         StremioStreamItem(
-                            name = "Video Mirror",
-                            url = "https://b.example/live/video.m3u8",
+                            name = "Video Mirror (NoFreeze)",
+                            url = "https://b.example/live/video-nofreeze.m3u8",
                             sourceAddonId = "com.test.b",
                             isLikelyAudioOnly = false,
                         ),
@@ -716,13 +729,10 @@ class VideoPlaybackPipelineTest {
             vm.attachPlayerForTesting(harness.proxy)
             vm.loadItem(ch.id, MediaType.LIVE)
             delay(40)
+            // Strict NoFreeze-only video policy skips audio-only completely and submits NoFreeze video directly.
             assertEquals(1, harness.submittedItems.size)
-
-            harness.emitReady(buildTracks(hasVideo = false), emitFirstFrame = false)
-            delay(60)
-
-            assertEquals(2, harness.submittedItems.size)
-            assertEquals("https://b.example/live/video.m3u8", harness.submittedItems[1].localConfiguration?.uri.toString())
+            assertEquals("https://b.example/live/video-nofreeze.m3u8", harness.submittedItems[0].localConfiguration?.uri.toString())
+            assertEquals(true, vm.currentPlaybackMetrics.value?.isNoFreezeSelected)
 
             harness.emitReady(buildTracks(hasVideo = true, videoSelected = true), emitFirstFrame = true)
             assertFalse(vm.state.value.isError)
@@ -743,7 +753,8 @@ class VideoPlaybackPipelineTest {
                 Result.success(
                     listOf(
                         StremioStreamItem(
-                            name = "Audio Only",
+                            name = "SONIX Audio",
+                            title = "SONIX | NoFreeze Audio",
                             url = "https://a.example/live/audio/nofreeze/manifest.m3u8",
                             sourceAddonId = "com.test.a",
                             isLikelyAudioOnly = true,
@@ -757,13 +768,10 @@ class VideoPlaybackPipelineTest {
             vm.attachPlayerForTesting(harness.proxy)
             vm.loadItem(ch.id, MediaType.LIVE)
             delay(40)
-            harness.emitReady(buildTracks(hasVideo = false), emitFirstFrame = false)
-            delay(60)
-
+            assertEquals(0, harness.submittedItems.size)
             assertTrue(vm.state.value.isError)
             assertFalse(vm.state.value.isBuffering)
-            assertEquals(VideoPlaybackState.NO_VIDEO_TRACKS, vm.state.value.videoPlaybackState)
-            assertTrue(vm.state.value.errorMessage.orEmpty().contains("صوتاً فقط"))
+            assertTrue(vm.state.value.errorMessage.orEmpty().contains("NoFreeze"))
         } finally {
             store.clear()
         }
@@ -782,19 +790,19 @@ class VideoPlaybackPipelineTest {
                 Result.success(
                     listOf(
                         StremioStreamItem(
-                            name = "Blocked 1",
+                            name = "Blocked 1 (NoFreeze)",
                             url = "https://rejected.example.com/live/1.m3u8",
                             headers = mapOf("User-Agent" to "UA-A"),
                             sourceAddonId = "com.test.a",
                         ),
                         StremioStreamItem(
-                            name = "Same Host Mirror",
+                            name = "Same Host Mirror (NoFreeze)",
                             url = "https://rejected.example.com/live/2.m3u8",
                             headers = mapOf("User-Agent" to "UA-B"),
                             sourceAddonId = "com.test.b",
                         ),
                         StremioStreamItem(
-                            name = "Working Other Host",
+                            name = "Working Other Host (NoFreeze)",
                             url = "https://working.other.net/live/1.m3u8",
                             headers = mapOf("User-Agent" to "UA-C"),
                             sourceAddonId = "com.test.c",
@@ -835,14 +843,15 @@ class VideoPlaybackPipelineTest {
                 Result.success(
                     listOf(
                         StremioStreamItem(
-                            name = "Audio Only",
+                            name = "SONIX Audio",
+                            title = "SONIX | NoFreeze Audio",
                             url = "https://a.example/live/audio/nofreeze/manifest.m3u8",
                             sourceAddonId = "com.test.a",
                             isLikelyAudioOnly = true,
                         ),
                         StremioStreamItem(
-                            name = "Broken Video",
-                            url = "https://b.example/live/video.m3u8",
+                            name = "Broken Video (NoFreeze)",
+                            url = "https://b.example/live/video-nofreeze.m3u8",
                             sourceAddonId = "com.test.b",
                         ),
                     ),
@@ -854,14 +863,13 @@ class VideoPlaybackPipelineTest {
             vm.attachPlayerForTesting(harness.proxy)
             vm.loadItem(ch.id, MediaType.LIVE)
             delay(40)
-            harness.emitReady(buildTracks(hasVideo = false), emitFirstFrame = false)
-            delay(60)
-            assertEquals(2, harness.submittedItems.size)
+            assertEquals(1, harness.submittedItems.size)
+            assertEquals("https://b.example/live/video-nofreeze.m3u8", harness.submittedItems[0].localConfiguration?.uri.toString())
 
-            harness.listener?.onPlayerError(makeHttpError(502, "https://b.example/live/video.m3u8"))
+            harness.listener?.onPlayerError(makeHttpError(502, "https://b.example/live/video-nofreeze.m3u8"))
             delay(60)
 
-            assertEquals(2, harness.submittedItems.size)
+            assertEquals(1, harness.submittedItems.size)
             assertTrue(vm.state.value.isError)
             assertEquals(PlaybackFailureCategory.HTTP_5XX_SERVER, vm.currentPlaybackMetrics.value?.failureCategory)
         } finally {
@@ -879,7 +887,7 @@ class VideoPlaybackPipelineTest {
                 Result.success(
                     listOf(
                         StremioStreamItem(
-                            name = "Opaque Live",
+                            name = "Opaque Live (NoFreeze)",
                             url = "https://stream.example.com/play/channel123",
                             sourceAddonId = "com.test.a",
                         ),
@@ -909,6 +917,289 @@ class VideoPlaybackPipelineTest {
             assertEquals(MimeTypes.APPLICATION_MPD, harness.submittedItems[2].localConfiguration?.mimeType)
         } finally {
             store.clear()
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 5. Strict NoFreeze-Only Video Policy & Audio Addons Protection
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `NoFreeze classifier excludes Clean V2 Play3 Backup and all Audio Addon streams`() {
+        // Excluded video formats listed by user
+        assertFalse(VideoHttpHeaderPolicy.isNoFreezeVideoStream("https://cdn.example/live/1.m3u8", "Vavoo — BEIN SPORTS 4 HD (BACKUP) (Clean)"))
+        assertFalse(VideoHttpHeaderPolicy.isNoFreezeVideoStream("https://cdn.example/live/1.m3u8", "Vavoo — BEIN SPORTS 4 HD (BACKUP) (V2)"))
+        assertFalse(VideoHttpHeaderPolicy.isNoFreezeVideoStream("https://cdn.example/live/1.m3u8", "Vavoo — BEIN SPORTS 4 HD (BACKUP) (Play3)"))
+        assertFalse(VideoHttpHeaderPolicy.isNoFreezeVideoStream("https://cdn.example/live/1.m3u8", "Vavoo — BEIN SPORTS 4 HD (BACKUP)"))
+        assertFalse(VideoHttpHeaderPolicy.isNoFreezeVideoStream("https://cdn.example/live/v2/1.m3u8", "NoFreeze"))
+        assertFalse(VideoHttpHeaderPolicy.isNoFreezeVideoStream("https://cdn.example/live2/play3/1.m3u8", "NoFreeze"))
+        assertFalse(VideoHttpHeaderPolicy.isNoFreezeVideoStream("https://cdn.example/live/clean/1.m3u8", "NoFreeze"))
+        assertFalse(VideoHttpHeaderPolicy.isNoFreezeVideoStream("https://cdn.example/live/backup/1.m3u8", "NoFreeze"))
+        assertFalse(VideoHttpHeaderPolicy.isNoFreezeVideoStream("https://cdn.example/live/1.m3u8", "BEIN SPORTS 4 HD (NoFreeze) (Backup)"))
+        assertFalse(VideoHttpHeaderPolicy.isNoFreezeVideoStream("https://cdn.example/live/1.m3u8", "BEIN SPORTS 4 HD (NoFreeze) (Clean)"))
+
+        // Audio Addon streams MUST NEVER be classified as video NoFreeze
+        assertFalse(VideoHttpHeaderPolicy.isNoFreezeVideoStream("https://addon.example/live/audio/nofreeze/manifest.m3u8", "SONIX Audio", "SONIX | NoFreeze Audio"))
+        assertFalse(VideoHttpHeaderPolicy.isNoFreezeVideoStream("https://addon.example/live/audio/clean/manifest.m3u8", "SONIX Audio", "SONIX | Vavoo Clean Audio"))
+        assertFalse(VideoHttpHeaderPolicy.isNoFreezeVideoStream("https://addon.example/stream.m3u8", "SONIX Audio", "BEIN SPORTS 4 HD (NoFreeze)"))
+        assertTrue(VideoHttpHeaderPolicy.isAudioAddonStream("https://addon.example/live/audio/nofreeze/manifest.m3u8", "SONIX Audio", "SONIX | NoFreeze Audio"))
+        assertTrue(VideoHttpHeaderPolicy.isAudioAddonStream("https://addon.example/live/audio/clean/manifest.m3u8", "SONIX Audio", "SONIX | Vavoo Clean Audio"))
+
+        // Genuine NoFreeze video streams MUST be accepted (including catalog channel containing (BACKUP) before (NoFreeze))
+        assertTrue(VideoHttpHeaderPolicy.isNoFreezeVideoStream("https://cdn.example/live/nofreeze/manifest.m3u8", "Vavoo — BEIN SPORTS 4 HD (NoFreeze)"))
+        assertTrue(VideoHttpHeaderPolicy.isNoFreezeVideoStream("https://cdn.example/live/stream.m3u8", "Vavoo — BEIN SPORTS 4 HD (BACKUP) (NoFreeze)"))
+        assertTrue(VideoHttpHeaderPolicy.isNoFreezeVideoStream("https://cdn.example/live/nofreeze/manifest.m3u8", "SKY NEWS ARABIA HD"))
+    }
+
+    @Test
+    fun `resolvePlayableStreams returns clear diagnostic error when only excluded or audio-only streams exist`() = runBlocking {
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when {
+                request.path?.contains("only_excluded") == true -> MockResponse().setResponseCode(200).setBody(
+                    """
+                    {"streams":[
+                      {"name":"Vavoo — BEIN SPORTS 4 HD (BACKUP) (Clean)","url":"$baseUrl/clean.m3u8"},
+                      {"name":"Vavoo — BEIN SPORTS 4 HD (BACKUP) (V2)","url":"$baseUrl/v2.m3u8"},
+                      {"name":"Vavoo — BEIN SPORTS 4 HD (BACKUP) (Play3)","url":"$baseUrl/play3.m3u8"}
+                    ]}
+                    """.trimIndent(),
+                )
+                request.path?.contains("only_audio") == true -> MockResponse().setResponseCode(200).setBody(
+                    """
+                    {"streams":[
+                      {"name":"SONIX Audio","title":"SONIX | NoFreeze Audio","url":"$baseUrl/live/audio/nofreeze/manifest.m3u8"},
+                      {"name":"SONIX Audio","title":"SONIX | Vavoo Clean Audio","url":"$baseUrl/live/audio/clean/manifest.m3u8"}
+                    ]}
+                    """.trimIndent(),
+                )
+                else -> MockResponse().setResponseCode(200).setBody("""{"streams":[]}""")
+            }
+        }
+        val addon = StremioAddon(
+            id = "com.test.vavoo",
+            name = "Test Vavoo Video",
+            url = "$baseUrl/manifest.json",
+            types = listOf("tv"),
+            resources = listOf("stream"),
+            source = AddonSource.CUSTOM,
+        )
+        val repo = createContentRepo(listOf(addon))
+
+        val excludedRes = repo.resolvePlayableStreams(
+            placeholderAddonChannel(addonId = addon.id, itemId = "only_excluded", itemType = "tv"),
+        )
+        assertTrue(excludedRes.isFailure)
+        assertTrue(excludedRes.exceptionOrNull()?.message.orEmpty().contains("NoFreeze"))
+        assertFalse(repo.lastVideoResolutionDiagnostic?.isNoFreezeSelected ?: true)
+
+        val audioOnlyRes = repo.resolvePlayableStreams(
+            placeholderAddonChannel(addonId = addon.id, itemId = "only_audio", itemType = "tv"),
+        )
+        assertTrue(audioOnlyRes.isFailure)
+        assertTrue(audioOnlyRes.exceptionOrNull()?.message.orEmpty().contains("صوتية فقط"))
+        assertTrue(audioOnlyRes.exceptionOrNull()?.message.orEmpty().contains("NoFreeze"))
+
+        val emptyRes = repo.resolvePlayableStreams(
+            placeholderAddonChannel(addonId = addon.id, itemId = "empty_ch", itemType = "tv"),
+        )
+        assertTrue(emptyRes.isFailure)
+        assertTrue(emptyRes.exceptionOrNull()?.message.orEmpty().contains("أي روابط"))
+    }
+
+    @Test
+    fun `NoFreeze URL and proxyHeaders reach ExoPlayer while excluded formats never run as fallback`() = runBlocking {
+        val ch = placeholderAddonChannel(id = "addon-nf-only", addonId = "com.test.vavoo")
+        val repo = object : AddonTestChannelRepository() {
+            override fun getAllChannels(): Flow<List<Channel>> = flowOf(listOf(ch))
+            override suspend fun getChannelById(id: String): Channel? = if (id == ch.id) ch else null
+            override suspend fun resolveAddonStreams(channel: Channel): Result<List<StremioStreamItem>> =
+                Result.success(
+                    listOf(
+                        StremioStreamItem(
+                            name = "Vavoo — BEIN SPORTS 4 HD (BACKUP) (Clean)",
+                            url = "https://cdn.example.com/clean.m3u8",
+                            sourceAddonId = "com.test.vavoo",
+                        ),
+                        StremioStreamItem(
+                            name = "Vavoo — BEIN SPORTS 4 HD (BACKUP) (V2)",
+                            url = "https://cdn.example.com/v2.m3u8",
+                            sourceAddonId = "com.test.vavoo",
+                        ),
+                        StremioStreamItem(
+                            name = "Vavoo — BEIN SPORTS 4 HD (BACKUP) (Play3)",
+                            url = "https://cdn.example.com/play3.m3u8",
+                            sourceAddonId = "com.test.vavoo",
+                        ),
+                        StremioStreamItem(
+                            name = "Vavoo — BEIN SPORTS 4 HD (NoFreeze)",
+                            url = "https://cdn.example.com/nofreeze/manifest.m3u8",
+                            headers = mapOf(
+                                "User-Agent" to "Mozilla/5.0 Chrome/116",
+                                "Referer" to "https://vavoo.to/",
+                                "Origin" to "https://vavoo.to",
+                            ),
+                            sourceAddonId = "com.test.vavoo",
+                            sourceAddonName = "Test Vavoo",
+                        ),
+                    ),
+                )
+        }
+        val harness = HarnessPlayer()
+        val (store, vm) = createViewModel(repo, maxRetries = 0)
+        try {
+            vm.attachPlayerForTesting(harness.proxy)
+            vm.loadItem(ch.id, MediaType.LIVE)
+            delay(40)
+            assertEquals(1, harness.submittedItems.size)
+            val submitted = harness.submittedItems[0]
+            assertEquals("https://cdn.example.com/nofreeze/manifest.m3u8", submitted.localConfiguration?.uri.toString())
+            val sentHeaders = PlayerMediaHelper.extractHeaders(submitted)
+            assertEquals("Mozilla/5.0 Chrome/116", sentHeaders["User-Agent"])
+            assertEquals("https://vavoo.to/", sentHeaders["Referer"])
+            assertEquals("https://vavoo.to", sentHeaders["Origin"])
+
+            // When NoFreeze fails with 403, Clean/V2/Play3 MUST NEVER be attempted as fallbacks
+            harness.listener?.onPlayerError(makeHttpError(403, "https://cdn.example.com/nofreeze/manifest.m3u8"))
+            delay(60)
+            assertEquals(1, harness.submittedItems.size)
+            assertTrue(vm.state.value.isError)
+            assertTrue(vm.state.value.errorMessage.orEmpty().contains("NoFreeze"))
+            assertTrue(vm.state.value.errorMessage.orEmpty().contains("403"))
+        } finally {
+            store.clear()
+        }
+    }
+
+    @Test
+    fun `retry re-resolves fresh NoFreeze URL instead of sending stale URL or addon placeholder`() = runBlocking {
+        var callCount = 0
+        val ch = placeholderAddonChannel(id = "addon-retry-fresh", addonId = "com.test.vavoo", itemId = "vavoo_ch_9")
+        val repo = object : AddonTestChannelRepository() {
+            override fun getAllChannels(): Flow<List<Channel>> = flowOf(listOf(ch))
+            override suspend fun getChannelById(id: String): Channel? = if (id == ch.id) ch else null
+            override suspend fun resolveAddonStreams(channel: Channel): Result<List<StremioStreamItem>> {
+                callCount++
+                return Result.success(
+                    listOf(
+                        StremioStreamItem(
+                            name = "Vavoo — Channel (NoFreeze)",
+                            url = "https://cdn.example.com/nofreeze/rev$callCount/manifest.m3u8",
+                            headers = mapOf("Referer" to "https://vavoo.to/"),
+                            sourceAddonId = "com.test.vavoo",
+                        ),
+                    ),
+                )
+            }
+        }
+        val harness = HarnessPlayer()
+        val (store, vm) = createViewModel(repo, maxRetries = 0)
+        try {
+            vm.attachPlayerForTesting(harness.proxy)
+            vm.loadItem(ch.id, MediaType.LIVE)
+            delay(40)
+            assertEquals(1, callCount)
+            assertEquals("https://cdn.example.com/nofreeze/rev1/manifest.m3u8", harness.submittedItems[0].localConfiguration?.uri.toString())
+
+            harness.listener?.onPlayerError(makeHttpError(403, "https://cdn.example.com/nofreeze/rev1/manifest.m3u8"))
+            delay(60)
+            assertTrue(vm.state.value.isError)
+
+            vm.retry()
+            delay(60)
+            assertEquals(2, callCount)
+            assertEquals("https://cdn.example.com/nofreeze/rev2/manifest.m3u8", harness.submittedItems[1].localConfiguration?.uri.toString())
+        } finally {
+            store.clear()
+        }
+    }
+
+    @Test
+    fun `encodeVideoStreamItemId avoids double encoding percent-20 while encoding pipe and colon`() {
+        assertEquals(
+            "vavoo_BEIN%20SPORTS%204%7Cgroup%3Aar",
+            StremioAddonClient.encodeVideoStreamItemId("vavoo_BEIN%20SPORTS%204|group:ar"),
+        )
+        assertEquals(
+            "vavoo_SKY%20NEWS%20ARABIC%20HD%7Cgroup%3Aar",
+            StremioAddonClient.encodeVideoStreamItemId("vavoo_SKY NEWS ARABIC HD|group:ar"),
+        )
+        assertEquals("ch_42", StremioAddonClient.encodeVideoStreamItemId("ch_42"))
+    }
+
+    @Test
+    fun `VideoSafeRedirectInterceptor records intermediate hops preserves non-sensitive headers and strips secrets cross-origin`() {
+        val hop2Server = MockWebServer()
+        val hop1Server = MockWebServer()
+        hop1Server.start()
+        hop2Server.start()
+        try {
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(302)
+                    .setHeader("Location", hop1Server.url("/redir/mid.m3u8").toString()),
+            )
+            hop1Server.enqueue(
+                MockResponse()
+                    .setResponseCode(302)
+                    .setHeader("Location", hop2Server.url("/live/final.m3u8").toString()),
+            )
+            hop2Server.enqueue(
+                MockResponse()
+                    .setResponseCode(206)
+                    .setHeader("Content-Type", "application/vnd.apple.mpegurl")
+                    .setHeader("Accept-Ranges", "bytes")
+                    .setHeader("Content-Range", "bytes 0-15/100")
+                    .setBody("#EXTM3U\n"),
+            )
+
+            val recordedHops = mutableListOf<Pair<String, String>>()
+            var capturedDiag: VideoHttpHeaderPolicy.VideoTransportDiagnostics? = null
+            val interceptor = VideoHttpHeaderPolicy.VideoSafeRedirectInterceptor(
+                allowLoopbackForTesting = true,
+                onRedirectHop = { from, to -> recordedHops += from to to },
+                onTransportResponse = { diag -> capturedDiag = diag },
+            )
+            val client = OkHttpClient.Builder()
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .addInterceptor(interceptor)
+                .build()
+
+            val startUrl = server.url("/start/nofreeze.m3u8").toString()
+            val req = Request.Builder()
+                .url(startUrl)
+                .header("User-Agent", "Mozilla/5.0 Chrome/116")
+                .header("Referer", "https://vavoo.to/")
+                .header("Origin", "https://vavoo.to")
+                .header("Range", "bytes=0-15")
+                .header("Authorization", "Bearer secretToken")
+                .header("Cookie", "sid=secretCookie")
+                .build()
+
+            client.newCall(req).execute().use { resp ->
+                assertEquals(206, resp.code)
+            }
+
+            assertEquals(2, recordedHops.size)
+            val finalReq = hop2Server.takeRequest()
+            assertEquals("Mozilla/5.0 Chrome/116", finalReq.getHeader("User-Agent"))
+            assertEquals("https://vavoo.to/", finalReq.getHeader("Referer"))
+            assertEquals("https://vavoo.to", finalReq.getHeader("Origin"))
+            assertEquals("bytes=0-15", finalReq.getHeader("Range"))
+            assertNull(finalReq.getHeader("Authorization"))
+            assertNull(finalReq.getHeader("Cookie"))
+
+            assertNotNull(capturedDiag)
+            assertEquals(206, capturedDiag?.httpCode)
+            assertEquals(2, capturedDiag?.redirectCount)
+            assertEquals(true, capturedDiag?.rangeSupported)
+            assertEquals("application/vnd.apple.mpegurl", capturedDiag?.contentType)
+            assertFalse(capturedDiag?.sentHeaderNames.orEmpty().contains("Authorization"))
+            assertFalse(capturedDiag?.sentHeaderNames.orEmpty().contains("Cookie"))
+        } finally {
+            runCatching { hop1Server.shutdown() }
+            runCatching { hop2Server.shutdown() }
         }
     }
 }

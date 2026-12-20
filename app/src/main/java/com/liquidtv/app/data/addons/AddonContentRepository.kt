@@ -34,6 +34,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import android.util.Log
+import com.liquidtv.app.player.VideoHttpHeaderPolicy
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -81,6 +83,8 @@ class AddonContentRepository @Inject constructor(
     private val addonById = ConcurrentHashMap<String, StremioAddon>()
     @Volatile
     private var lastLoadedSignature: String? = null
+    @Volatile
+    internal var lastVideoResolutionDiagnostic: VideoStreamResolutionDiagnostic? = null
 
     val contentStatus: StateFlow<AddonContentStatus> = _status.asStateFlow()
 
@@ -587,9 +591,50 @@ class AddonContentRepository @Inject constructor(
                 candidates = results,
                 preferredSourceAddonId = channel.addonId,
             )
+
+            val audioOnlyItems = results.filter {
+                it.isLikelyAudioOnly || VideoHttpHeaderPolicy.isAudioAddonStream(
+                    url = it.url,
+                    name = it.name,
+                    title = it.title,
+                    description = it.description,
+                    mimeType = it.mimeType,
+                    sourceAddonId = it.sourceAddonId,
+                )
+            }
+            val excludedItems = results.filter { item ->
+                item !in audioOnlyItems && VideoHttpHeaderPolicy.isExcludedVideoFormat(
+                    url = item.url,
+                    name = item.name,
+                    title = item.title,
+                    description = item.description,
+                )
+            }
+            val videoClassifiedNames = results
+                .filter { it !in audioOnlyItems }
+                .map { formatStreamLabel(it) }
+                .distinct()
+            val selectedPrimary = ranked.firstOrNull()
+            val diagnostic = VideoStreamResolutionDiagnostic(
+                addonNames = streamAddons.map { it.name },
+                channelName = channel.name,
+                requestedStreamTypes = candidateTypes,
+                totalReturnedCount = results.size,
+                videoClassifiedNames = videoClassifiedNames,
+                excludedVideoNames = excludedItems.map { formatStreamLabel(it) }.distinct(),
+                audioOnlyCount = audioOnlyItems.size,
+                noFreezeCount = ranked.size,
+                selectedSourceName = selectedPrimary?.let { formatStreamLabel(it) },
+                isNoFreezeSelected = selectedPrimary != null,
+                linkType = selectedPrimary?.let { VideoHttpHeaderPolicy.classifyVideoLinkType(it.url) },
+                requiredHeaderNames = selectedPrimary?.headers?.keys?.sorted().orEmpty(),
+            )
+            lastVideoResolutionDiagnostic = diagnostic
+            runCatching { Log.i(TAG, diagnostic.toSanitizedSummary()) }
+
             if (ranked.isNotEmpty()) {
                 Result.success(ranked)
-            } else if (errors.isNotEmpty()) {
+            } else if (errors.isNotEmpty() && results.isEmpty()) {
                 val detail = errors.values.joinToString(" | ")
                 Result.failure(IllegalStateException("تعذر جلب رابط البث من الإضافات: $detail"))
             } else if (testedCount.get() == 0 && skippedByPrefix.isNotEmpty()) {
@@ -597,8 +642,20 @@ class AddonContentRepository @Inject constructor(
                 Result.failure(
                     IllegalStateException("معرّف القناة غير متوافق مع بادئة المعرّفات (idPrefixes) في الإضافات: $names"),
                 )
-            } else {
+            } else if (results.isEmpty()) {
                 Result.failure(IllegalStateException("لم تُرجع الإضافات المتوافقة أي روابط بث متاحة لهذا المحتوى."))
+            } else if (audioOnlyItems.size == results.size) {
+                Result.failure(
+                    IllegalStateException("الإضافات المتوافقة أرجعت مصادر صوتية فقط ولا يوجد مصدر فيديو بصيغة NoFreeze لهذه القناة."),
+                )
+            } else if (excludedItems.isNotEmpty() && audioOnlyItems.size + excludedItems.size == results.size) {
+                Result.failure(
+                    IllegalStateException("تم استبعاد مصادر الفيديو غير المطلوبة (Clean/V2/Play3/Backup) ولا يوجد مصدر فيديو بصيغة NoFreeze متاح لهذه القناة."),
+                )
+            } else {
+                Result.failure(
+                    IllegalStateException("أرجعت الإضافات مصادر بث، لكن لا يوجد مصدر فيديو بصيغة NoFreeze متاح لهذه القناة."),
+                )
             }
         }
 
@@ -616,25 +673,73 @@ class AddonContentRepository @Inject constructor(
                 deduped[cleanUrl] = item
             } else {
                 deduped[cleanUrl] = existing.copy(
+                    name = existing.name.ifBlank { item.name },
+                    title = existing.title.ifBlank { item.title },
                     headers = existing.headers.ifEmpty { item.headers },
                     mimeType = existing.mimeType ?: item.mimeType,
                     filename = existing.filename ?: item.filename,
                     description = existing.description.ifBlank { item.description },
                     isLive = existing.isLive ?: item.isLive,
-                    isLikelyAudioOnly = existing.isLikelyAudioOnly && item.isLikelyAudioOnly,
+                    isLikelyAudioOnly = existing.isLikelyAudioOnly || item.isLikelyAudioOnly,
                 )
             }
         }
-        return deduped.values.sortedWith(
-            compareBy<StremioStreamItem>(
-                // 1. Always prefer video-capable streams before likely audio-only streams.
-                { if (it.isLikelyAudioOnly) 1 else 0 },
-                // 2. Prefer streams from the addon that discovered the channel.
-                { if (preferredSourceAddonId != null && it.sourceAddonId == preferredSourceAddonId) 0 else 1 },
-                // 3. Prefer streams with explicit/recognized playable video container/protocol.
-                { streamFormatPriority(it) },
-            ),
-        )
+        return deduped.values
+            .filter { item ->
+                !item.isLikelyAudioOnly &&
+                    VideoHttpHeaderPolicy.isNoFreezeVideoStream(
+                        url = item.url,
+                        name = item.name,
+                        title = item.title,
+                        description = item.description,
+                        mimeType = item.mimeType,
+                        sourceAddonId = item.sourceAddonId,
+                    )
+            }
+            .sortedWith(
+                compareBy<StremioStreamItem>(
+                    // 1. Prefer streams from the addon that discovered the channel.
+                    { if (preferredSourceAddonId != null && it.sourceAddonId == preferredSourceAddonId) 0 else 1 },
+                    // 2. Prefer streams with explicit/recognized playable video container/protocol.
+                    { streamFormatPriority(it) },
+                ),
+            )
+    }
+
+    private fun formatStreamLabel(item: StremioStreamItem): String =
+        listOf(item.name.trim(), item.title.trim())
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .joinToString(" | ")
+            .ifBlank { "(unnamed)" }
+
+    internal data class VideoStreamResolutionDiagnostic(
+        val addonNames: List<String>,
+        val channelName: String,
+        val requestedStreamTypes: List<String>,
+        val totalReturnedCount: Int,
+        val videoClassifiedNames: List<String>,
+        val excludedVideoNames: List<String>,
+        val audioOnlyCount: Int,
+        val noFreezeCount: Int,
+        val selectedSourceName: String?,
+        val isNoFreezeSelected: Boolean,
+        val linkType: String?,
+        val requiredHeaderNames: List<String>,
+    ) {
+        fun toSanitizedSummary(): String =
+            "VideoResolve addons=${addonNames.joinToString(",")} " +
+                "channel=\"$channelName\" " +
+                "types=${requestedStreamTypes.joinToString(",")} " +
+                "returned=$totalReturnedCount " +
+                "audioOnly=$audioOnlyCount " +
+                "excluded=${excludedVideoNames.joinToString(";")} " +
+                "videoCandidates=${videoClassifiedNames.joinToString(";")} " +
+                "noFreezeCount=$noFreezeCount " +
+                "selected=\"${selectedSourceName ?: "NONE"}\" " +
+                "isNoFreeze=$isNoFreezeSelected " +
+                "linkType=${linkType ?: "none"} " +
+                "requiredHeaders=[${requiredHeaderNames.joinToString(",")}]"
     }
 
     private fun streamFormatPriority(item: StremioStreamItem): Int {
@@ -1313,6 +1418,7 @@ class AddonContentRepository @Inject constructor(
     )
 
     companion object {
+        private const val TAG = "AddonContentRepo"
         const val ADDON_SOURCE_SUBSCRIPTION_ID = "sonix_addons_source"
         const val ADDON_STREAM_SCHEME = "addon-stream://"
         // Technical circuit breaker only (not a small content cap); normal pagination stops on empty/duplicate/no-progress pages.

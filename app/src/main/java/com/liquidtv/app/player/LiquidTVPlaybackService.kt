@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.annotation.VisibleForTesting
 import androidx.media3.common.AudioAttributes
@@ -55,6 +56,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import okhttp3.Call
 import okhttp3.EventListener
+import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -314,12 +316,12 @@ class LiquidTVPlaybackService : MediaSessionService() {
             }
         }
 
-        fun buildRequestHeaderContext(requestUrl: String): AudioHttpHeaderPolicy.RequestHeaderContext? {
+        fun buildRequestHeaderContext(requestUrl: String): VideoHttpHeaderPolicy.VideoRequestHeaderContext? {
             val uri = runCatching { Uri.parse(requestUrl) }.getOrNull() ?: return null
             val host = uri.host?.lowercase(Locale.ROOT)
             val exactHeaders = streamHeadersByUri[requestUrl]
             if (exactHeaders != null) {
-                return AudioHttpHeaderPolicy.RequestHeaderContext(
+                return VideoHttpHeaderPolicy.VideoRequestHeaderContext(
                     originUrl = requestUrl,
                     baseHeaders = exactHeaders,
                 )
@@ -333,7 +335,7 @@ class LiquidTVPlaybackService : MediaSessionService() {
                         originUrl = originUrl,
                         targetUrl = requestUrl,
                     )
-                    return AudioHttpHeaderPolicy.RequestHeaderContext(
+                    return VideoHttpHeaderPolicy.VideoRequestHeaderContext(
                         originUrl = originUrl,
                         baseHeaders = filtered,
                     )
@@ -342,7 +344,7 @@ class LiquidTVPlaybackService : MediaSessionService() {
                     VideoHttpHeaderPolicy.isSameTrustedOrigin(originUrl, requestUrl)
                 }
                 if (trustedOriginMatch != null) {
-                    return AudioHttpHeaderPolicy.RequestHeaderContext(
+                    return VideoHttpHeaderPolicy.VideoRequestHeaderContext(
                         originUrl = trustedOriginMatch.first,
                         baseHeaders = trustedOriginMatch.second,
                     )
@@ -355,7 +357,7 @@ class LiquidTVPlaybackService : MediaSessionService() {
                         originUrl = originUrl,
                         targetUrl = requestUrl,
                     )
-                    return AudioHttpHeaderPolicy.RequestHeaderContext(
+                    return VideoHttpHeaderPolicy.VideoRequestHeaderContext(
                         originUrl = originUrl,
                         baseHeaders = filtered,
                     )
@@ -470,6 +472,8 @@ class LiquidTVPlaybackService : MediaSessionService() {
     }
 
     companion object {
+        private const val TAG = "LiquidTVPlaybackSvc"
+
         @VisibleForTesting
         internal fun buildPlaybackOkHttpClient(
             baseClient: OkHttpClient,
@@ -478,10 +482,39 @@ class LiquidTVPlaybackService : MediaSessionService() {
             timeoutProviderMs: () -> Int = { 15_000 },
             allowLoopbackForTesting: Boolean = false,
         ): OkHttpClient {
-            val safeRedirectInterceptor = AudioHttpHeaderPolicy.SafeRedirectInterceptor(
-                allowLoopbackForTesting = allowLoopbackForTesting || isLocalPlaybackAllowed(),
+            val cookieBridge = object : VideoHttpHeaderPolicy.VideoCookieBridge {
+                override fun mergedCookieHeader(
+                    url: HttpUrl,
+                    originUrl: String,
+                    explicitCookie: String?,
+                ): String? = scopedCookieJar.mergedCookieHeader(url, originUrl, explicitCookie)
+
+                override fun markRequestPolicy(
+                    url: HttpUrl,
+                    originUrl: String,
+                    hasExplicitCookie: Boolean,
+                ) = scopedCookieJar.markRequestPolicy(url, originUrl, hasExplicitCookie)
+            }
+
+            val videoRedirectInterceptor = VideoHttpHeaderPolicy.VideoSafeRedirectInterceptor(
+                allowLoopbackForTesting = allowLoopbackForTesting,
                 contextProvider = { req -> headerRegistry.buildRequestHeaderContext(req.url.toString()) },
-                scopedCookieJar = scopedCookieJar,
+                cookieBridge = cookieBridge,
+                onRedirectHop = { fromUrl, toUrl ->
+                    headerRegistry.recordRedirectTarget(fromUrl, toUrl)
+                },
+                onTransportResponse = { diag ->
+                    PlaybackTelemetryBus.recordTransportDiagnostics(diag)
+                    runCatching {
+                        Log.i(
+                            TAG,
+                            "VideoHTTP status=${diag.httpCode} origin=${diag.finalOrigin} " +
+                                "redirects=${diag.redirectCount} contentType=${diag.contentType ?: "unknown"} " +
+                                "rangeSupported=${diag.rangeSupported ?: "unknown"} " +
+                                "sentHeaders=[${diag.sentHeaderNames.joinToString(",")}]",
+                        )
+                    }
+                },
             )
 
             return baseClient.newBuilder()
@@ -504,7 +537,7 @@ class LiquidTVPlaybackService : MediaSessionService() {
                     }
                     response
                 }
-                .addInterceptor(safeRedirectInterceptor)
+                .addInterceptor(videoRedirectInterceptor)
                 .eventListenerFactory {
                     object : EventListener() {
                         override fun connectStart(
@@ -541,8 +574,6 @@ class LiquidTVPlaybackService : MediaSessionService() {
                 }
                 .build()
         }
-
-        private fun isLocalPlaybackAllowed(): Boolean = true
 
         private fun elapsedNowMs(): Long = runCatching { SystemClock.elapsedRealtime() }.getOrElse { System.currentTimeMillis() }
 

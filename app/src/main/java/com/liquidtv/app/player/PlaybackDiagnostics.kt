@@ -98,12 +98,36 @@ data class PlaybackSessionMetrics(
     val videoState: VideoPlaybackState = VideoPlaybackState.IDLE,
     val finalOutcomeReason: String? = null,
     val sanitizedTargetHost: String = "",
+    val addonName: String? = null,
+    val selectedSourceName: String? = null,
+    val isNoFreezeSelected: Boolean? = null,
+    val linkType: String? = null,
+    val requiredHeaderNames: List<String> = emptyList(),
+    val sentHeaderNames: List<String> = emptyList(),
+    val finalOrigin: String? = null,
+    val contentType: String? = null,
+    val rangeSupported: Boolean? = null,
+    val redirectCount: Int = 0,
+    val reachedMediaData: Boolean = false,
+    val reachedFirstFrame: Boolean = false,
 ) {
     fun toSanitizedSummary(): String = buildString {
         append("session=").append(sessionId)
         append(", channel=").append(channelId)
         append(", type=").append(mediaType)
+        if (!addonName.isNullOrBlank()) append(", addon=").append(addonName)
+        if (!selectedSourceName.isNullOrBlank()) append(", sourceName=").append(selectedSourceName)
+        if (isNoFreezeSelected != null) append(", isNoFreeze=").append(isNoFreezeSelected)
+        if (!linkType.isNullOrBlank()) append(", linkType=").append(linkType)
         append(", host=").append(LogSanitizer.sanitizeUrl(sanitizedTargetHost))
+        if (!finalOrigin.isNullOrBlank()) append(", finalOrigin=").append(finalOrigin)
+        if (redirectCount > 0) append(", redirects=").append(redirectCount)
+        if (requiredHeaderNames.isNotEmpty()) append(", reqHeaders=[").append(requiredHeaderNames.joinToString(",")).append(']')
+        if (sentHeaderNames.isNotEmpty()) append(", sentHeaders=[").append(sentHeaderNames.joinToString(",")).append(']')
+        if (!contentType.isNullOrBlank()) append(", contentType=").append(contentType)
+        if (rangeSupported != null) append(", rangeSupported=").append(rangeSupported)
+        append(", reachedMediaData=").append(reachedMediaData)
+        append(", reachedFirstFrame=").append(reachedFirstFrame)
         append(", cand=").append(candidateIndex + 1).append('/').append(candidateTotal.coerceAtLeast(1))
         append('(').append(candidateKind.name).append(':').append(candidateAddedReason).append(')')
         append(", mime=").append(selectedMimeType ?: "auto-sniff")
@@ -143,6 +167,11 @@ data class TransportTimingSnapshot(
     val manifestLoadedMs: Long? = null,
     val firstSegmentMs: Long? = null,
     val httpStatusCode: Int? = null,
+    val finalOrigin: String? = null,
+    val contentType: String? = null,
+    val rangeSupported: Boolean? = null,
+    val sentHeaderNames: List<String> = emptyList(),
+    val redirectCount: Int = 0,
 )
 
 /**
@@ -191,6 +220,19 @@ object PlaybackTelemetryBus {
                 requestStartMs = current.requestStartMs ?: nowMs,
                 responseHeadersMs = current.responseHeadersMs ?: nowMs,
                 httpStatusCode = httpCode ?: current.httpStatusCode,
+            )
+        }
+    }
+
+    fun recordTransportDiagnostics(diag: VideoHttpHeaderPolicy.VideoTransportDiagnostics) {
+        updateForUrl(diag.finalUrl) { current ->
+            current.copy(
+                httpStatusCode = diag.httpCode,
+                finalOrigin = diag.finalOrigin,
+                contentType = diag.contentType ?: current.contentType,
+                rangeSupported = diag.rangeSupported ?: current.rangeSupported,
+                sentHeaderNames = if (diag.sentHeaderNames.isNotEmpty()) diag.sentHeaderNames else current.sentHeaderNames,
+                redirectCount = maxOf(current.redirectCount, diag.redirectCount),
             )
         }
     }

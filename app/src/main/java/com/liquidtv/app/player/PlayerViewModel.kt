@@ -269,6 +269,8 @@ class PlayerViewModel @Inject constructor(
         val sourceAddonName: String? = null,
         val isAddonAlternate: Boolean = false,
         val isLikelyAudioOnly: Boolean = false,
+        val sourceLabel: String = "",
+        val isNoFreeze: Boolean = false,
     )
 
     private val playerListener = object : Player.Listener {
@@ -438,6 +440,8 @@ class PlayerViewModel @Inject constructor(
                     attemptDurationMs = frameElapsed,
                     videoState = VideoPlaybackState.RENDERING_FIRST_FRAME,
                     finalOutcomeReason = "first_frame_rendered",
+                    reachedMediaData = true,
+                    reachedFirstFrame = true,
                 )
             }
             _currentPlaybackMetrics.value?.let { metrics ->
@@ -474,6 +478,12 @@ class PlayerViewModel @Inject constructor(
                     manifestLoadedMs = current.manifestLoadedMs ?: transport.manifestLoadedMs,
                     firstSegmentMs = current.firstSegmentMs ?: transport.firstSegmentMs,
                     httpStatusCode = transport.httpStatusCode ?: current.httpStatusCode,
+                    finalOrigin = transport.finalOrigin ?: current.finalOrigin,
+                    contentType = transport.contentType ?: current.contentType,
+                    rangeSupported = transport.rangeSupported ?: current.rangeSupported,
+                    sentHeaderNames = if (transport.sentHeaderNames.isNotEmpty()) transport.sentHeaderNames else current.sentHeaderNames,
+                    redirectCount = maxOf(current.redirectCount, transport.redirectCount),
+                    reachedMediaData = current.reachedMediaData || transport.firstSegmentMs != null || transport.manifestLoadedMs != null,
                 )
             }
         }
@@ -1054,7 +1064,7 @@ class PlayerViewModel @Inject constructor(
         }
         val result = channelRepository.resolveAddonStreams(channel)
         if (sessionId != activeSessionId) return null
-        val streams = result.getOrElse { err ->
+        val rawStreams = result.getOrElse { err ->
             _state.update {
                 it.copy(
                     isBuffering = false,
@@ -1064,50 +1074,112 @@ class PlayerViewModel @Inject constructor(
             }
             return null
         }
-        val primary = streams.firstOrNull()
+        val audioOnlyCount = rawStreams.count {
+            it.isLikelyAudioOnly || VideoHttpHeaderPolicy.isAudioAddonStream(
+                url = it.url,
+                name = it.name,
+                title = it.title,
+                description = it.description,
+                mimeType = it.mimeType,
+                sourceAddonId = it.sourceAddonId,
+            )
+        }
+        val noFreezeStreams = rawStreams.filter { item ->
+            !item.isLikelyAudioOnly &&
+                VideoHttpHeaderPolicy.isNoFreezeVideoStream(
+                    url = item.url,
+                    name = item.name,
+                    title = item.title,
+                    description = item.description,
+                    mimeType = item.mimeType,
+                    sourceAddonId = item.sourceAddonId,
+                )
+        }
+        val primary = noFreezeStreams.firstOrNull()
         if (primary == null) {
+            val diagMsg = when {
+                rawStreams.isEmpty() ->
+                    "لم تُرجع الإضافات المتوافقة أي روابط بث متاحة لهذه القناة."
+                audioOnlyCount == rawStreams.size ->
+                    "الإضافات المتوافقة أرجعت مصادر صوتية فقط ولا يوجد مصدر فيديو بصيغة NoFreeze لهذه القناة."
+                else ->
+                    "لا يوجد مصدر فيديو بصيغة NoFreeze متاح لهذه القناة. تم استبعاد الصيغ غير المطلوبة (Clean/V2/Play3/Backup)."
+            }
+            runCatching {
+                Log.w(
+                    TAG,
+                    "Addon video resolution rejected (no NoFreeze): channel=\"${channel.name}\" " +
+                        "type=${channel.addonItemType ?: channel.mediaType.name} " +
+                        "returned=${rawStreams.size} audioOnly=$audioOnlyCount selected=NONE isNoFreeze=false",
+                )
+            }
             _state.update {
                 it.copy(
                     isBuffering = false,
                     isError = true,
-                    errorMessage = "لا توجد روابط بث متاحة لهذا المحتوى حالياً.",
+                    errorMessage = diagMsg,
                 )
             }
             return null
         }
-        val resolvedHeaders = primary.headers.ifEmpty { channel.httpHeaders }
+        val resolvedHeaders = VideoHttpHeaderPolicy.normalizeHeaders(primary.headers.ifEmpty { channel.httpHeaders })
         val resolvedChannel = channel.copy(
             streamUrl = primary.url,
             httpHeaders = resolvedHeaders,
         )
+        val primaryLabel = listOf(primary.name.trim(), primary.title.trim())
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .joinToString(" | ")
+            .ifBlank { "NoFreeze" }
         val primaryCandidate = PlaybackCandidate(
             url = primary.url.trim(),
             explicitExtension = null,
             forceAutoSniff = false,
             headers = resolvedHeaders,
             kind = CandidateKind.PRIMARY_STORED,
-            addedReason = "addon_stream_primary",
+            addedReason = "addon_nofreeze_primary",
             explicitMimeType = primary.mimeType,
             isLive = primary.isLive ?: (channel.mediaType == MediaType.LIVE),
             sourceAddonId = primary.sourceAddonId,
             sourceAddonName = primary.sourceAddonName,
             isAddonAlternate = false,
-            isLikelyAudioOnly = primary.isLikelyAudioOnly,
+            isLikelyAudioOnly = false,
+            sourceLabel = primaryLabel,
+            isNoFreeze = true,
         )
-        val extra = streams.drop(1).take(MAX_PLAYBACK_CANDIDATES - 1).mapIndexed { idx, s ->
+        val extra = noFreezeStreams.drop(1).take(MAX_PLAYBACK_CANDIDATES - 1).mapIndexed { idx, s ->
+            val altLabel = listOf(s.name.trim(), s.title.trim())
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .joinToString(" | ")
+                .ifBlank { "NoFreeze #${idx + 2}" }
             PlaybackCandidate(
                 url = s.url.trim(),
                 explicitExtension = null,
                 forceAutoSniff = false,
-                headers = s.headers,
+                headers = VideoHttpHeaderPolicy.normalizeHeaders(s.headers),
                 kind = CandidateKind.DIRECT_SOURCE,
-                addedReason = "addon_stream_alt_${idx + 1}",
+                addedReason = "addon_nofreeze_alt_${idx + 1}",
                 explicitMimeType = s.mimeType,
                 isLive = s.isLive ?: (channel.mediaType == MediaType.LIVE),
                 sourceAddonId = s.sourceAddonId,
                 sourceAddonName = s.sourceAddonName,
                 isAddonAlternate = true,
-                isLikelyAudioOnly = s.isLikelyAudioOnly,
+                isLikelyAudioOnly = false,
+                sourceLabel = altLabel,
+                isNoFreeze = true,
+            )
+        }
+        runCatching {
+            Log.i(
+                TAG,
+                "Addon video selected: addon=\"${primary.sourceAddonName ?: primary.sourceAddonId.orEmpty()}\" " +
+                    "channel=\"${channel.name}\" type=${channel.addonItemType ?: channel.mediaType.name} " +
+                    "returned=${rawStreams.size} noFreeze=${noFreezeStreams.size} " +
+                    "selected=\"$primaryLabel\" isNoFreeze=true " +
+                    "linkType=${VideoHttpHeaderPolicy.classifyVideoLinkType(primary.url)} " +
+                    "requiredHeaders=[${resolvedHeaders.keys.sorted().joinToString(",")}]",
             )
         }
         _state.update { it.copy(channel = resolvedChannel) }
@@ -1186,6 +1258,8 @@ class PlayerViewModel @Inject constructor(
         val nowMs = elapsedNowMs()
         attemptStartedElapsedMs = nowMs
 
+        val isAddonChannel = !channel.addonId.isNullOrBlank()
+        val reqHeaderNames = VideoHttpHeaderPolicy.normalizeHeaders(candidate.headers).keys.sorted()
         _currentPlaybackMetrics.value = PlaybackSessionMetrics(
             sessionId = sessionId,
             channelId = channel.id,
@@ -1202,7 +1276,24 @@ class PlayerViewModel @Inject constructor(
             retryCount = _state.value.retryAttempt,
             videoState = VideoPlaybackState.BUFFERING,
             sanitizedTargetHost = PlayerMediaHelper.redactTargetHost(candidate.url),
+            addonName = candidate.sourceAddonName ?: candidate.sourceAddonId ?: channel.addonId,
+            selectedSourceName = candidate.sourceLabel.takeIf { it.isNotBlank() },
+            isNoFreezeSelected = if (isAddonChannel) candidate.isNoFreeze else null,
+            linkType = VideoHttpHeaderPolicy.classifyVideoLinkType(candidate.url),
+            requiredHeaderNames = reqHeaderNames,
         )
+        runCatching {
+            Log.i(
+                TAG,
+                "Playback start: channel=\"${channel.name}\" session=$sessionId " +
+                    "source=\"${candidate.sourceLabel.ifBlank { candidate.kind.name }}\" " +
+                    "isNoFreeze=${if (isAddonChannel) candidate.isNoFreeze else "n/a"} " +
+                    "linkType=${VideoHttpHeaderPolicy.classifyVideoLinkType(candidate.url)} " +
+                    "mime=${resolvedMime ?: "auto-sniff"} " +
+                    "requiredHeaders=[${reqHeaderNames.joinToString(",")}] " +
+                    "target=${PlayerMediaHelper.redactTargetHost(candidate.url)}",
+            )
+        }
 
         _state.update {
             it.copy(
@@ -1312,10 +1403,11 @@ class PlayerViewModel @Inject constructor(
                     )
                 }
                 val nextIdx = if (isAddonVideoChannel) {
-                    findNextUntriedCandidateIndex(
+                    findNextDistinctAddonAlternateIndex(
                         afterIndex = activeCandidateIndex,
+                        failedCandidate = activeCandidates.getOrNull(activeCandidateIndex),
                         failedHost = null,
-                        allowSameHost = true,
+                        preferDifferentHost = false,
                     )
                 } else {
                     (activeCandidateIndex + 1).takeIf { it < activeCandidates.size }
@@ -1445,7 +1537,8 @@ class PlayerViewModel @Inject constructor(
                 PlaybackFailureCategory.VIDEO_TRACK_MISSING_OR_UNSELECTED,
             )
         val isConfirmedAudioOnly = failedCand?.isLikelyAudioOnly == true || activeCandidateIndex in audioOnlyCandidateIndices
-        if (isFormatOrTrackIssue && allowSameHost && failedCand != null && !isConfirmedAudioOnly) {
+        val isAddonChannel = !channel.addonId.isNullOrBlank()
+        if (isFormatOrTrackIssue && allowSameHost && failedCand != null && !isConfirmedAudioOnly && (!isAddonChannel || failedCand.isNoFreeze)) {
             val detectedMime = PlayerMediaHelper.detectMimeType(
                 failedCand.url,
                 failedCand.explicitExtension,
@@ -1708,15 +1801,21 @@ class PlayerViewModel @Inject constructor(
                 afterIndex = activeCandidateIndex,
                 failedCandidate = failedCandidate,
                 failedHost = failedHost,
-                requireDifferentAddonOrHost = isAuthOrLegalRejection,
+                preferDifferentHost = isAuthOrLegalRejection,
             )
         } else {
             null
         }
         val activeHeaders = failedCandidate?.headers ?: activeChannel.httpHeaders
         val hasCustomUa = activeHeaders.keys.any { it.equals("User-Agent", ignoreCase = true) }
-        val canTryUaFallback = classification.allowUserAgentFallback && !hasCustomUa && !uaFallbackInjected
-        val tryAlternate = classification.shouldTryAlternateCandidate || canTryUaFallback || distinctAddonAlternateIdx != null
+        val canTryUaFallback = !isAddonChannel && classification.allowUserAgentFallback && !hasCustomUa && !uaFallbackInjected
+        val allowAddonSameUrlFormatRetry = isAddonChannel &&
+            failedCandidate?.isNoFreeze == true &&
+            classification.shouldTryAlternateCandidate
+        val tryAlternate = (!isAddonChannel && classification.shouldTryAlternateCandidate) ||
+            allowAddonSameUrlFormatRetry ||
+            canTryUaFallback ||
+            distinctAddonAlternateIdx != null
 
         retryJob?.cancel()
         retryJob = viewModelScope.launch {
@@ -1769,7 +1868,8 @@ class PlayerViewModel @Inject constructor(
                 }
 
                 val fallbackAudioIdx = lastAudioCapableCandidateIndex
-                val allowAudioFallbackRestore = (fallbackAudioIdx == null || fallbackAudioIdx !in audioOnlyCandidateIndices) &&
+                val allowAudioFallbackRestore = !isAddonChannel &&
+                    (fallbackAudioIdx == null || fallbackAudioIdx !in audioOnlyCandidateIndices) &&
                     classification.category !in setOf(
                         PlaybackFailureCategory.DECODER_UNSUPPORTED,
                         PlaybackFailureCategory.DECODER_INIT_OR_RENDER_FAILED,
@@ -1850,7 +1950,11 @@ class PlayerViewModel @Inject constructor(
                                 isRetrying = false,
                                 isBuffering = false,
                                 isError = true,
-                                errorMessage = PlayerMediaHelper.formatPlaybackError(error),
+                                errorMessage = if (isAddonChannel) {
+                                    formatAddonPlaybackError(error, _currentPlaybackMetrics.value)
+                                } else {
+                                    PlayerMediaHelper.formatPlaybackError(error)
+                                },
                                 videoPlaybackState = failedVideoState,
                             )
                         }
@@ -1863,26 +1967,56 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
+    private fun formatAddonPlaybackError(
+        error: PlaybackException,
+        metrics: PlaybackSessionMetrics?,
+    ): String {
+        val classification = PlayerMediaHelper.classifyPlaybackFailure(error)
+        val redirectHint = if ((metrics?.redirectCount ?: 0) > 0) " بعد إعادة التوجيه" else ""
+        return when (classification.category) {
+            PlaybackFailureCategory.HTTP_401_UNAUTHORIZED,
+            PlaybackFailureCategory.HTTP_403_FORBIDDEN,
+            PlaybackFailureCategory.HTTP_451_UNAVAILABLE_LEGAL -> {
+                val code = classification.httpStatusCode ?: 403
+                "تم رفض الوصول لمصدر NoFreeze (HTTP $code)$redirectHint. قد تكون الترويسات المطلوبة مفقودة أو انتهت صلاحية رابط البث."
+            }
+            PlaybackFailureCategory.HTTP_404_NOT_FOUND,
+            PlaybackFailureCategory.HTTP_410_GONE -> {
+                val code = classification.httpStatusCode ?: 404
+                "رابط مصدر NoFreeze غير موجود على الخادم (HTTP $code)$redirectHint."
+            }
+            PlaybackFailureCategory.INVALID_MANIFEST_OR_CONTAINER ->
+                "استجابة غير صالحة أو صيغة غير معروفة من مصدر NoFreeze."
+            PlaybackFailureCategory.DECODER_UNSUPPORTED,
+            PlaybackFailureCategory.DECODER_INIT_OR_RENDER_FAILED ->
+                "فشل فك ترميز أو عرض فيديو NoFreeze على هذا الجهاز."
+            else -> PlayerMediaHelper.formatPlaybackError(error)
+        }
+    }
+
     private fun findNextDistinctAddonAlternateIndex(
         afterIndex: Int,
         failedCandidate: PlaybackCandidate?,
         failedHost: String?,
-        requireDifferentAddonOrHost: Boolean,
+        preferDifferentHost: Boolean,
     ): Int? {
         val failedUrl = failedCandidate?.url?.trim()
+        var sameHostFallback: Int? = null
         for (i in (afterIndex + 1) until activeCandidates.size) {
             if (i in failedCandidateIndices) continue
             val candidate = activeCandidates[i]
             if (!candidate.isAddonAlternate) continue
+            if (!candidate.isNoFreeze || candidate.isLikelyAudioOnly) continue
             if (failedUrl != null && candidate.url.trim() == failedUrl) continue
-            if (requireDifferentAddonOrHost) {
-                val candHost = extractHostLower(candidate.url)
-                val sameHost = failedHost != null && candHost != null && candHost == failedHost
-                if (sameHost) continue
+            val candHost = extractHostLower(candidate.url)
+            val sameHost = failedHost != null && candHost != null && candHost == failedHost
+            if (preferDifferentHost && sameHost) {
+                if (sameHostFallback == null) sameHostFallback = i
+                continue
             }
             return i
         }
-        return null
+        return sameHostFallback
     }
 
     private fun findNextUntriedCandidateIndex(
@@ -2043,7 +2177,39 @@ class PlayerViewModel @Inject constructor(
         val resumeAt = if (channel.mediaType != MediaType.LIVE) {
             if (playerPos > 5_000L) playerPos else activeInitialResumeMs
         } else 0L
-        startPlayback(channel, resumeMs = resumeAt, resetCandidatePlan = true, sessionId = sessionId)
+        val addonId = channel.addonId
+        val addonItemId = channel.addonItemId
+        if (!addonId.isNullOrBlank()) {
+            val channelToResolve = if (!addonItemId.isNullOrBlank()) {
+                val type = channel.addonItemType ?: when (channel.mediaType) {
+                    MediaType.MOVIE -> "movie"
+                    MediaType.SERIES_EPISODE -> "series"
+                    MediaType.LIVE -> "tv"
+                }
+                channel.copy(
+                    streamUrl = AddonContentRepository.buildAddonStreamPlaceholder(
+                        type = type,
+                        addonId = addonId,
+                        itemId = addonItemId,
+                    ),
+                )
+            } else {
+                channel
+            }
+            retryJob = viewModelScope.launch {
+                val resolved = resolveAddonPlaybackChannel(channelToResolve, sessionId) ?: return@launch
+                startPlayback(
+                    channel = resolved.channel,
+                    resumeMs = resumeAt,
+                    resetCandidatePlan = true,
+                    sessionId = sessionId,
+                    extraCandidates = resolved.extraCandidates,
+                    primaryCandidate = resolved.primaryCandidate,
+                )
+            }
+        } else {
+            startPlayback(channel, resumeMs = resumeAt, resetCandidatePlan = true, sessionId = sessionId)
+        }
     }
 
     fun selectAudioTrack(track: TrackInfo) {
