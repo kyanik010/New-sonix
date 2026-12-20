@@ -52,6 +52,12 @@ data class HomeUiState(
 ) {
     val isNoContentAddonsEnabled: Boolean
         get() = !addonContentStatus.hasAnyContentAddonEnabled
+
+    val hasInstalledAddons: Boolean
+        get() = addonContentStatus.hasAnyAddonInstalled
+
+    val hasDisabledContentAddons: Boolean
+        get() = addonContentStatus.disabledContentAddonsCount > 0
 }
 
 @HiltViewModel

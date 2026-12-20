@@ -44,6 +44,8 @@ class StremioAddonsEndToEndTest {
 
     private lateinit var context: Context
     private val server = MockWebServer()
+    private val utilityDefaultsOnly = DefaultAddonsRegistry.defaultAddons
+        .filterNot { it.id == DefaultAddonsRegistry.SONIX_ADDONS_ID }
 
     @Before
     fun setUp() {
@@ -333,7 +335,7 @@ class StremioAddonsEndToEndTest {
             catalogs = emptyList(),
         )
         val repo = AddonContentRepository(
-            InMemoryAddonPreferencesRepository(DefaultAddonsRegistry.defaultAddons + storedAddon),
+            InMemoryAddonPreferencesRepository(utilityDefaultsOnly + storedAddon),
             newClient(),
         )
         val syncResult = repo.refreshAll(force = true)
@@ -388,7 +390,7 @@ class StremioAddonsEndToEndTest {
             ),
         )
         val repo = AddonContentRepository(
-            InMemoryAddonPreferencesRepository(DefaultAddonsRegistry.defaultAddons + searchAddon),
+            InMemoryAddonPreferencesRepository(utilityDefaultsOnly + searchAddon),
             newClient(),
         )
         assertTrue(repo.refreshAll(force = true).isSuccess)
@@ -489,7 +491,7 @@ class StremioAddonsEndToEndTest {
 
         val repo = AddonContentRepository(
             InMemoryAddonPreferencesRepository(
-                DefaultAddonsRegistry.defaultAddons + listOf(catAddon, failingStreamAddon, healthyStreamAddon),
+                utilityDefaultsOnly + listOf(catAddon, failingStreamAddon, healthyStreamAddon),
             ),
             newClient(),
         )
@@ -666,7 +668,7 @@ class StremioAddonsEndToEndTest {
         )
 
         val repo = AddonContentRepository(
-            InMemoryAddonPreferencesRepository(DefaultAddonsRegistry.defaultAddons + listOf(liveCat, liveStream)),
+            InMemoryAddonPreferencesRepository(utilityDefaultsOnly + listOf(liveCat, liveStream)),
             newClient(),
         )
         assertTrue(repo.refreshAll(force = true).isSuccess)
@@ -712,7 +714,7 @@ class StremioAddonsEndToEndTest {
         )
 
         val repo = AddonContentRepository(
-            InMemoryAddonPreferencesRepository(DefaultAddonsRegistry.defaultAddons + listOf(brokenMovies, okTv)),
+            InMemoryAddonPreferencesRepository(utilityDefaultsOnly + listOf(brokenMovies, okTv)),
             newClient(),
         )
         repo.refreshAll(force = true)
@@ -727,12 +729,19 @@ class StremioAddonsEndToEndTest {
     // ------------------------------------------------------------------
 
     @Test
-    fun `disabled addon is excluded from catalog and stream resolution and defaults stay isolated`() = runTest {
+    fun `disabled addon is excluded from catalog and stream resolution and utility defaults stay isolated`() = runTest {
         val defaults = DefaultAddonsRegistry.defaultAddons
         assertEquals(4, defaults.size)
-        assertTrue(AddonContentRepository.selectEnabledCatalogAddons(defaults).isEmpty())
-        assertTrue(AddonContentRepository.selectEnabledStreamAddons(defaults).isEmpty())
-        assertTrue(AddonContentRepository.selectEnabledContentAddons(defaults).isEmpty())
+        assertTrue(AddonContentRepository.selectEnabledCatalogAddons(utilityDefaultsOnly).isEmpty())
+        assertTrue(AddonContentRepository.selectEnabledStreamAddons(utilityDefaultsOnly).isEmpty())
+        assertTrue(AddonContentRepository.selectEnabledContentAddons(utilityDefaultsOnly).isEmpty())
+
+        val defaultsWithDisabledSonix = defaults.map {
+            if (it.id == DefaultAddonsRegistry.SONIX_ADDONS_ID) it.copy(enabled = false) else it
+        }
+        assertTrue(AddonContentRepository.selectEnabledCatalogAddons(defaultsWithDisabledSonix).isEmpty())
+        assertTrue(AddonContentRepository.selectEnabledStreamAddons(defaultsWithDisabledSonix).isEmpty())
+        assertTrue(AddonContentRepository.selectEnabledContentAddons(defaultsWithDisabledSonix).isEmpty())
 
         val disabledStream = StremioAddon(
             id = "com.test.disabled",
@@ -744,7 +753,7 @@ class StremioAddonsEndToEndTest {
             source = AddonSource.CUSTOM,
         )
         val repo = AddonContentRepository(
-            InMemoryAddonPreferencesRepository(defaults + disabledStream),
+            InMemoryAddonPreferencesRepository(defaultsWithDisabledSonix + disabledStream),
             newClient(),
         )
         val movie = Channel(
@@ -822,7 +831,7 @@ class StremioAddonsEndToEndTest {
             ),
         )
         val repo = AddonContentRepository(
-            InMemoryAddonPreferencesRepository(DefaultAddonsRegistry.defaultAddons + allTvAddon),
+            InMemoryAddonPreferencesRepository(utilityDefaultsOnly + allTvAddon),
             newClient(),
         )
         val result = repo.refreshAll(force = true)
@@ -873,7 +882,7 @@ class StremioAddonsEndToEndTest {
             ),
         )
         val repo = AddonContentRepository(
-            InMemoryAddonPreferencesRepository(DefaultAddonsRegistry.defaultAddons + repeatingAddon),
+            InMemoryAddonPreferencesRepository(utilityDefaultsOnly + repeatingAddon),
             newClient(),
         )
         // Await the single initial auto-sync triggered by AddonContentRepository.init
@@ -920,7 +929,7 @@ class StremioAddonsEndToEndTest {
             ),
         )
         val repo = AddonContentRepository(
-            InMemoryAddonPreferencesRepository(DefaultAddonsRegistry.defaultAddons + partialAddon),
+            InMemoryAddonPreferencesRepository(utilityDefaultsOnly + partialAddon),
             newClient(),
         )
         val result = repo.refreshAll(force = true)
@@ -1003,7 +1012,7 @@ class StremioAddonsEndToEndTest {
             ),
         )
         val repo = AddonContentRepository(
-            InMemoryAddonPreferencesRepository(DefaultAddonsRegistry.defaultAddons + listOf(multiAddon1, multiAddon2)),
+            InMemoryAddonPreferencesRepository(utilityDefaultsOnly + listOf(multiAddon1, multiAddon2)),
             newClient(),
         )
         assertTrue(repo.refreshAll(force = true).isSuccess)
@@ -1089,7 +1098,7 @@ class StremioAddonsEndToEndTest {
         )
         val client = newClient()
         val repo = AddonContentRepository(
-            InMemoryAddonPreferencesRepository(DefaultAddonsRegistry.defaultAddons + listOf(sonixVideoCatOnly, streamOnly)),
+            InMemoryAddonPreferencesRepository(utilityDefaultsOnly + listOf(sonixVideoCatOnly, streamOnly)),
             client,
         )
         assertTrue(repo.refreshAll(force = true).isSuccess)
@@ -1106,7 +1115,7 @@ class StremioAddonsEndToEndTest {
         // Missing/failing stream MUST return failure (no fake stream URL)
         val failRepo = AddonContentRepository(
             InMemoryAddonPreferencesRepository(
-                DefaultAddonsRegistry.defaultAddons + StremioAddon(
+                utilityDefaultsOnly + StremioAddon(
                     id = "com.test.failstream",
                     name = "Fail Stream",
                     url = "$baseUrl/failstream/manifest.json",
@@ -1128,5 +1137,151 @@ class StremioAddonsEndToEndTest {
         val audioStreams = client.fetchAddonStreams(audioAddon, "tv", "au_1")
         assertEquals(1, audioStreams.size)
         assertEquals("https://audio.example/clean/index.m3u8", audioStreams.single().url)
+    }
+
+    @Test
+    fun `real SONIX ADDONS manifest discovers live tv channels skips searchOnly catalogs keeps audio isolation and honors disable state`() = runTest {
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val requestedPaths = CopyOnWriteArrayList<String>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                requestedPaths += path
+                return when {
+                    path == "/sonix/manifest.json" -> MockResponse().setResponseCode(200).setBody(
+                        """
+                        {
+                          "id": "org.stremio.vavoo.clean",
+                          "version": "5.1.0",
+                          "name": "SONIX ADDONS",
+                          "description": "Live TV + EPG + Clean Audio",
+                          "resources": ["catalog", "meta", "stream"],
+                          "types": ["tv"],
+                          "idPrefixes": ["vavoo", "vavoo_"],
+                          "catalogs": [
+                            {
+                              "type": "tv",
+                              "id": "sonix_premium_promo",
+                              "name": "SONIX Premium",
+                              "extra": []
+                            },
+                            {
+                              "type": "tv",
+                              "id": "vavoo_tv_ar",
+                              "name": "Arabic TV",
+                              "extra": [
+                                {"name": "search", "isRequired": false},
+                                {"name": "skip", "isRequired": false},
+                                {"name": "date", "isRequired": false},
+                                {"name": "genre", "isRequired": false}
+                              ]
+                            },
+                            {
+                              "type": "tv",
+                              "id": "vavoo_search_ar",
+                              "name": "Search Arabic TV",
+                              "extra": [
+                                {"name": "search", "isRequired": true}
+                              ]
+                            }
+                          ],
+                          "behaviorHints": {
+                            "configurable": false,
+                            "configurationRequired": false,
+                            "epgProvider": true
+                          }
+                        }
+                        """.trimIndent(),
+                    )
+                    path == "/sonix/catalog/tv/sonix_premium_promo.json" -> MockResponse().setResponseCode(200).setBody(
+                        """
+                        {
+                          "metas": [
+                            {"id":"vavoo_sonix_premium","type":"tv","name":"SONIX Premium Info"}
+                          ]
+                        }
+                        """.trimIndent(),
+                    )
+                    path == "/sonix/catalog/tv/vavoo_tv_ar.json" -> MockResponse().setResponseCode(200).setBody(
+                        """
+                        {
+                          "metas": [
+                            {"id":"vavoo_SKY NEWS ARABIC HD|group:ar","type":"tv","name":"SKY NEWS ARABIC HD","genres":["News"]},
+                            {"id":"vavoo_AL JAZEERA HD|group:ar","type":"tv","name":"AL JAZEERA HD","genres":["News"]}
+                          ]
+                        }
+                        """.trimIndent(),
+                    )
+                    path == "/sonix/catalog/tv/vavoo_tv_ar/skip=2.json" -> MockResponse().setResponseCode(200).setBody(
+                        """{"metas": []}""",
+                    )
+                    path.startsWith("/sonix/stream/tv/") -> MockResponse().setResponseCode(200).setBody(
+                        """
+                        {
+                          "streams": [
+                            {"name":"SONIX Audio","title":"SONIX | NoFreeze Audio","url":"https://live.example/nofreeze/index.m3u8"},
+                            {"name":"SONIX Standard","title":"SONIX | Backup (V2)","url":"https://live.example/v2/backup.m3u8"}
+                          ]
+                        }
+                        """.trimIndent(),
+                    )
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val client = newClient()
+        val parsed = client.fetchAndNormalizeManifest("$baseUrl/sonix/manifest.json", AddonSource.DEFAULT)
+        assertEquals(DefaultAddonsRegistry.SONIX_ADDONS_ID, parsed.id)
+        assertTrue(parsed.isDedicatedExternalAudioAddon())
+        assertTrue(AddonRole.EXTERNAL_AUDIO in parsed.roles())
+        assertTrue(AddonRole.CHANNELS in parsed.roles())
+        assertTrue(AddonRole.METADATA in parsed.roles())
+        assertTrue(parsed.isPlayableContentAddon())
+        assertTrue(parsed.supportsLiveTvContent())
+
+        val repo = AddonContentRepository(
+            InMemoryAddonPreferencesRepository(utilityDefaultsOnly + parsed),
+            client,
+        )
+        assertTrue(repo.refreshAll(force = true).isSuccess)
+
+        val channels = repo.liveChannels.first()
+        assertEquals(3, channels.size)
+        assertTrue(channels.any { it.name == "SKY NEWS ARABIC HD" })
+        assertTrue(channels.any { it.name == "AL JAZEERA HD" })
+        assertTrue(requestedPaths.none { it.contains("vavoo_search_ar") })
+
+        val status = repo.contentStatus.value
+        assertEquals(4, status.installedAddonsCount)
+        assertEquals(1, status.enabledContentAddonsCount)
+        assertEquals(0, status.disabledContentAddonsCount)
+        assertTrue(status.hasEnabledLiveAddon)
+        assertTrue(status.catalogFetchSucceeded)
+        assertTrue(status.addonErrors.isEmpty())
+
+        // Video resolution MUST return all playable streams without Clean/NoFreeze filtering
+        val skyNews = channels.first { it.name == "SKY NEWS ARABIC HD" }
+        val videoStreams = repo.resolvePlayableStreams(skyNews).getOrThrow()
+        assertEquals(2, videoStreams.size)
+        assertTrue(videoStreams.any { it.url == "https://live.example/v2/backup.m3u8" })
+
+        // Audio Addons fetchAddonStreams() MUST keep strict Clean/NoFreeze filtering
+        val audioStreams = client.fetchAddonStreams(parsed, "tv", "vavoo_SKY NEWS ARABIC HD|group:ar")
+        assertEquals(1, audioStreams.size)
+        assertEquals("https://live.example/nofreeze/index.m3u8", audioStreams.single().url)
+
+        // When disabled, SONIX ADDONS is excluded and disabledContentAddonsCount == 1
+        val disabledRepo = AddonContentRepository(
+            InMemoryAddonPreferencesRepository(utilityDefaultsOnly + parsed.copy(enabled = false)),
+            client,
+        )
+        disabledRepo.refreshAll(force = true)
+        assertTrue(disabledRepo.liveChannels.first().isEmpty())
+        val disabledStatus = disabledRepo.contentStatus.value
+        assertEquals(4, disabledStatus.installedAddonsCount)
+        assertEquals(0, disabledStatus.enabledContentAddonsCount)
+        assertEquals(1, disabledStatus.disabledContentAddonsCount)
+        assertFalse(disabledStatus.hasEnabledLiveAddon)
     }
 }

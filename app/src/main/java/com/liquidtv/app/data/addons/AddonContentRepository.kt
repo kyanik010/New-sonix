@@ -42,8 +42,11 @@ import javax.inject.Singleton
  * Unified content provider backed strictly by enabled Stremio content addons.
  *
  * Isolation guarantees:
- * - Protected default utility addons (Cinemeta, OpenSubtitles V3, OpenSubtitles PRO,
- *   and SONIX ADDONS external audio) are NEVER treated as Live TV/Movie/Series sources.
+ * - Utility-only default addons (Cinemeta, OpenSubtitles V3, OpenSubtitles PRO)
+ *   are NEVER treated as Live TV/Movie/Series content sources.
+ * - Dual-capability addons (such as SONIX ADDONS declaring `catalog`/`stream` with
+ *   video types like `tv`) participate in video discovery/playback independently while
+ *   keeping their external audio role intact.
  * - External Audio (`AddonAudioCatalogRepository`, `ExternalAudioCatalogRepository`)
  *   and Subtitles (`SubtitlePipeline`, `ExternalSubtitleEngine`) remain completely untouched.
  * - Streams are fetched via [StremioAddonClient.fetchAddonContentStreams] so normal Live TV
@@ -578,12 +581,20 @@ class AddonContentRepository @Inject constructor(
     ): Result<Unit> =
         refreshMutex.withLock {
             val signature = computeContentSignature(contentAddons)
+            val allInstalled = _installedAddonsCache.value
+            val installedCount = allInstalled.size
+            val disabledContentCount = allInstalled.count { !it.enabled && it.isPlayableContentAddon() }
             if (!force && signature == lastLoadedSignature) {
+                _status.value = _status.value.copy(
+                    installedAddonsCount = installedCount,
+                    disabledContentAddonsCount = disabledContentCount,
+                )
                 return@withLock Result.success(Unit)
             }
             lastLoadedSignature = signature
             val catalogAddons = selectEnabledCatalogAddons(contentAddons)
             val streamAddons = selectEnabledStreamAddons(contentAddons)
+            val streamOnlyCount = streamAddons.count { !it.canProvideCatalogContent() }
             val hasLive = contentAddons.any { it.supportsLiveTvContent() }
             val hasMovies = contentAddons.any { it.supportsMoviesContent() }
             val hasSeries = contentAddons.any { it.supportsSeriesContent() }
@@ -606,6 +617,10 @@ class AddonContentRepository @Inject constructor(
                     searchOnlyAddonsCount = 0,
                     enabledStreamAddonsCount = 0,
                     lastSyncedAtMs = null,
+                    installedAddonsCount = installedCount,
+                    disabledContentAddonsCount = disabledContentCount,
+                    enabledStreamOnlyAddonsCount = 0,
+                    catalogFetchSucceeded = false,
                 )
                 return@withLock Result.success(Unit)
             }
@@ -628,6 +643,10 @@ class AddonContentRepository @Inject constructor(
                     searchOnlyAddonsCount = 0,
                     enabledStreamAddonsCount = streamAddons.size,
                     lastSyncedAtMs = System.currentTimeMillis(),
+                    installedAddonsCount = installedCount,
+                    disabledContentAddonsCount = disabledContentCount,
+                    enabledStreamOnlyAddonsCount = streamOnlyCount,
+                    catalogFetchSucceeded = false,
                 )
                 return@withLock Result.success(Unit)
             }
@@ -643,6 +662,10 @@ class AddonContentRepository @Inject constructor(
                 addonErrors = emptyMap(),
                 sectionErrors = emptyMap(),
                 enabledStreamAddonsCount = streamAddons.size,
+                installedAddonsCount = installedCount,
+                disabledContentAddonsCount = disabledContentCount,
+                enabledStreamOnlyAddonsCount = streamOnlyCount,
+                catalogFetchSucceeded = false,
             )
 
             val errors = ConcurrentHashMap<String, String>()
@@ -702,6 +725,10 @@ class AddonContentRepository @Inject constructor(
                     searchOnlyAddonsCount = searchOnlyCounter.get(),
                     enabledStreamAddonsCount = streamAddons.size,
                     lastSyncedAtMs = System.currentTimeMillis(),
+                    installedAddonsCount = installedCount,
+                    disabledContentAddonsCount = disabledContentCount,
+                    enabledStreamOnlyAddonsCount = streamOnlyCount,
+                    catalogFetchSucceeded = errors.isEmpty() && effectiveSectionErrors.isEmpty(),
                 )
 
                 if (errors.isNotEmpty() && liveItems.isEmpty() && movieItems.isEmpty() && seriesItems.isEmpty()) {
@@ -1216,12 +1243,7 @@ class AddonContentRepository @Inject constructor(
         private val IMDB_REGEX = Regex("^tt\\d+$")
 
         fun selectEnabledContentAddons(addons: List<StremioAddon>): List<StremioAddon> =
-            addons.filter {
-                it.enabled &&
-                    !it.isDedicatedExternalAudioAddon() &&
-                    !it.id.equals(DefaultAddonsRegistry.SONIX_ADDONS_ID, ignoreCase = true) &&
-                    it.isPlayableContentAddon()
-            }
+            addons.filter { it.enabled && it.isPlayableContentAddon() }
 
         fun selectEnabledCatalogAddons(addons: List<StremioAddon>): List<StremioAddon> =
             addons.filter { it.enabled && it.canProvideCatalogContent() }

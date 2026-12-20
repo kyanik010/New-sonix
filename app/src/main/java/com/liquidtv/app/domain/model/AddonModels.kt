@@ -156,8 +156,7 @@ data class StremioAddon(
         id.equals(DefaultAddonsRegistry.SONIX_VIDEO_ADDON_ID, ignoreCase = true)
 
     private fun isProtectedNonContentDefault(): Boolean =
-        isDedicatedExternalAudioAddon() ||
-            id.equals(DefaultAddonsRegistry.CINEMETA_ID, ignoreCase = true) ||
+        id.equals(DefaultAddonsRegistry.CINEMETA_ID, ignoreCase = true) ||
             id.equals(DefaultAddonsRegistry.OPENSUBTITLES_V3_ID, ignoreCase = true) ||
             id.equals(DefaultAddonsRegistry.OPENSUBTITLES_PRO_ID, ignoreCase = true)
 
@@ -202,6 +201,17 @@ data class StremioAddon(
         if (isSonixAudio) {
             add(AddonRole.EXTERNAL_AUDIO)
             if (supportsResource("meta")) add(AddonRole.METADATA)
+            if (supportsResource("catalog") || supportsResource("stream")) {
+                if (declaresContentType("tv", "channel")) {
+                    add(AddonRole.CHANNELS)
+                }
+                if (declaresContentType("movie")) {
+                    add(AddonRole.MOVIES)
+                }
+                if (declaresContentType("series")) {
+                    add(AddonRole.SERIES)
+                }
+            }
             return@buildSet
         }
 
@@ -249,9 +259,10 @@ data class StremioAddon(
     }
 
     /**
-     * Returns true when this custom addon participates in Live TV, Movie, or Series discovery
-     * (`catalog`) or playback (`stream`), including independent Catalog-only and Stream-only addons.
-     * Explicitly returns false for OpenSubtitles, Cinemeta, and the protected SONIX ADDONS audio addon.
+     * Returns true when this addon participates in Live TV, Movie, or Series discovery
+     * (`catalog`) or playback (`stream`) based on its declared Manifest capabilities,
+     * including independent Catalog-only, Stream-only, and dual Audio+Video addons.
+     * Explicitly returns false for utility-only defaults (Cinemeta, OpenSubtitles).
      */
     fun isPlayableContentAddon(): Boolean {
         if (isProtectedNonContentDefault()) return false
@@ -279,8 +290,9 @@ data class StremioAddon(
 }
 
 /**
- * Live state describing which content addon capabilities are currently enabled and synced.
- * Subtitle, Metadata (Cinemeta), and External Audio (SONIX ADDONS) do NOT count as content addons.
+ * Live state describing which content addon capabilities are currently installed, enabled, and synced.
+ * Utility defaults (Cinemeta, OpenSubtitles) and audio-only addons do NOT count as video content addons;
+ * dual-capability addons (declaring both audio and video catalog/stream resources) participate in both paths independently.
  */
 data class AddonContentStatus(
     val enabledContentAddonsCount: Int = 0,
@@ -295,9 +307,16 @@ data class AddonContentStatus(
     val searchOnlyAddonsCount: Int = 0,
     val enabledStreamAddonsCount: Int = 0,
     val lastSyncedAtMs: Long? = null,
+    val installedAddonsCount: Int = 0,
+    val disabledContentAddonsCount: Int = 0,
+    val enabledStreamOnlyAddonsCount: Int = 0,
+    val catalogFetchSucceeded: Boolean = false,
 ) {
     val hasAnyContentAddonEnabled: Boolean
         get() = enabledContentAddonsCount > 0
+
+    val hasAnyAddonInstalled: Boolean
+        get() = installedAddonsCount > 0
 
     val primaryErrorMessage: String?
         get() = addonErrors.values.firstOrNull { it.isNotBlank() }

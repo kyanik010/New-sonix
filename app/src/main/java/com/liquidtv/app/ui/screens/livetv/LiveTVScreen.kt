@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import coil.compose.AsyncImage
+import com.liquidtv.app.domain.model.AddonContentStatus
 import com.liquidtv.app.domain.model.Category
 import com.liquidtv.app.domain.model.Channel
 import com.liquidtv.app.domain.model.ChannelEpgSummary
@@ -102,6 +103,7 @@ fun LiveTVScreen(
                     filterTitle = filterLanguage ?: filterCountry ?: uiState.filter.category
                         ?: if (uiState.filter.showFavoritesOnly) "القنوات المفضلة" else "البث المباشر",
                     channelsCount = uiState.channels.size,
+                    isLoading = uiState.isLoading,
                     sortOrder = uiState.filter.sortOrder,
                     viewMode = uiState.viewMode,
                     isWide = isWide,
@@ -174,6 +176,9 @@ fun LiveTVScreen(
                                 selectedChannelId = uiState.selectedChannel?.id,
                                 viewMode = uiState.viewMode,
                                 compactHeight = isCompactHeight,
+                                totalChannelsCount = uiState.totalChannelsCount,
+                                favoritesOnly = uiState.filter.showFavoritesOnly,
+                                addonContentStatus = uiState.addonContentStatus,
                                 onChannelFocused = viewModel::selectChannelForPreview,
                                 onChannelClicked = { channel ->
                                     if (uiState.selectedChannel?.id == channel.id) {
@@ -245,6 +250,9 @@ fun LiveTVScreen(
                         selectedChannelId = uiState.selectedChannel?.id,
                         viewMode = uiState.viewMode,
                         compactHeight = false,
+                        totalChannelsCount = uiState.totalChannelsCount,
+                        favoritesOnly = uiState.filter.showFavoritesOnly,
+                        addonContentStatus = uiState.addonContentStatus,
                         onChannelFocused = viewModel::selectChannelForPreview,
                         onChannelClicked = { ch -> onChannelClick(ch.id) },
                         onChannelPlayDirect = { ch -> onChannelClick(ch.id) },
@@ -332,6 +340,7 @@ fun LiveTVScreen(
 private fun LiveTVHeader(
     filterTitle: String,
     channelsCount: Int,
+    isLoading: Boolean,
     sortOrder: SortOrder,
     viewMode: ViewMode,
     isWide: Boolean,
@@ -380,7 +389,7 @@ private fun LiveTVHeader(
                     borderAlpha = 0.28f,
                 ) {
                     Text(
-                        text = "$channelsCount قناة متاحة",
+                        text = if (isLoading && channelsCount == 0) "جاري التحميل…" else "$channelsCount قناة متاحة",
                         style = LiquidTypography.LabelSmall,
                         color = colors.textSecondary,
                         maxLines = 1,
@@ -459,7 +468,7 @@ private fun LiveTVHeader(
                         borderAlpha = 0.28f,
                     ) {
                         Text(
-                            text = "$channelsCount قناة متاحة",
+                            text = if (isLoading && channelsCount == 0) "جاري التحميل…" else "$channelsCount قناة متاحة",
                             style = LiquidTypography.LabelSmall,
                             color = colors.textSecondary,
                             maxLines = 1,
@@ -691,6 +700,9 @@ private fun LiveChannelsPane(
     selectedChannelId: String?,
     viewMode: ViewMode,
     compactHeight: Boolean,
+    totalChannelsCount: Int,
+    favoritesOnly: Boolean,
+    addonContentStatus: AddonContentStatus,
     onChannelFocused: (Channel) -> Unit,
     onChannelClicked: (Channel) -> Unit,
     onChannelPlayDirect: (Channel) -> Unit,
@@ -700,6 +712,20 @@ private fun LiveChannelsPane(
 ) {
     if (channels.isEmpty()) {
         val colors = AppTheme.colors
+        val (titleText, subtitleText) = when {
+            favoritesOnly && totalChannelsCount > 0 ->
+                "لا توجد قنوات مفضلة حالياً" to "أضف قنوات إلى المفضلة لتظهر هنا بسرعة."
+            totalChannelsCount > 0 ->
+                "لا توجد قنوات مطابقة" to "جرّب اختيار تصنيف آخر أو تحديث القائمة من الإعدادات."
+            addonContentStatus.installedAddonsCount == 0 && !addonContentStatus.hasEnabledLiveAddon ->
+                "لا توجد إضافات مثبّتة حالياً" to "توجّه إلى قسم الإعدادات والإضافات لتثبيت إضافة قنوات فيديو."
+            addonContentStatus.disabledContentAddonsCount > 0 && !addonContentStatus.hasEnabledLiveAddon ->
+                "إضافات القنوات مثبّتة لكنها غير مفعّلة" to "فعّل الإضافة من قسم الإعدادات والإضافات ثم حدّث القائمة."
+            !addonContentStatus.hasEnabledLiveAddon ->
+                "لا توجد إضافة مفعّلة توفّر قنوات فيديو" to "ثبّت أو فعّل إضافة تعلن عن نوع tv أو channel في ملف Manifest."
+            else ->
+                "الكتالوج فارغ حالياً" to "تم تحميل الكتالوج بنجاح لكنه لا يحتوي على قنوات متاحة حالياً."
+        }
         Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(
                 modifier = Modifier.padding(24.dp),
@@ -707,8 +733,8 @@ private fun LiveChannelsPane(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Icon(Icons.Filled.Tv, null, tint = colors.muted, modifier = Modifier.size(46.dp))
-                Text("لا توجد قنوات مطابقة", style = LiquidTypography.TitleLarge, color = colors.text)
-                Text("جرّب اختيار تصنيف آخر أو تحديث القائمة من الإعدادات.", style = LiquidTypography.BodySmall, color = colors.textSecondary)
+                Text(titleText, style = LiquidTypography.TitleLarge, color = colors.text)
+                Text(subtitleText, style = LiquidTypography.BodySmall, color = colors.textSecondary)
             }
         }
         return

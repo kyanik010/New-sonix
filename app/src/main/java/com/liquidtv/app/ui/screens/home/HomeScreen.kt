@@ -251,8 +251,20 @@ fun HomeScreen(
                                         tint = colors.accentText,
                                         modifier = Modifier.size(50.dp),
                                     )
+                                    val noAddonsInstalled = !state.hasInstalledAddons
+                                    val disabledOnly = state.hasInstalledAddons && state.hasDisabledContentAddons
+                                    val titleText = when {
+                                        noAddonsInstalled -> "لا توجد إضافات مثبّتة حالياً"
+                                        disabledOnly -> "توجد إضافات مثبّتة لكنها غير مفعّلة"
+                                        else -> "الإضافات المثبّتة لا توفّر كتالوجات فيديو متوافقة"
+                                    }
+                                    val bodyText = when {
+                                        noAddonsInstalled -> "توجّه إلى قسم الإعدادات والإضافات، وقم بتفعيل إضافتك المفضلة للاستمتاع بمحتوى القنوات والأفلام والمسلسلات."
+                                        disabledOnly -> "إضافة المحتوى مثبّتة بالفعل لكنها معطّلة. فعّلها من قسم الإعدادات والإضافات لعرض القنوات والأفلام والمسلسلات."
+                                        else -> "توجد إضافات مثبّتة لكنها لا تعلن عن كتالوجات فيديو متوافقة حالياً. أضف أو فعّل إضافة تدعم tv أو channel أو movie أو series."
+                                    }
                                     Text(
-                                        text = "لا توجد إضافات مثبّتة حالياً",
+                                        text = titleText,
                                         style = LiquidTypography.TitleMedium.copy(
                                             fontFamily = CairoFontFamily,
                                             fontWeight = FontWeight.ExtraBold,
@@ -262,7 +274,7 @@ fun HomeScreen(
                                         modifier = Modifier.testTag("home_no_addons_title"),
                                     )
                                     Text(
-                                        text = "توجّه إلى قسم الإعدادات والإضافات، وقم بتفعيل إضافتك المفضلة للاستمتاع بمحتوى القنوات والأفلام والمسلسلات.",
+                                        text = bodyText,
                                         style = LiquidTypography.BodySmall.copy(
                                             fontFamily = CairoFontFamily,
                                             lineHeight = 20.sp,
@@ -308,13 +320,13 @@ fun HomeScreen(
                                         modifier = Modifier.size(48.dp),
                                     )
                                     Text(
-                                        text = "الإضافة مفعّلة لكن لا يوجد محتوى متاح حالياً",
+                                        text = "تم تحميل الكتالوج بنجاح لكنه فارغ حالياً",
                                         style = LiquidTypography.TitleMedium,
                                         color = colors.text,
                                         textAlign = TextAlign.Center,
                                     )
                                     Text(
-                                        text = "تحقق من إعدادات الإضافات أو جرّب تحديث المحتوى لجلب القنوات والأفلام والمسلسلات.",
+                                        text = "تحقق من إعدادات الإضافات أو جرّب تحديث المحتوى لاحقاً.",
                                         style = LiquidTypography.BodySmall,
                                         color = colors.textSecondary,
                                         textAlign = TextAlign.Center,

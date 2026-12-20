@@ -3,6 +3,7 @@ package com.liquidtv.app.ui.screens.livetv
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.liquidtv.app.domain.model.AddonContentStatus
 import com.liquidtv.app.domain.model.Category
 import com.liquidtv.app.domain.model.Channel
 import com.liquidtv.app.domain.model.ChannelEpgSummary
@@ -35,6 +36,7 @@ data class LiveTVUiState(
     val isLoading: Boolean = true,
     val viewMode: ViewMode = ViewMode.LIST,
     val error: String? = null,
+    val addonContentStatus: AddonContentStatus = AddonContentStatus(),
 )
 
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
@@ -115,9 +117,10 @@ class LiveTVViewModel @Inject constructor(
     private val baseStateFlow: Flow<LiveTVUiState> = combine(
         filteredCatalogFlow,
         channelRepository.getPlaylistInfo(),
+        channelRepository.observeAddonContentStatus(),
         _viewMode,
         _selectedChannelId,
-    ) { catalog, playlistInfo, viewMode, selectedId ->
+    ) { catalog, playlistInfo, addonStatus, viewMode, selectedId ->
         val activeChannel = catalog.channels.firstOrNull { it.id == selectedId } ?: catalog.channels.firstOrNull()
         LiveTVUiState(
             channels = catalog.channels,
@@ -126,9 +129,10 @@ class LiveTVViewModel @Inject constructor(
             favoritesCount = catalog.favoritesCount,
             selectedChannel = activeChannel,
             filter = catalog.filter,
-            isLoading = playlistInfo.isLoading,
+            isLoading = playlistInfo.isLoading || addonStatus.isSyncing,
             viewMode = viewMode,
-            error = playlistInfo.errorForSection(SyncSection.LIVE),
+            error = playlistInfo.errorForSection(SyncSection.LIVE) ?: addonStatus.sectionErrors[SyncSection.LIVE],
+            addonContentStatus = addonStatus,
         )
     }
 
