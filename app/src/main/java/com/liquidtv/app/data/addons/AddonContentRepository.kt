@@ -76,6 +76,7 @@ class AddonContentRepository @Inject constructor(
     private val _resumeByItemId = MutableStateFlow<Map<String, Long>>(emptyMap())
 
     private val addonById = ConcurrentHashMap<String, StremioAddon>()
+    @Volatile
     private var lastLoadedSignature: String? = null
 
     val contentStatus: StateFlow<AddonContentStatus> = _status.asStateFlow()
@@ -380,7 +381,11 @@ class AddonContentRepository @Inject constructor(
         addonById.clear()
         addons.forEach { addonById[it.id] = it }
         val contentAddons = selectEnabledContentAddons(addons)
-        if (force) lastLoadedSignature = null
+        val signature = computeContentSignature(contentAddons)
+        if (!force && signature == lastLoadedSignature) {
+            return@withContext Result.success(Unit)
+        }
+        lastLoadedSignature = signature
         syncContentAddons(contentAddons)
     }
 
