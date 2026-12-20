@@ -194,11 +194,7 @@ class AddonContentRepository @Inject constructor(
                     addonById.clear()
                     addons.forEach { addonById[it.id] = it }
                     val contentAddons = selectEnabledContentAddons(addons)
-                    val signature = computeContentSignature(contentAddons)
-                    if (signature != lastLoadedSignature) {
-                        lastLoadedSignature = signature
-                        syncContentAddons(contentAddons)
-                    }
+                    syncContentAddons(contentAddons, force = false)
                 }
         }
     }
@@ -381,12 +377,7 @@ class AddonContentRepository @Inject constructor(
         addonById.clear()
         addons.forEach { addonById[it.id] = it }
         val contentAddons = selectEnabledContentAddons(addons)
-        val signature = computeContentSignature(contentAddons)
-        if (!force && signature == lastLoadedSignature) {
-            return@withContext Result.success(Unit)
-        }
-        lastLoadedSignature = signature
-        syncContentAddons(contentAddons)
+        syncContentAddons(contentAddons, force = force)
     }
 
     suspend fun loadSeriesDetails(seriesId: String): Result<Unit> = withContext(Dispatchers.IO) {
@@ -581,8 +572,16 @@ class AddonContentRepository @Inject constructor(
             }
         }
 
-    private suspend fun syncContentAddons(contentAddons: List<StremioAddon>): Result<Unit> =
+    private suspend fun syncContentAddons(
+        contentAddons: List<StremioAddon>,
+        force: Boolean = true,
+    ): Result<Unit> =
         refreshMutex.withLock {
+            val signature = computeContentSignature(contentAddons)
+            if (!force && signature == lastLoadedSignature) {
+                return@withLock Result.success(Unit)
+            }
+            lastLoadedSignature = signature
             val catalogAddons = selectEnabledCatalogAddons(contentAddons)
             val streamAddons = selectEnabledStreamAddons(contentAddons)
             val hasLive = contentAddons.any { it.supportsLiveTvContent() }
