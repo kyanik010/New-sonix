@@ -17,24 +17,33 @@ import org.junit.Test
 class SonixAddonsArchitectureTest {
 
     @Test
-    fun defaultAddons_arePreservedAndNeverCountAsContentAddons() {
+    fun defaultAddons_arePreservedAndOnlySonixVideoCountsAsContentAddon() {
         val defaults = DefaultAddonsRegistry.defaultAddons
-        assertEquals(4, defaults.size)
+        assertEquals(5, defaults.size)
 
         val ids = defaults.map { it.id }.toSet()
         assertTrue(DefaultAddonsRegistry.CINEMETA_ID in ids)
         assertTrue(DefaultAddonsRegistry.OPENSUBTITLES_V3_ID in ids)
         assertTrue(DefaultAddonsRegistry.OPENSUBTITLES_PRO_ID in ids)
         assertTrue(DefaultAddonsRegistry.SONIX_ADDONS_ID in ids)
+        assertTrue(DefaultAddonsRegistry.SONIX_VIDEO_ADDON_ID in ids)
 
         for (addon in defaults) {
             assertTrue("Protected default should be recognized: ${addon.id}", addon.isProtectedDefault())
-            assertFalse(
-                "Default utility addon must NOT count as a content addon: ${addon.id}",
-                addon.isPlayableContentAddon(),
-            )
+            if (addon.id == DefaultAddonsRegistry.SONIX_VIDEO_ADDON_ID) {
+                assertTrue(
+                    "Default SONIX VIDEO addon must count as a content addon: ${addon.id}",
+                    addon.isPlayableContentAddon(),
+                )
+            } else {
+                assertFalse(
+                    "Default utility/audio addon must NOT count as a content addon: ${addon.id}",
+                    addon.isPlayableContentAddon(),
+                )
+            }
         }
-        assertTrue(AddonContentRepository.selectEnabledContentAddons(defaults).isEmpty())
+        val enabledContent = AddonContentRepository.selectEnabledContentAddons(defaults)
+        assertEquals(listOf(DefaultAddonsRegistry.SONIX_VIDEO_ADDON_ID), enabledContent.map { it.id })
     }
 
     @Test
@@ -51,7 +60,8 @@ class SonixAddonsArchitectureTest {
             "https://28f6c7afa502-sonix-addons-docker.baby-beamup.club/manifest.json",
             sonixAfter.url,
         )
-        assertEquals(4, merged.size)
+        assertEquals(5, merged.size)
+        assertTrue(merged.first { it.id == DefaultAddonsRegistry.SONIX_VIDEO_ADDON_ID }.enabled)
     }
 
     @Test

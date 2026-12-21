@@ -557,6 +557,8 @@ object DefaultAddonsRegistry {
     const val OPENSUBTITLES_PRO_ID = "opensubtitles-pro"
     const val SONIX_ADDONS_ID = "org.stremio.vavoo.clean"
     const val SONIX_VIDEO_ADDON_ID = "org.stremio.sonix.video"
+    const val SONIX_VIDEO_MANIFEST_URL = "https://28f6c7afa502-sonix-video-docker.baby-beamup.club/manifest.json"
+    const val SONIX_VIDEO_VERIFIED_VERSION = "5.1.0"
 
     private val EXCLUDED_LEGACY_IDS = setOf("sonix.audio")
 
@@ -611,6 +613,19 @@ object DefaultAddonsRegistry {
             source = AddonSource.DEFAULT,
             configurationRequired = false,
         ),
+        StremioAddon(
+            id = SONIX_VIDEO_ADDON_ID,
+            name = "SONIX VIDEO",
+            version = SONIX_VIDEO_VERIFIED_VERSION,
+            description = "SONIX VIDEO — Independent Stremio live TV video addon (isolated from the external audio addon).",
+            url = SONIX_VIDEO_MANIFEST_URL,
+            types = listOf("tv"),
+            resources = listOf("catalog", "meta", "stream"),
+            enabled = true,
+            source = AddonSource.DEFAULT,
+            configurationRequired = false,
+            idPrefixes = listOf("snxvid_"),
+        ),
     )
 
     private val defaultIds = defaultAddons.map { it.id.lowercase() }.toSet()
@@ -631,16 +646,18 @@ object DefaultAddonsRegistry {
                 .takeIf { it >= 0 }
                 ?: filtered.indexOfFirst { candidate ->
                     val sameUrl = candidate.url.trim().trimEnd('/').equals(normalizedSeedUrl, ignoreCase = true)
-                    val isVideoVsAudio = seed.id.equals(SONIX_ADDONS_ID, ignoreCase = true) &&
-                        candidate.isDedicatedVideoAddon()
+                    val isVideoVsAudio = (seed.id.equals(SONIX_ADDONS_ID, ignoreCase = true) && candidate.isDedicatedVideoAddon()) ||
+                        (seed.id.equals(SONIX_VIDEO_ADDON_ID, ignoreCase = true) && candidate.isDedicatedExternalAudioAddon())
                     sameUrl && !isVideoVsAudio
                 }
             if (idx < 0) {
                 filtered.add(seed)
             } else {
                 val existing = filtered[idx]
+                val isSonixVideo = seed.id.equals(SONIX_VIDEO_ADDON_ID, ignoreCase = true)
                 // Preserve all user-stored fields (enabled, url, catalogs, custom metadata, etc.)
-                // across ALL protected auto-installed addons; only backfill missing blank fields from seed.
+                // across existing protected addons. For the default SONIX VIDEO addon, ensure it
+                // stays enabled and marked as DEFAULT on initialization/migration without duplicates.
                 filtered[idx] = existing.copy(
                     id = seed.id,
                     name = existing.name.ifBlank { seed.name },
@@ -649,9 +666,13 @@ object DefaultAddonsRegistry {
                     url = existing.url.ifBlank { seed.url },
                     types = existing.types.ifEmpty { seed.types },
                     resources = existing.resources.ifEmpty { seed.resources },
+                    enabled = if (isSonixVideo) true else existing.enabled,
+                    source = if (isSonixVideo) AddonSource.DEFAULT else existing.source,
+                    configurationRequired = if (isSonixVideo) false else existing.configurationRequired,
                     hasSearchCatalog = existing.hasSearchCatalog || seed.hasSearchCatalog,
                     searchCatalogIdsByType = existing.searchCatalogIdsByType.ifEmpty { seed.searchCatalogIdsByType },
                     catalogs = existing.catalogs.ifEmpty { seed.catalogs },
+                    idPrefixes = existing.idPrefixes.ifEmpty { seed.idPrefixes },
                 )
             }
         }

@@ -19,6 +19,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.liquidtv.app.data.addons.AddonContentRepository
+import com.liquidtv.app.data.addons.SonixVideoStreamSelector
 import com.liquidtv.app.data.remote.LoadedExternalSubtitle
 import com.liquidtv.app.data.audio.AddonAudioCatalogRepository
 import com.liquidtv.app.data.audio.AudioSourceClassifier
@@ -434,7 +435,12 @@ class PlayerViewModel @Inject constructor(
             }
             _currentPlaybackMetrics.value?.let { metrics ->
                 recordDiagnosticSnapshot(metrics)
-                runCatching { Log.i(TAG, "Playback ready: ${metrics.toSanitizedSummary()}") }
+                runCatching {
+                    Log.i(
+                        TAG,
+                        "Playback ready (winning source=${metrics.candidateAddedReason}): ${metrics.toSanitizedSummary()}",
+                    )
+                }
             }
             _state.update {
                 it.copy(
@@ -1054,18 +1060,34 @@ class PlayerViewModel @Inject constructor(
             }
             return null
         }
+        val primaryLabel = listOf(primary.name, primary.title)
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+            .ifBlank { "primary" }
         val resolvedChannel = channel.copy(
             streamUrl = primary.url,
+            containerExtension = SonixVideoStreamSelector.inferExplicitExtension(primary.url)
+                ?: channel.containerExtension,
             httpHeaders = primary.headers.ifEmpty { channel.httpHeaders },
         )
         val extra = streams.drop(1).take(MAX_PLAYBACK_CANDIDATES - 1).mapIndexed { idx, s ->
+            val altLabel = s.name.trim().ifBlank { "alt_${idx + 1}" }
             PlaybackCandidate(
                 url = s.url,
-                explicitExtension = null,
+                explicitExtension = SonixVideoStreamSelector.inferExplicitExtension(s.url),
                 forceAutoSniff = false,
                 headers = s.headers,
                 kind = CandidateKind.DIRECT_SOURCE,
-                addedReason = "addon_stream_alt_${idx + 1}",
+                addedReason = "addon_stream_${idx + 2}_${LogSanitizer.sanitizeMessage(altLabel)}",
+            )
+        }
+        runCatching {
+            Log.i(
+                TAG,
+                "Addon playback plan for '${LogSanitizer.sanitizeMessage(channel.name)}': " +
+                    "total=${streams.size}, primary='${LogSanitizer.sanitizeMessage(primaryLabel)}' " +
+                    "headers=${resolvedChannel.httpHeaders.keys.sorted()} " +
+                    "url=${LogSanitizer.sanitizeUrl(primary.url)}, alts=${extra.size}",
             )
         }
         _state.update { it.copy(channel = resolvedChannel) }
@@ -1417,7 +1439,7 @@ class PlayerViewModel @Inject constructor(
                             }
                     }
                 }
-            } else if (channel.mediaType == MediaType.LIVE) {
+            } else if (channel.addonId.isNullOrBlank() && channel.mediaType == MediaType.LIVE) {
                 val cleanUrl = channel.streamUrl.trim()
                 val cleanPathNoQuery = cleanUrl.substringBefore('?').substringBefore('#')
                 val suffixTail = cleanUrl.substring(cleanPathNoQuery.length)
@@ -1558,26 +1580,49 @@ class PlayerViewModel @Inject constructor(
             if (playerPos > 5_000L) playerPos else activeInitialResumeMs
         } else 0L
 
+        val currentFailedUrl = activeCandidates.getOrNull(activeCandidateIndex)?.url ?: lastSubmittedUrl
+        val hasDistinctUntriedAddonCandidate = !activeChannel.addonId.isNullOrBlank() &&
+            activeCandidates.indices.any { idx ->
+                idx > activeCandidateIndex &&
+                    idx !in failedCandidateIndices &&
+                    activeCandidates[idx].kind == CandidateKind.DIRECT_SOURCE &&
+                    activeCandidates[idx].url != currentFailedUrl
+            }
         val maxRetries = currentPrefs.maxRetries.coerceIn(0, 5)
         val hasCustomUa = activeChannel.httpHeaders.keys.any { it.equals("User-Agent", ignoreCase = true) }
         val canTryUaFallback = classification.allowUserAgentFallback && !hasCustomUa && !uaFallbackInjected
-        val tryAlternate = classification.shouldTryAlternateCandidate || canTryUaFallback
+        val tryAlternate = classification.shouldTryAlternateCandidate ||
+            canTryUaFallback ||
+            hasDistinctUntriedAddonCandidate
 
         retryJob?.cancel()
         retryJob = viewModelScope.launch {
             try {
                 if (tryAlternate) {
-                    resolveAndAppendFallbackCandidates(activeChannel, classification)
+                    if (!hasDistinctUntriedAddonCandidate) {
+                        resolveAndAppendFallbackCandidates(activeChannel, classification)
+                    }
                     val nextUntriedIdx = findNextUntriedCandidateIndex(
                         afterIndex = activeCandidateIndex,
                         failedHost = extractHostLower(activeCandidates.getOrNull(activeCandidateIndex)?.url),
-                        allowSameHost = classification.sameHostAlternatesViable,
+                        allowSameHost = classification.sameHostAlternatesViable || hasDistinctUntriedAddonCandidate,
                     )
                     if (isActive &&
                         sessionId == activeSessionId &&
                         _state.value.channel?.id == activeChannel.id &&
                         nextUntriedIdx != null
                     ) {
+                        val nextCand = activeCandidates.getOrNull(nextUntriedIdx)
+                        runCatching {
+                            Log.i(
+                                TAG,
+                                "Switching to next playback candidate for '${LogSanitizer.sanitizeMessage(activeChannel.name)}': " +
+                                    "next=${nextUntriedIdx + 1}/${activeCandidates.size} " +
+                                    "reason=${nextCand?.addedReason.orEmpty()} " +
+                                    "after=${classification.category.name} " +
+                                    "url=${LogSanitizer.sanitizeUrl(nextCand?.url)}",
+                            )
+                        }
                         activeCandidateIndex = nextUntriedIdx
                         _state.update {
                             it.copy(
@@ -1675,12 +1720,17 @@ class PlayerViewModel @Inject constructor(
                                 finalOutcomeReason = "terminal_${classification.category.name}",
                             )
                         }
+                        val terminalMessage = if (!activeChannel.addonId.isNullOrBlank() && activeCandidates.size > 1) {
+                            "تعذّر تشغيل القناة: فشلت جميع مصادر البث المتاحة حالياً (${activeCandidates.size})."
+                        } else {
+                            PlayerMediaHelper.formatPlaybackError(error)
+                        }
                         _state.update {
                             it.copy(
                                 isRetrying = false,
                                 isBuffering = false,
                                 isError = true,
-                                errorMessage = PlayerMediaHelper.formatPlaybackError(error),
+                                errorMessage = terminalMessage,
                                 videoPlaybackState = failedVideoState,
                             )
                         }

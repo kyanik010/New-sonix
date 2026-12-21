@@ -565,9 +565,34 @@ class AddonContentRepository @Inject constructor(
                 }.awaitAll().flatten()
             }
 
-            val deduped = results.distinctBy { it.url }
+            val isDedicatedVideoChannel = channel.addonId.equals(
+                DefaultAddonsRegistry.SONIX_VIDEO_ADDON_ID,
+                ignoreCase = true,
+            ) || results.any {
+                it.sourceAddonId.equals(DefaultAddonsRegistry.SONIX_VIDEO_ADDON_ID, ignoreCase = true)
+            }
+            val deduped = if (isDedicatedVideoChannel) {
+                results.distinctBy { "${it.url}|${it.headers.entries.sortedBy { e -> e.key.lowercase() }}" }
+            } else {
+                results.distinctBy { it.url }
+            }
             if (deduped.isNotEmpty()) {
-                Result.success(deduped)
+                if (isDedicatedVideoChannel) {
+                    val report = SonixVideoStreamSelector.selectAndLog(
+                        channelName = channel.name,
+                        streams = deduped,
+                    )
+                    val ordered = report.ranked.map { it.stream }
+                    if (ordered.isNotEmpty()) {
+                        Result.success(ordered)
+                    } else {
+                        Result.failure(
+                            IllegalStateException("لا توجد مصادر فيديو صالحة متاحة لقناة (${channel.name}) بعد فحص الروابط واستبعاد المصادر غير المرغوبة."),
+                        )
+                    }
+                } else {
+                    Result.success(deduped)
+                }
             } else if (errors.isNotEmpty()) {
                 val detail = errors.values.joinToString(" | ")
                 Result.failure(IllegalStateException("تعذر جلب رابط البث من الإضافات: $detail"))

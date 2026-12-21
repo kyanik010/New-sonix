@@ -106,7 +106,7 @@ class AddonsSystemTest {
     @Test
     fun `DefaultAddonsRegistry seeds Cinemeta OpenSubtitles and SONIX ADDONS and strictly excludes SONIX AUDIO`() {
         val defaults = DefaultAddonsRegistry.defaultAddons
-        assertEquals(4, defaults.size)
+        assertEquals(5, defaults.size)
         assertTrue(defaults.any { it.id == "com.linvo.cinemeta" && it.version == "3.0.14" })
         assertTrue(defaults.any { it.id == "org.stremio.opensubtitlesv3" && it.version == "1.0.0" })
         assertTrue(defaults.any { it.id == "opensubtitles-pro" && it.version == "0.1.0" })
@@ -132,9 +132,10 @@ class AddonsSystemTest {
         )
         val cleaned = DefaultAddonsRegistry.ensureDefaults(legacyList)
         assertFalse(cleaned.any { it.id == "sonix.audio" || it.name == "SONIX AUDIO" })
-        assertEquals(4, cleaned.size)
+        assertEquals(5, cleaned.size)
         assertFalse(cleaned.first { it.id == "com.linvo.cinemeta" }.enabled)
         assertTrue(cleaned.any { it.id == "org.stremio.vavoo.clean" && it.enabled })
+        assertTrue(cleaned.any { it.id == DefaultAddonsRegistry.SONIX_VIDEO_ADDON_ID && it.enabled })
 
         // Existing user who already installed/configured SONIX ADDONS keeps enabled=false, custom URL, catalogs, and no duplicates
         val preInstalledSonix = sonix.copy(
@@ -146,7 +147,7 @@ class AddonsSystemTest {
         val migratedExisting = DefaultAddonsRegistry.ensureDefaults(
             listOf(defaults[0], defaults[1], defaults[2], preInstalledSonix),
         )
-        assertEquals(4, migratedExisting.size)
+        assertEquals(5, migratedExisting.size)
         assertEquals(1, migratedExisting.count { it.id == "org.stremio.vavoo.clean" })
         val preserved = migratedExisting.first { it.id == "org.stremio.vavoo.clean" }
         assertFalse(preserved.enabled)
@@ -184,8 +185,9 @@ class AddonsSystemTest {
     fun `AddonPreferencesDataStore persists defaults, custom addons, toggles, and excludes legacy audio addon`() = runTest {
         val store = AddonPreferencesDataStore(context)
         val initial = store.getInstalledAddonsOnce()
-        assertEquals(4, initial.size)
+        assertEquals(5, initial.size)
         assertTrue(initial.any { it.id == "org.stremio.vavoo.clean" && it.enabled })
+        assertTrue(initial.any { it.id == DefaultAddonsRegistry.SONIX_VIDEO_ADDON_ID && it.enabled })
 
         // Toggling SONIX ADDONS enabled/disabled persists properly
         store.setAddonEnabled("org.stremio.vavoo.clean", false)
@@ -212,7 +214,7 @@ class AddonsSystemTest {
             source = AddonSource.CUSTOM,
         )
         store.upsertAddon(custom)
-        assertEquals(5, store.getInstalledAddonsOnce().size)
+        assertEquals(6, store.getInstalledAddonsOnce().size)
 
         store.setAddonEnabled("org.custom.subs", false)
         assertFalse(store.getInstalledAddonsOnce().first { it.id == "org.custom.subs" }.enabled)
@@ -223,7 +225,7 @@ class AddonsSystemTest {
 
         // Custom addon can be removed
         store.removeAddon("org.custom.subs")
-        assertEquals(4, store.getInstalledAddonsOnce().size)
+        assertEquals(5, store.getInstalledAddonsOnce().size)
 
         // Language & style persistence
         store.setPreferredSubtitleSearchLanguage("en")
@@ -348,9 +350,9 @@ class AddonsSystemTest {
         // Normalized without trailing /manifest.json
         vm.onManifestUrlChanged("$baseUrl/my-addon")
         vm.installManualManifestUrl()
-        waitUntilCondition { vm.uiState.value.installedAddons.size == 5 }
+        waitUntilCondition { vm.uiState.value.installedAddons.size == 6 }
         val installed = vm.uiState.value.installedAddons
-        assertEquals(5, installed.size)
+        assertEquals(6, installed.size)
         val added = installed.first { it.id == "com.example.mysubs" }
         assertEquals("1.0.0", added.version)
 
@@ -358,7 +360,7 @@ class AddonsSystemTest {
         vm.onManifestUrlChanged("$baseUrl/my-addon/manifest.json")
         vm.installManualManifestUrl()
         waitUntilCondition { vm.uiState.value.statusMessage.orEmpty().contains("مسبقاً") }
-        assertEquals(5, vm.uiState.value.installedAddons.size)
+        assertEquals(6, vm.uiState.value.installedAddons.size)
         assertTrue(vm.uiState.value.statusMessage.orEmpty().contains("مسبقاً"))
 
         // Refresh updates manifest version
