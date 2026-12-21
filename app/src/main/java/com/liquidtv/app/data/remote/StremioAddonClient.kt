@@ -811,11 +811,11 @@ class StremioAddonClient @Inject constructor(
         val manifest = raw.optJSONObject("manifest") ?: raw
         val transportObj = raw.optJSONObject("transport")
         val rawUrl = explicitUrl
-            ?: raw.optString("url").takeIf { it.isNotBlank() }
             ?: raw.optString("manifestUrl").takeIf { it.isNotBlank() }
             ?: raw.optString("transportUrl").takeIf { it.isNotBlank() }
             ?: raw.optString("manifest_url").takeIf { it.isNotBlank() }
             ?: transportObj?.optString("url")?.takeIf { it.isNotBlank() }
+            ?: raw.optString("url").takeIf { it.isNotBlank() }
             ?: fallback?.url.orEmpty()
 
         val trimmedUrl = rawUrl.trim()
@@ -830,12 +830,23 @@ class StremioAddonClient @Inject constructor(
         if (name.isBlank()) return null
 
         val normalizedUrl = normalizeManifestUrl(trimmedUrl)
-        val id = raw.optString("id").trim()
+        val rawId = raw.optString("id").trim()
             .ifBlank { manifest.optString("id").trim() }
             .ifBlank { fallback?.id.orEmpty() }
             .ifBlank { normalizedUrl }
 
-        if (DefaultAddonsRegistry.isExcludedLegacyAddon(id, name)) return null
+        if (DefaultAddonsRegistry.isExcludedLegacyAddon(rawId, name)) return null
+
+        val effectiveSource = fallback?.source ?: source
+        val id = if (fallback?.id?.equals(DefaultAddonsRegistry.SONIX_ADDONS_ID, ignoreCase = true) == true) {
+            rawId
+        } else {
+            DefaultAddonsRegistry.resolveNonCollidingVideoAddonId(
+                rawId = rawId,
+                manifestUrl = normalizedUrl,
+                source = effectiveSource,
+            )
+        }
 
         val version = raw.optString("version").trim()
             .ifBlank { manifest.optString("version").trim() }

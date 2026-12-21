@@ -225,6 +225,27 @@ class AddonsSystemTest {
         store.removeAddon("org.custom.subs")
         assertEquals(4, store.getInstalledAddonsOnce().size)
 
+        // Colliding third-party video addon (e.g. TvVoo with org.stremio.vavoo.clean) must coexist with SONIX ADDONS
+        val collidingVideo = StremioAddon(
+            id = DefaultAddonsRegistry.SONIX_ADDONS_ID,
+            name = "TvVoo",
+            version = "5.1.0",
+            url = "https://tvvoo.example/cfg-ar/manifest.json",
+            types = listOf("tv"),
+            resources = listOf("catalog", "meta", "stream"),
+            source = AddonSource.COMMUNITY,
+        )
+        store.upsertAddon(collidingVideo)
+        val afterVideoInstall = store.getInstalledAddonsOnce()
+        assertEquals(5, afterVideoInstall.size)
+        val keptSonix = afterVideoInstall.first { it.id == DefaultAddonsRegistry.SONIX_ADDONS_ID }
+        assertEquals(DefaultAddonsRegistry.SONIX_ADDONS_URL, keptSonix.url)
+        val storedVideo = afterVideoInstall.first { it.url == "https://tvvoo.example/cfg-ar/manifest.json" }
+        assertTrue(storedVideo.isDedicatedVideoAddon())
+        assertFalse(storedVideo.isDedicatedExternalAudioAddon())
+        store.removeAddon(storedVideo.id)
+        assertEquals(4, store.getInstalledAddonsOnce().size)
+
         // Language & style persistence
         store.setPreferredSubtitleSearchLanguage("en")
         assertEquals("en", store.getPreferredSubtitleSearchLanguageOnce())

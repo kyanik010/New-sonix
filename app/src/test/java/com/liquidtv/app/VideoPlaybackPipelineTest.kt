@@ -45,6 +45,7 @@ import com.liquidtv.app.player.PlayerMediaHelper
 import com.liquidtv.app.player.PlayerViewModel
 import com.liquidtv.app.player.VideoHttpHeaderPolicy
 import com.liquidtv.app.player.VideoPlaybackState
+import com.liquidtv.app.ui.screens.addons.AddonsUiState
 import java.lang.reflect.Proxy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -945,9 +946,37 @@ class VideoPlaybackPipelineTest {
         assertTrue(VideoHttpHeaderPolicy.isAudioAddonStream("https://addon.example/live/audio/nofreeze/manifest.m3u8", "SONIX Audio", "SONIX | NoFreeze Audio"))
         assertTrue(VideoHttpHeaderPolicy.isAudioAddonStream("https://addon.example/live/audio/clean/manifest.m3u8", "SONIX Audio", "SONIX | Vavoo Clean Audio"))
 
-        // Genuine NoFreeze video streams MUST be accepted (including catalog channel containing (BACKUP) before (NoFreeze))
+        // Genuine NoFreeze video streams MUST be accepted (including catalog channel containing (BACKUP) or (BACKUP 2)/(BACKUP 3) before (No-Freeze))
         assertTrue(VideoHttpHeaderPolicy.isNoFreezeVideoStream("https://cdn.example/live/nofreeze/manifest.m3u8", "Vavoo — BEIN SPORTS 4 HD (NoFreeze)"))
         assertTrue(VideoHttpHeaderPolicy.isNoFreezeVideoStream("https://cdn.example/live/stream.m3u8", "Vavoo — BEIN SPORTS 4 HD (BACKUP) (NoFreeze)"))
+        assertTrue(
+            VideoHttpHeaderPolicy.isNoFreezeVideoStream(
+                "https://tvvoo.stremio-italia.eu/live/manifest.m3u8?url=https%3A%2F%2Fvavoo.to%2Fvavoo-iptv%2Fplay%2F270755383000000000000",
+                "NoFreeze",
+                "[⚡] BEIN SPORTS 4 HD (BACKUP 2) (No-Freeze)",
+            ),
+        )
+        assertTrue(
+            VideoHttpHeaderPolicy.isNoFreezeVideoStream(
+                "https://tvvoo.stremio-italia.eu/live/manifest.m3u8?url=https%3A%2F%2Fvavoo.to%2Fvavoo-iptv%2Fplay%2F1",
+                "NoFreeze",
+                "[⚡] BEIN SPORTS 1 HD (BACKUP 3) (No-Freeze)",
+            ),
+        )
+        assertFalse(
+            VideoHttpHeaderPolicy.isNoFreezeVideoStream(
+                "https://tvvoo.stremio-italia.eu/live/manifest.m3u8?url=https%3A%2F%2Fvavoo.to%2Fvavoo-iptv%2Fplay%2F1",
+                "Vavoo",
+                "[🏠] BEIN SPORTS 4 HD (BACKUP 2) (Clean)",
+            ),
+        )
+        assertFalse(
+            VideoHttpHeaderPolicy.isNoFreezeVideoStream(
+                "https://tvvoo.stremio-italia.eu/live/manifest.m3u8?url=https%3A%2F%2Fvavoo.to%2Fvavoo-iptv%2Fplay%2F1",
+                "Vavoo",
+                "[🔓] BEIN SPORTS 4 HD (BACKUP 2) (V2)",
+            ),
+        )
         assertTrue(VideoHttpHeaderPolicy.isNoFreezeVideoStream("https://cdn.example/live/nofreeze/manifest.m3u8", "SKY NEWS ARABIA HD"))
     }
 
@@ -1201,5 +1230,96 @@ class VideoPlaybackPipelineTest {
             runCatching { hop1Server.shutdown() }
             runCatching { hop2Server.shutdown() }
         }
+    }
+
+    @Test
+    fun `TvVoo colliding org_stremio_vavoo_clean uses manifestUrl and resolves NoFreeze video alongside SONIX ADDONS`() = runBlocking {
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path.startsWith("/sonix/stream/tv/") -> MockResponse().setResponseCode(200).setBody(
+                        """
+                        {"streams":[
+                          {"name":"SONIX Audio","title":"SONIX | NoFreeze Audio","url":"$baseUrl/live/audio/nofreeze/manifest.m3u8"},
+                          {"name":"SONIX Audio","title":"SONIX | Vavoo Clean Audio","url":"$baseUrl/live/audio/clean/manifest.m3u8"}
+                        ]}
+                        """.trimIndent(),
+                    )
+                    path.startsWith("/tvvoo/stream/tv/") -> MockResponse().setResponseCode(200).setBody(
+                        """
+                        {"streams":[
+                          {"name":"NoFreeze","title":"[⚡] BEIN SPORTS 4 HD (BACKUP 2) (No-Freeze)","url":"$baseUrl/tvvoo/live/manifest.m3u8?url=vavoo","behaviorHints":{"isLive":true}},
+                          {"name":"Vavoo","title":"[🏠] BEIN SPORTS 4 HD (BACKUP 2) (Clean)","url":"$baseUrl/tvvoo/clean.m3u8"},
+                          {"name":"Vavoo","title":"[🔓] BEIN SPORTS 4 HD (BACKUP 2) (V2)","url":"$baseUrl/tvvoo/v2.m3u8"}
+                        ]}
+                        """.trimIndent(),
+                    )
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val client = StremioAddonClient(OkHttpClient(), context)
+        val marketPayload = """
+            {"addons":[
+              {
+                "url":"https://stremio-addons.net/addons/tvvoo",
+                "manifestUrl":"$baseUrl/tvvoo/manifest.json",
+                "manifest":{
+                  "id":"org.stremio.vavoo.clean",
+                  "name":"TvVoo | ElfHosted",
+                  "version":"5.1.0",
+                  "types":["tv"],
+                  "resources":["catalog","meta","stream"],
+                  "idPrefixes":["vavoo","vavoo_"]
+                }
+              }
+            ]}
+        """.trimIndent()
+        val tvVoo = client.parseCatalogList(marketPayload, AddonSource.COMMUNITY).single()
+        assertEquals("$baseUrl/tvvoo/manifest.json", tvVoo.url)
+        assertFalse(tvVoo.id.equals(DefaultAddonsRegistry.SONIX_ADDONS_ID, ignoreCase = true))
+        assertTrue(tvVoo.isDedicatedVideoAddon())
+        assertFalse(tvVoo.isDedicatedExternalAudioAddon())
+
+        // Even with raw colliding ID, UI must not falsely block installing TvVoo when canonical SONIX ADDONS is installed
+        val uiState = AddonsUiState(installedAddons = DefaultAddonsRegistry.defaultAddons)
+        assertFalse(uiState.isInstalled(tvVoo.copy(id = DefaultAddonsRegistry.SONIX_ADDONS_ID)))
+        assertTrue(uiState.isInstalled(DefaultAddonsRegistry.defaultAddons.first { it.id == DefaultAddonsRegistry.SONIX_ADDONS_ID }))
+
+        val sonixAudioAddon = DefaultAddonsRegistry.defaultAddons
+            .first { it.id == DefaultAddonsRegistry.SONIX_ADDONS_ID }
+            .copy(url = "$baseUrl/sonix/manifest.json", enabled = true, idPrefixes = listOf("vavoo", "vavoo_"))
+
+        val repo = AddonContentRepository(
+            InMemoryAddonPreferencesRepository(listOf(sonixAudioAddon, tvVoo)),
+            client,
+        )
+        val ch = placeholderAddonChannel(
+            id = "sonix-ch-backup2",
+            addonId = sonixAudioAddon.id,
+            itemId = "vavoo_BEIN SPORTS 4 HD (BACKUP 2)|group:ar",
+            itemType = "tv",
+            name = "BEIN SPORTS 4 HD (BACKUP 2)",
+        )
+        val resolved = repo.resolvePlayableStreams(ch).getOrThrow()
+        assertEquals(1, resolved.size)
+        assertEquals("$baseUrl/tvvoo/live/manifest.m3u8?url=vavoo", resolved.single().url)
+        assertEquals(tvVoo.id, resolved.single().sourceAddonId)
+        assertTrue(repo.lastVideoResolutionDiagnostic?.isNoFreezeSelected == true)
+
+        // When only the audio-only addon is installed, the error tells the user clearly to install a video addon
+        val audioOnlyRepo = AddonContentRepository(
+            InMemoryAddonPreferencesRepository(listOf(sonixAudioAddon)),
+            client,
+        )
+        val audioOnlyFailure = audioOnlyRepo.resolvePlayableStreams(ch)
+        assertTrue(audioOnlyFailure.isFailure)
+        val msg = audioOnlyFailure.exceptionOrNull()?.message.orEmpty()
+        assertTrue(msg.contains("صوتية فقط"))
+        assertTrue(msg.contains("NoFreeze"))
+        assertTrue(msg.contains("TvVoo"))
     }
 }

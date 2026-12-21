@@ -3,6 +3,8 @@ package com.liquidtv.app.domain.model
 import androidx.annotation.FontRes
 import com.liquidtv.app.R
 import kotlinx.serialization.Serializable
+import java.security.MessageDigest
+import java.util.Locale
 
 @Serializable
 enum class AddonSource {
@@ -153,7 +155,8 @@ data class StremioAddon(
         id.equals(DefaultAddonsRegistry.SONIX_ADDONS_ID, ignoreCase = true)
 
     fun isDedicatedVideoAddon(): Boolean =
-        id.equals(DefaultAddonsRegistry.SONIX_VIDEO_ADDON_ID, ignoreCase = true)
+        id.equals(DefaultAddonsRegistry.SONIX_VIDEO_ADDON_ID, ignoreCase = true) ||
+            id.startsWith("${DefaultAddonsRegistry.SONIX_VIDEO_ADDON_ID}.", ignoreCase = true)
 
     private fun isProtectedNonContentDefault(): Boolean =
         id.equals(DefaultAddonsRegistry.CINEMETA_ID, ignoreCase = true) ||
@@ -584,7 +587,9 @@ object DefaultAddonsRegistry {
     const val OPENSUBTITLES_V3_ID = "org.stremio.opensubtitlesv3"
     const val OPENSUBTITLES_PRO_ID = "opensubtitles-pro"
     const val SONIX_ADDONS_ID = "org.stremio.vavoo.clean"
+    const val SONIX_ADDONS_URL = "https://28f6c7afa502-sonix-addons-docker.baby-beamup.club/manifest.json"
     const val SONIX_VIDEO_ADDON_ID = "org.stremio.sonix.video"
+    private const val SONIX_ADDONS_HOST = "28f6c7afa502-sonix-addons-docker.baby-beamup.club"
 
     private val EXCLUDED_LEGACY_IDS = setOf("sonix.audio")
 
@@ -632,7 +637,7 @@ object DefaultAddonsRegistry {
             name = "SONIX ADDONS",
             version = "5.1.0",
             description = "إضافة قنوات البث المباشر والصوت الخارجي",
-            url = "https://28f6c7afa502-sonix-addons-docker.baby-beamup.club/manifest.json",
+            url = SONIX_ADDONS_URL,
             types = listOf("tv"),
             resources = listOf("catalog", "meta", "stream"),
             enabled = true,
@@ -644,6 +649,36 @@ object DefaultAddonsRegistry {
     private val defaultIds = defaultAddons.map { it.id.lowercase() }.toSet()
 
     fun isDefaultAddon(id: String): Boolean = id.trim().lowercase() in defaultIds
+
+    fun isCanonicalSonixAudioUrl(url: String?): Boolean {
+        val clean = url.orEmpty().trim().trimEnd('/').lowercase(Locale.ROOT)
+        if (clean.isEmpty()) return false
+        return clean == SONIX_ADDONS_URL.trimEnd('/').lowercase(Locale.ROOT) ||
+            clean.contains("://$SONIX_ADDONS_HOST/") ||
+            clean.endsWith("://$SONIX_ADDONS_HOST")
+    }
+
+    /**
+     * Prevents third-party video addons (e.g. TvVoo) that share `org.stremio.vavoo.clean`
+     * from colliding with or overwriting the built-in audio-only `SONIX ADDONS` record.
+     */
+    fun resolveNonCollidingVideoAddonId(
+        rawId: String,
+        manifestUrl: String,
+        source: AddonSource,
+    ): String {
+        val cleanId = rawId.trim()
+        if (source == AddonSource.DEFAULT ||
+            !cleanId.equals(SONIX_ADDONS_ID, ignoreCase = true) ||
+            isCanonicalSonixAudioUrl(manifestUrl)
+        ) {
+            return cleanId
+        }
+        val normalizedUrl = manifestUrl.trim().trimEnd('/').lowercase(Locale.ROOT)
+        val digest = MessageDigest.getInstance("SHA-256").digest(normalizedUrl.toByteArray(Charsets.UTF_8))
+        val suffix = digest.take(4).joinToString("") { "%02x".format(it) }
+        return "$SONIX_VIDEO_ADDON_ID.$suffix"
+    }
 
     fun isExcludedLegacyAddon(id: String?, name: String?): Boolean {
         val cleanId = id.orEmpty().trim().lowercase()

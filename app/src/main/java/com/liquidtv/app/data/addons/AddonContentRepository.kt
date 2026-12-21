@@ -664,9 +664,14 @@ class AddonContentRepository @Inject constructor(
                     IllegalStateException("الإضافات المتوافقة أرجعت مصادر صوتية فقط ولا يوجد رابط فيديو متاح لهذا المحتوى."),
                 )
             } else if (audioOnlyItems.size == results.size) {
-                Result.failure(
-                    IllegalStateException("الإضافات المتوافقة أرجعت مصادر صوتية فقط ولا يوجد مصدر فيديو بصيغة NoFreeze لهذه القناة."),
-                )
+                val hasVideoAddon = streamAddons.any { !it.isDedicatedExternalAudioAddon() }
+                val message = if (!hasVideoAddon) {
+                    val names = streamAddons.joinToString("، ") { it.name }
+                    "الإضافة الحالية ($names) تُرجع مصادر صوتية فقط ولا يوجد مصدر فيديو بصيغة NoFreeze. ثبّت إضافة قنوات فيديو متوافقة (مثل TvVoo) لتشغيل القنوات."
+                } else {
+                    "الإضافات المتوافقة أرجعت مصادر صوتية فقط ولا يوجد مصدر فيديو بصيغة NoFreeze لهذه القناة."
+                }
+                Result.failure(IllegalStateException(message))
             } else if (excludedItems.isNotEmpty() && audioOnlyItems.size + excludedItems.size == results.size) {
                 Result.failure(
                     IllegalStateException("تم استبعاد مصادر الفيديو غير المطلوبة (Clean/V2/Play3/Backup) ولا يوجد مصدر فيديو بصيغة NoFreeze متاح لهذه القناة."),

@@ -71,7 +71,7 @@ object VideoHttpHeaderPolicy {
     private val EXCLUDED_PLAY3_TEXT_REGEX = Regex("""\bplay[\s_-]*3\b""", RegexOption.IGNORE_CASE)
     private val EXCLUDED_BACKUP_TEXT_REGEX = Regex("""\bbackup\b""", RegexOption.IGNORE_CASE)
     private val CHANNEL_BACKUP_BEFORE_NOFREEZE_REGEX =
-        Regex("""\(\s*backup\s*\)\s*(?=[\(\[]\s*no[\s_-]*freeze\s*[\)\]])""", RegexOption.IGNORE_CASE)
+        Regex("""\(\s*backup(?:\s+\d+)?\s*\)\s*(?=[\(\[]\s*no[\s_-]*freeze\s*[\)\]])""", RegexOption.IGNORE_CASE)
     private val EXCLUDED_PATH_REGEX =
         Regex("""/(?:clean|v2|play[\s_-]*3|live2/play[\s_-]*3|backup)(?:/|$|\.)""", RegexOption.IGNORE_CASE)
 

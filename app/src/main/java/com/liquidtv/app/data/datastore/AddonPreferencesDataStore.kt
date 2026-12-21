@@ -72,23 +72,30 @@ class AddonPreferencesDataStore @Inject constructor(
 
     override suspend fun upsertAddon(addon: StremioAddon) {
         if (DefaultAddonsRegistry.isExcludedLegacyAddon(addon.id, addon.name)) return
+        val resolvedAddon = addon.copy(
+            id = DefaultAddonsRegistry.resolveNonCollidingVideoAddonId(
+                rawId = addon.id,
+                manifestUrl = addon.url,
+                source = addon.source,
+            ),
+        )
         store.editAddons { prefs ->
             val current = decodeAddons(prefs[Keys.INSTALLED_ADDONS_JSON]).toMutableList()
-            val normalizedUrl = addon.url.trim().trimEnd('/')
-            val idx = current.indexOfFirst { it.id.equals(addon.id, ignoreCase = true) }
+            val normalizedUrl = resolvedAddon.url.trim().trimEnd('/')
+            val idx = current.indexOfFirst { it.id.equals(resolvedAddon.id, ignoreCase = true) }
                 .takeIf { it >= 0 }
                 ?: current.indexOfFirst { existing ->
                     val sameUrl = existing.url.trim().trimEnd('/').equals(normalizedUrl, ignoreCase = true)
-                    val protectedMismatch = (DefaultAddonsRegistry.isDefaultAddon(existing.id) || DefaultAddonsRegistry.isDefaultAddon(addon.id)) &&
-                        !existing.id.equals(addon.id, ignoreCase = true)
-                    val videoAudioMismatch = (existing.isDedicatedVideoAddon() && addon.isDedicatedExternalAudioAddon()) ||
-                        (existing.isDedicatedExternalAudioAddon() && addon.isDedicatedVideoAddon())
+                    val protectedMismatch = (DefaultAddonsRegistry.isDefaultAddon(existing.id) || DefaultAddonsRegistry.isDefaultAddon(resolvedAddon.id)) &&
+                        !existing.id.equals(resolvedAddon.id, ignoreCase = true)
+                    val videoAudioMismatch = (existing.isDedicatedVideoAddon() && resolvedAddon.isDedicatedExternalAudioAddon()) ||
+                        (existing.isDedicatedExternalAudioAddon() && resolvedAddon.isDedicatedVideoAddon())
                     sameUrl && !protectedMismatch && !videoAudioMismatch
                 }
             if (idx >= 0) {
-                current[idx] = addon
+                current[idx] = resolvedAddon
             } else {
-                current.add(addon)
+                current.add(resolvedAddon)
             }
             val normalized = DefaultAddonsRegistry.ensureDefaults(current)
             prefs[Keys.INSTALLED_ADDONS_JSON] = json.encodeToString(normalized)

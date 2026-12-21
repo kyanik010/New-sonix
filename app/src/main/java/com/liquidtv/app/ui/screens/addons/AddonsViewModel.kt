@@ -35,8 +35,20 @@ data class AddonsUiState(
     val errorMessage: String? = null,
     val pendingConfigureUrl: String? = null,
 ) {
-    fun isInstalled(addon: StremioAddon): Boolean =
-        installedAddons.any { it.id == addon.id || it.url.equals(addon.url, ignoreCase = true) }
+    fun isInstalled(addon: StremioAddon): Boolean {
+        val normalizedUrl = addon.url.trim().trimEnd('/')
+        return installedAddons.any { existing ->
+            if (existing.url.trim().trimEnd('/').equals(normalizedUrl, ignoreCase = true)) {
+                return@any true
+            }
+            if (addon.id.equals(DefaultAddonsRegistry.SONIX_ADDONS_ID, ignoreCase = true) &&
+                !DefaultAddonsRegistry.isCanonicalSonixAudioUrl(addon.url)
+            ) {
+                return@any false
+            }
+            existing.id.equals(addon.id, ignoreCase = true)
+        }
+    }
 
     fun visibleAddons(): List<StremioAddon> {
         val source = when (activeTab) {
