@@ -70,6 +70,7 @@ jobs:
           ./gradlew testDebugUnitTest \
             --tests "com.liquidtv.app.SonixAddonsArchitectureTest" \
             --tests "com.liquidtv.app.SonixVideoAddonIntegrationTest" \
+            --tests "com.liquidtv.app.SonixPlaybackRootFixTest" \
             --tests "com.liquidtv.app.StremioAddonsEndToEndTest" \
             --tests "com.liquidtv.app.HomeTelegramAndStoreCardsTest" \
             --tests "com.liquidtv.app.AddonsSystemTest" \

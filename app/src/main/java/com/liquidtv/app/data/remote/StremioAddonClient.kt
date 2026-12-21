@@ -3,7 +3,9 @@ package com.liquidtv.app.data.remote
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Log
 import com.liquidtv.app.data.audio.AudioHttpHeaderPolicy
+import com.liquidtv.app.data.security.LogSanitizer
 import com.liquidtv.app.data.subtitles.SubtitlePipeline
 import com.liquidtv.app.domain.model.AddonMarketResult
 import com.liquidtv.app.domain.model.AddonSource
@@ -113,6 +115,13 @@ data class StremioStreamItem(
     val notWebReady: Boolean = false,
     val sourceAddonId: String? = null,
     val sourceAddonName: String? = null,
+    val filename: String? = null,
+)
+
+data class StremioStreamFetchResult(
+    val streams: List<StremioStreamItem>,
+    val rawStreamCount: Int = streams.size,
+    val externalUrlCount: Int = 0,
 )
 
 class AddonSchemaException(
@@ -503,6 +512,17 @@ class StremioAddonClient @Inject constructor(
         type = type,
         itemId = itemId,
         applyAudioSourcePolicy = false,
+    ).streams
+
+    suspend fun fetchAddonContentStreamsDetailed(
+        addon: StremioAddon,
+        type: String,
+        itemId: String,
+    ): StremioStreamFetchResult = fetchAddonStreamsInternal(
+        addon = addon,
+        type = type,
+        itemId = itemId,
+        applyAudioSourcePolicy = false,
     )
 
     suspend fun fetchAddonStreams(
@@ -514,19 +534,21 @@ class StremioAddonClient @Inject constructor(
         type = type,
         itemId = itemId,
         applyAudioSourcePolicy = true,
-    )
+    ).streams
 
     private suspend fun fetchAddonStreamsInternal(
         addon: StremioAddon,
         type: String,
         itemId: String,
         applyAudioSourcePolicy: Boolean,
-    ): List<StremioStreamItem> = withContext(Dispatchers.IO) {
+    ): StremioStreamFetchResult = withContext(Dispatchers.IO) {
         val base = addon.baseUrl()
         val encodedType = encodePathParam(type)
         val encodedItemId = encodePathParam(itemId)
         val url = "$base/stream/$encodedType/$encodedItemId.json"
+        val startMs = System.currentTimeMillis()
         val payload = fetchText(url, callTimeoutMs = ADDON_STREAM_TIMEOUT_MS)
+        val elapsedMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
         val root = parseJsonObject(payload, "استجابة روابط بث غير صالحة من ${addon.name} ($type/$itemId)")
         val remoteError = root.optString("error").trim().takeIf { it.isNotBlank() && !it.equals("null", true) }
         if (remoteError != null && !root.has("streams")) {
@@ -534,11 +556,16 @@ class StremioAddonClient @Inject constructor(
         }
         val rows = root.optJSONArray("streams")
             ?: throw AddonSchemaException("استجابة البث لا تحتوي على مصفوفة streams صالحة (${addon.name}: $type/$itemId)")
+        var externalUrlCount = 0
         val parsedItems = buildList {
             for (i in 0 until rows.length()) {
                 val obj = rows.optJSONObject(i) ?: continue
                 val streamUrl = obj.optString("url").trim()
                 if (!streamUrl.startsWith("http://", true) && !streamUrl.startsWith("https://", true)) {
+                    val externalUrl = obj.optString("externalUrl").trim()
+                    if (externalUrl.startsWith("http://", true) || externalUrl.startsWith("https://", true)) {
+                        externalUrlCount++
+                    }
                     continue
                 }
                 val name = obj.optString("name").trim()
@@ -546,6 +573,8 @@ class StremioAddonClient @Inject constructor(
                     .ifBlank { obj.optString("description").trim() }
                 val hints = obj.optJSONObject("behaviorHints")
                 val notWebReady = hints?.optBoolean("notWebReady", false) == true
+                val filename = hints?.optString("filename")?.trim()
+                    ?.takeIf { it.isNotBlank() && !it.equals("null", true) }
                 val proxyHeadersObj = hints?.optJSONObject("proxyHeaders")
                 val rawHeaders = buildMap {
                     extractHeadersObject(hints?.optJSONObject("headers"), this)
@@ -565,15 +594,29 @@ class StremioAddonClient @Inject constructor(
                         notWebReady = notWebReady,
                         sourceAddonId = addon.id,
                         sourceAddonName = addon.name,
+                        filename = filename,
                     ),
                 )
             }
         }
-        if (applyAudioSourcePolicy && com.liquidtv.app.data.audio.AddonAudioSourcePolicy.isAudioAddon(addon)) {
+        val filteredItems = if (applyAudioSourcePolicy && com.liquidtv.app.data.audio.AddonAudioSourcePolicy.isAudioAddon(addon)) {
             com.liquidtv.app.data.audio.AddonAudioSourcePolicy.filterAllowedStreamItems(parsedItems)
         } else {
             parsedItems
         }
+        runCatching {
+            Log.i(
+                "StremioAddonClient",
+                "Stream fetch addon='${LogSanitizer.sanitizeMessage(addon.name)}' type=$type " +
+                    "url=${LogSanitizer.sanitizeUrl(url)} raw=${rows.length()} playable=${filteredItems.size} " +
+                    "externalOnly=$externalUrlCount elapsedMs=$elapsedMs",
+            )
+        }
+        StremioStreamFetchResult(
+            streams = filteredItems,
+            rawStreamCount = rows.length(),
+            externalUrlCount = externalUrlCount,
+        )
     }
 
     suspend fun downloadAndParseSubtitle(
@@ -1023,7 +1066,7 @@ class StremioAddonClient @Inject constructor(
     companion object {
         private const val MAX_JSON_BYTES = 10 * 1024 * 1024
         private const val ADDON_CATALOG_TIMEOUT_MS = 15_000L
-        private const val ADDON_STREAM_TIMEOUT_MS = 8_000L
+        private const val ADDON_STREAM_TIMEOUT_MS = 15_000L
         private val IMDB_REGEX = Regex("^tt\\d+$")
 
         fun normalizeManifestUrl(url: String): String {

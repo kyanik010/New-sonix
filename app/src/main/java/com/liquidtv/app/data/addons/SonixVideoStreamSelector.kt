@@ -3,6 +3,7 @@ package com.liquidtv.app.data.addons
 import android.util.Log
 import com.liquidtv.app.data.remote.StremioStreamItem
 import com.liquidtv.app.data.security.LogSanitizer
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.URI
 import java.util.Locale
 
@@ -126,7 +127,7 @@ object SonixVideoStreamSelector {
                 return@forEachIndexed
             }
 
-            val format = detectStreamFormat(stream.url)
+            val format = detectStreamFormat(stream.url, stream.filename)
             val (tier, baseReason) = classifyTier(stream)
             val score = computeSecondaryScore(stream, format)
 
@@ -164,17 +165,22 @@ object SonixVideoStreamSelector {
         return report
     }
 
-    fun inferExplicitExtension(url: String): String? {
+    fun inferExplicitExtension(url: String, filenameHint: String? = null): String? {
         val path = extractCleanPathLower(url)
-        return when {
-            path.endsWith(".m3u8") -> "m3u8"
-            path.endsWith(".mpd") -> "mpd"
-            path.endsWith(".ts") -> "ts"
-            path.endsWith(".mp4") -> "mp4"
-            path.endsWith(".mkv") -> "mkv"
-            path.endsWith(".webm") -> "webm"
-            else -> null
-        }
+        val fromUrl = extensionFromPath(path)
+        if (fromUrl != null) return fromUrl
+        val hintPath = filenameHint?.trim()?.lowercase(Locale.ROOT)?.substringBefore('?')?.substringBefore('#').orEmpty()
+        return extensionFromPath(hintPath)
+    }
+
+    private fun extensionFromPath(path: String): String? = when {
+        path.endsWith(".m3u8") -> "m3u8"
+        path.endsWith(".mpd") -> "mpd"
+        path.endsWith(".ts") || path.endsWith(".mpegts") -> "ts"
+        path.endsWith(".mp4") || path.endsWith(".m4v") -> "mp4"
+        path.endsWith(".mkv") -> "mkv"
+        path.endsWith(".webm") -> "webm"
+        else -> null
     }
 
     private fun validateStreamUrl(rawUrl: String): String? {
@@ -187,11 +193,10 @@ object SonixVideoStreamSelector {
         if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
             return "excluded: unsupported URL scheme"
         }
-        val uri = runCatching { URI(trimmed) }.getOrNull()
-            ?: return "excluded: malformed stream URI"
-        val host = uri.host?.trim().orEmpty()
-        if (host.isEmpty()) {
-            return "excluded: missing host in stream URL"
+        val parsedHost = runCatching { URI(trimmed).host }.getOrNull()?.trim().orEmpty()
+            .ifEmpty { trimmed.toHttpUrlOrNull()?.host?.trim().orEmpty() }
+        if (parsedHost.isEmpty()) {
+            return "excluded: malformed stream URL or missing host"
         }
         return null
     }
@@ -220,7 +225,7 @@ object SonixVideoStreamSelector {
             return VideoStreamTier.VAVOO_CLEAN to "priority 2: matched Vavoo Clean"
         }
 
-        val format = detectStreamFormat(stream.url)
+        val format = detectStreamFormat(stream.url, stream.filename)
         if (format != "unknown" || stream.headers.isNotEmpty() || isVavoo) {
             return VideoStreamTier.OTHER_VALID to "priority 3: valid non-excluded video source"
         }
@@ -262,15 +267,14 @@ object SonixVideoStreamSelector {
         return score
     }
 
-    private fun detectStreamFormat(url: String): String {
-        val path = extractCleanPathLower(url)
-        return when {
-            path.endsWith(".m3u8") -> "hls"
-            path.endsWith(".mpd") -> "dash"
-            path.endsWith(".ts") || path.endsWith(".mpegts") -> "mpegts"
-            path.endsWith(".mp4") || path.endsWith(".m4v") -> "mp4"
-            path.endsWith(".mkv") -> "mkv"
-            path.endsWith(".webm") -> "webm"
+    private fun detectStreamFormat(url: String, filenameHint: String? = null): String {
+        return when (inferExplicitExtension(url, filenameHint)) {
+            "m3u8" -> "hls"
+            "mpd" -> "dash"
+            "ts" -> "mpegts"
+            "mp4" -> "mp4"
+            "mkv" -> "mkv"
+            "webm" -> "webm"
             else -> "unknown"
         }
     }

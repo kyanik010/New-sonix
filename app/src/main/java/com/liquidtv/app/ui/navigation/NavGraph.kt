@@ -25,7 +25,6 @@ import com.liquidtv.app.ui.screens.search.SearchScreen
 import com.liquidtv.app.ui.screens.series.SeriesDetailScreen
 import com.liquidtv.app.ui.screens.series.SeriesScreen
 import com.liquidtv.app.ui.screens.settings.SettingsScreen
-import java.net.URLDecoder
 import java.net.URLEncoder
 
 sealed class Screen(val route: String) {
@@ -34,7 +33,7 @@ sealed class Screen(val route: String) {
     object Movies : Screen("movies")
     object Series : Screen("series")
     object SeriesDetail : Screen("series_detail/{seriesId}") {
-        fun createRoute(seriesId: String) = "series_detail/${URLEncoder.encode(seriesId, "UTF-8")}"
+        fun createRoute(seriesId: String) = "series_detail/${encodeRouteArg(seriesId)}"
     }
     object Categories : Screen("categories")
     object Languages : Screen("languages")
@@ -45,19 +44,19 @@ sealed class Screen(val route: String) {
     object Addons : Screen("addons")
     object Player : Screen("player/{channelId}?mediaType={mediaType}") {
         fun createRoute(channelId: String, mediaType: MediaType = MediaType.LIVE): String {
-            val encodedId = URLEncoder.encode(channelId, "UTF-8")
+            val encodedId = encodeRouteArg(channelId)
             return "player/$encodedId?mediaType=${mediaType.name}"
         }
     }
     object Ambient : Screen("ambient")
     object CategoryChannels : Screen("category/{categoryName}") {
-        fun createRoute(name: String) = "category/${URLEncoder.encode(name, "UTF-8")}"
+        fun createRoute(name: String) = "category/${encodeRouteArg(name)}"
     }
     object LanguageChannels : Screen("language/{languageCode}") {
-        fun createRoute(code: String) = "language/${URLEncoder.encode(code, "UTF-8")}"
+        fun createRoute(code: String) = "language/${encodeRouteArg(code)}"
     }
     object CountryChannels : Screen("country/{countryCode}") {
-        fun createRoute(code: String) = "country/${URLEncoder.encode(code, "UTF-8")}"
+        fun createRoute(code: String) = "country/${encodeRouteArg(code)}"
     }
 }
 
@@ -206,8 +205,9 @@ fun LiquidTVNavGraph(
                 navArgument("mediaType") { type = NavType.StringType; defaultValue = MediaType.LIVE.name },
             ),
         ) { backStackEntry ->
-            val rawId = backStackEntry.arguments?.getString("channelId") ?: return@composable
-            val channelId = decode(rawId)
+            // Jetpack Compose Navigation already URL-decodes string route arguments once.
+            // Decoding a second time corrupts canonical addon IDs containing literal %XX or '+' tokens.
+            val channelId = backStackEntry.arguments?.getString("channelId") ?: return@composable
             val mediaTypeName = backStackEntry.arguments?.getString("mediaType") ?: MediaType.LIVE.name
             val mediaType = runCatching { MediaType.valueOf(mediaTypeName) }.getOrDefault(MediaType.LIVE)
             PlayerScreen(
@@ -225,8 +225,7 @@ fun LiquidTVNavGraph(
         }
 
         composable(Screen.CategoryChannels.route) { backStackEntry ->
-            val raw = backStackEntry.arguments?.getString("categoryName") ?: return@composable
-            val name = decode(raw)
+            val name = backStackEntry.arguments?.getString("categoryName") ?: return@composable
             LiveTVScreen(
                 filterCategory = name,
                 onChannelClick = { channelId ->
@@ -236,8 +235,7 @@ fun LiquidTVNavGraph(
         }
 
         composable(Screen.LanguageChannels.route) { backStackEntry ->
-            val raw = backStackEntry.arguments?.getString("languageCode") ?: return@composable
-            val code = decode(raw)
+            val code = backStackEntry.arguments?.getString("languageCode") ?: return@composable
             LiveTVScreen(
                 filterLanguage = code,
                 onChannelClick = { channelId ->
@@ -247,8 +245,7 @@ fun LiquidTVNavGraph(
         }
 
         composable(Screen.CountryChannels.route) { backStackEntry ->
-            val raw = backStackEntry.arguments?.getString("countryCode") ?: return@composable
-            val code = decode(raw)
+            val code = backStackEntry.arguments?.getString("countryCode") ?: return@composable
             LiveTVScreen(
                 filterCountry = code,
                 onChannelClick = { channelId ->
@@ -259,5 +256,5 @@ fun LiquidTVNavGraph(
     }
 }
 
-private fun decode(raw: String): String =
-    try { URLDecoder.decode(raw, "UTF-8") } catch (_: Exception) { raw }
+internal fun encodeRouteArg(raw: String): String =
+    URLEncoder.encode(raw, "UTF-8").replace("+", "%20")

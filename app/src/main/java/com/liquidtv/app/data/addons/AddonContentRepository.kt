@@ -1,8 +1,10 @@
 package com.liquidtv.app.data.addons
 
+import android.util.Log
 import com.liquidtv.app.data.remote.StremioAddonClient
 import com.liquidtv.app.data.remote.StremioCatalogMeta
 import com.liquidtv.app.data.remote.StremioStreamItem
+import com.liquidtv.app.data.security.LogSanitizer
 import com.liquidtv.app.domain.model.AddonContentStatus
 import com.liquidtv.app.domain.model.Category
 import com.liquidtv.app.domain.model.Channel
@@ -35,6 +37,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -67,6 +70,12 @@ class AddonContentRepository @Inject constructor(
     // Bounded cache for items discovered via remote search-only/search-capable catalogs
     private val _searchDiscoveredChannels = ConcurrentHashMap<String, Channel>()
     private val _searchDiscoveredSeries = ConcurrentHashMap<String, SeriesItem>()
+    // Bounded LRU cache retaining recently accessed channels across background catalog refreshes
+    private val _recentChannelsLock = Any()
+    private val _recentChannels = object : LinkedHashMap<String, Channel>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Channel>?): Boolean =
+            size > MAX_RECENT_CHANNELS
+    }
 
     // Stable user-state overlays keyed by canonical item id ("addon:<addonId>:<type>:<itemId>")
     private val _favoriteChannelIds = MutableStateFlow<Set<String>>(emptySet())
@@ -316,7 +325,25 @@ class AddonContentRepository @Inject constructor(
     suspend fun getChannelById(id: String): Channel? {
         val live = _liveChannelsRaw.value.firstOrNull { it.id == id }
         val vod = if (live == null) _moviesRaw.value.firstOrNull { it.id == id } else null
-        val found = live ?: vod ?: _searchDiscoveredChannels[id] ?: return null
+        val searched = if (live == null && vod == null) _searchDiscoveredChannels[id] else null
+        val recent = if (live == null && vod == null && searched == null) {
+            synchronized(_recentChannelsLock) { _recentChannels[id] }
+        } else {
+            null
+        }
+        val found = live ?: vod ?: searched ?: recent
+        if (found == null) {
+            runCatching {
+                Log.w(
+                    TAG,
+                    "getChannelById MISS id='${LogSanitizer.sanitizeMessage(id)}' " +
+                        "liveCount=${_liveChannelsRaw.value.size} movieCount=${_moviesRaw.value.size} " +
+                        "searchCount=${_searchDiscoveredChannels.size}",
+                )
+            }
+            return null
+        }
+        synchronized(_recentChannelsLock) { _recentChannels[found.id] = found }
         return found.copy(
             isFavorite = found.id in _favoriteChannelIds.value,
             lastWatchedAt = _lastWatchedByItemId.value[found.id] ?: found.lastWatchedAt,
@@ -540,19 +567,32 @@ class AddonContentRepository @Inject constructor(
             }
 
             val errors = ConcurrentHashMap<String, String>()
+            val externalOnlyCount = AtomicInteger(0)
+            val totalRawStreams = AtomicInteger(0)
             val results = coroutineScope {
                 streamAddons.map { addon ->
                     async {
                         val effectiveType = candidateTypes.firstOrNull { addon.supportsStreamForType(it) }
                             ?: return@async emptyList()
                         val requestId = resolveStreamRequestIdForAddon(addon, channel)
-                            ?: return@async emptyList()
+                        if (requestId == null) {
+                            runCatching {
+                                Log.d(
+                                    TAG,
+                                    "Skipping addon='${LogSanitizer.sanitizeMessage(addon.name)}' for channel='${LogSanitizer.sanitizeMessage(channel.name)}': idPrefix mismatch (itemId='${LogSanitizer.sanitizeMessage(channel.addonItemId ?: channel.externalId.orEmpty())}')",
+                                )
+                            }
+                            return@async emptyList()
+                        }
                         try {
-                            stremioAddonClient.fetchAddonContentStreams(
+                            val fetched = stremioAddonClient.fetchAddonContentStreamsDetailed(
                                 addon = addon,
                                 type = effectiveType,
                                 itemId = requestId,
-                            ).map { stream ->
+                            )
+                            totalRawStreams.addAndGet(fetched.rawStreamCount)
+                            externalOnlyCount.addAndGet(fetched.externalUrlCount)
+                            fetched.streams.map { stream ->
                                 if (stream.sourceAddonId.isNullOrBlank()) {
                                     stream.copy(sourceAddonId = addon.id, sourceAddonName = addon.name)
                                 } else {
@@ -562,7 +602,16 @@ class AddonContentRepository @Inject constructor(
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
-                            errors[addon.id] = "${addon.name}: ${e.message ?: "خطأ في الاتصال"}"
+                            val errMsg = e.message ?: "خطأ في الاتصال"
+                            errors[addon.id] = "${addon.name}: $errMsg"
+                            runCatching {
+                                Log.w(
+                                    TAG,
+                                    "Stream resolution failed addon='${LogSanitizer.sanitizeMessage(addon.name)}' " +
+                                        "type=$effectiveType channel='${LogSanitizer.sanitizeMessage(channel.name)}': " +
+                                        LogSanitizer.sanitizeMessage(errMsg),
+                                )
+                            }
                             emptyList()
                         }
                     }
@@ -575,10 +624,19 @@ class AddonContentRepository @Inject constructor(
             ) || results.any {
                 it.sourceAddonId.equals(DefaultAddonsRegistry.SONIX_VIDEO_ADDON_ID, ignoreCase = true)
             }
-            val deduped = if (isDedicatedVideoChannel) {
-                results.distinctBy { "${it.url}|${it.headers.entries.sortedBy { e -> e.key.lowercase() }}" }
-            } else {
-                results.distinctBy { it.url }
+            val deduped = results.distinctBy { stream ->
+                val normalizedHeaderKey = stream.headers.entries
+                    .sortedBy { e -> e.key.lowercase() }
+                    .joinToString(";") { (k, v) -> "${k.lowercase()}=$v" }
+                "${stream.url}|$normalizedHeaderKey"
+            }
+            runCatching {
+                Log.i(
+                    TAG,
+                    "Resolved streams for '${LogSanitizer.sanitizeMessage(channel.name)}': " +
+                        "addons=${streamAddons.size} raw=${totalRawStreams.get()} playable=${results.size} " +
+                        "deduped=${deduped.size} externalOnly=${externalOnlyCount.get()} errors=${errors.size}",
+                )
             }
             if (deduped.isNotEmpty()) {
                 if (isDedicatedVideoChannel) {
@@ -600,6 +658,8 @@ class AddonContentRepository @Inject constructor(
             } else if (errors.isNotEmpty()) {
                 val detail = errors.values.joinToString(" | ")
                 Result.failure(IllegalStateException("تعذر جلب رابط البث من الإضافات: $detail"))
+            } else if (externalOnlyCount.get() > 0) {
+                Result.failure(IllegalStateException("هذا العنصر يفتح عبر رابط خارجي فقط ولا يحتوي على بث فيديو مباشر."))
             } else {
                 Result.failure(IllegalStateException("لم تُرجع الإضافات المتوافقة أي روابط بث متاحة لهذا المحتوى."))
             }
@@ -1157,6 +1217,8 @@ class AddonContentRepository @Inject constructor(
     )
 
     companion object {
+        private const val TAG = "AddonContentRepo"
+        private const val MAX_RECENT_CHANNELS = 256
         const val ADDON_SOURCE_SUBSCRIPTION_ID = "sonix_addons_source"
         const val ADDON_STREAM_SCHEME = "addon-stream://"
         private const val MAX_CATALOG_PAGES = 3
