@@ -571,8 +571,11 @@ class InMemoryAddonPreferencesRepository(
     initialAddons: List<StremioAddon> = DefaultAddonsRegistry.defaultAddons,
     initialStyle: SubtitleStyleSettings = SubtitleStyleSettings(),
     initialLang: String = "ar",
+    private val enforceDefaults: Boolean = true,
 ) : AddonPreferencesRepository {
-    private val _addons = MutableStateFlow(DefaultAddonsRegistry.ensureDefaults(initialAddons))
+    private val _addons = MutableStateFlow(
+        if (enforceDefaults) DefaultAddonsRegistry.ensureDefaults(initialAddons) else initialAddons,
+    )
     private val _style = MutableStateFlow(initialStyle.normalized())
     private val _lang = MutableStateFlow(initialLang)
 
@@ -590,7 +593,7 @@ class InMemoryAddonPreferencesRepository(
             val mutable = current.toMutableList()
             val idx = mutable.indexOfFirst { it.id == addon.id || it.url == addon.url }
             if (idx >= 0) mutable[idx] = addon else mutable.add(addon)
-            DefaultAddonsRegistry.ensureDefaults(mutable)
+            if (enforceDefaults) DefaultAddonsRegistry.ensureDefaults(mutable) else mutable
         }
     }
 
@@ -606,7 +609,7 @@ class InMemoryAddonPreferencesRepository(
     }
 
     override suspend fun replaceAddons(addons: List<StremioAddon>) {
-        _addons.value = DefaultAddonsRegistry.ensureDefaults(addons)
+        _addons.value = if (enforceDefaults) DefaultAddonsRegistry.ensureDefaults(addons) else addons
     }
 
     override suspend fun updateSubtitleStyle(transform: (SubtitleStyleSettings) -> SubtitleStyleSettings) {

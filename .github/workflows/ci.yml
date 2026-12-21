@@ -60,14 +60,15 @@ jobs:
         run: chmod +x gradlew
 
       - name: Run unit & Robolectric tests
-        if: github.ref != 'refs/heads/Trail-only' && github.ref != 'refs/heads/Trail-addons1'
+        if: github.ref != 'refs/heads/Trail-only' && github.ref != 'refs/heads/Trail-addons1' && github.ref != 'refs/heads/sonix_addonsxx'
         run: ./gradlew testDebugUnitTest --stacktrace
 
-      - name: Run SONIX ADDONS & Trial unit tests (Trail-addons1)
-        if: github.ref == 'refs/heads/Trail-addons1'
+      - name: Run SONIX ADDONS & Trial unit tests (Trail-addons1 / sonix_addonsxx)
+        if: github.ref == 'refs/heads/Trail-addons1' || github.ref == 'refs/heads/sonix_addonsxx'
         run: |
           ./gradlew testDebugUnitTest \
             --tests "com.liquidtv.app.SonixAddonsArchitectureTest" \
+            --tests "com.liquidtv.app.SonixVideoAddonIntegrationTest" \
             --tests "com.liquidtv.app.StremioAddonsEndToEndTest" \
             --tests "com.liquidtv.app.HomeTelegramAndStoreCardsTest" \
             --tests "com.liquidtv.app.AddonsSystemTest" \

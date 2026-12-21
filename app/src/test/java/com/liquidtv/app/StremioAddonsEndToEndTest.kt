@@ -330,7 +330,7 @@ class StremioAddonsEndToEndTest {
         )
         val nonVideoDefaults = DefaultAddonsRegistry.defaultAddons.filterNot { it.isDedicatedVideoAddon() }
         val repo = AddonContentRepository(
-            InMemoryAddonPreferencesRepository(nonVideoDefaults + storedAddon),
+            InMemoryAddonPreferencesRepository(nonVideoDefaults + storedAddon, enforceDefaults = false),
             newClient(),
         )
         val syncResult = repo.refreshAll(force = true)
@@ -386,7 +386,7 @@ class StremioAddonsEndToEndTest {
         )
         val nonVideoDefaults = DefaultAddonsRegistry.defaultAddons.filterNot { it.isDedicatedVideoAddon() }
         val repo = AddonContentRepository(
-            InMemoryAddonPreferencesRepository(nonVideoDefaults + searchAddon),
+            InMemoryAddonPreferencesRepository(nonVideoDefaults + searchAddon, enforceDefaults = false),
             newClient(),
         )
         assertTrue(repo.refreshAll(force = true).isSuccess)
@@ -489,6 +489,7 @@ class StremioAddonsEndToEndTest {
         val repo = AddonContentRepository(
             InMemoryAddonPreferencesRepository(
                 nonVideoDefaults + listOf(catAddon, failingStreamAddon, healthyStreamAddon),
+                enforceDefaults = false,
             ),
             newClient(),
         )
@@ -579,7 +580,10 @@ class StremioAddonsEndToEndTest {
         )
 
         val repo = AddonContentRepository(
-            InMemoryAddonPreferencesRepository(listOf(cinemeta) + listOf(seriesCatAddon, epStreamAddon)),
+            InMemoryAddonPreferencesRepository(
+                listOf(cinemeta) + listOf(seriesCatAddon, epStreamAddon),
+                enforceDefaults = false,
+            ),
             newClient(),
         )
         assertTrue(repo.refreshAll(force = true).isSuccess)
@@ -666,7 +670,7 @@ class StremioAddonsEndToEndTest {
 
         val nonVideoDefaults = DefaultAddonsRegistry.defaultAddons.filterNot { it.isDedicatedVideoAddon() }
         val repo = AddonContentRepository(
-            InMemoryAddonPreferencesRepository(nonVideoDefaults + listOf(liveCat, liveStream)),
+            InMemoryAddonPreferencesRepository(nonVideoDefaults + listOf(liveCat, liveStream), enforceDefaults = false),
             newClient(),
         )
         assertTrue(repo.refreshAll(force = true).isSuccess)
@@ -713,7 +717,7 @@ class StremioAddonsEndToEndTest {
 
         val nonVideoDefaults = DefaultAddonsRegistry.defaultAddons.filterNot { it.isDedicatedVideoAddon() }
         val repo = AddonContentRepository(
-            InMemoryAddonPreferencesRepository(nonVideoDefaults + listOf(brokenMovies, okTv)),
+            InMemoryAddonPreferencesRepository(nonVideoDefaults + listOf(brokenMovies, okTv), enforceDefaults = false),
             newClient(),
         )
         repo.refreshAll(force = true)
