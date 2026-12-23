@@ -94,13 +94,14 @@ class ThemeSystemTest {
     }
 
     @Test
-    fun `AppThemeCatalog exposes all 10 premium dark themes with exact sort order default and HEX tokens`() {
+    fun `AppThemeCatalog exposes all 10 premium dark themes with exact sort order default names and HEX tokens`() {
         val themes = AppThemeCatalog.allThemes
         assertEquals(10, themes.size)
         assertEquals((10..19).toList(), themes.map { it.sortOrder })
         assertTrue(themes.all { it.isActive })
-        assertEquals(listOf("royal-navy"), themes.filter { it.isDefault }.map { it.id })
-        assertEquals("royal-navy", AppThemeCatalog.defaultTheme.id)
+        assertEquals(listOf("midnight-sapphire"), themes.filter { it.isDefault }.map { it.id })
+        assertEquals("midnight-sapphire", AppThemeCatalog.DEFAULT_THEME_ID)
+        assertEquals("midnight-sapphire", AppThemeCatalog.defaultTheme.id)
 
         val expectedIds = listOf(
             "royal-navy",
@@ -116,51 +117,82 @@ class ThemeSystemTest {
         )
         assertEquals(expectedIds, themes.map { it.id })
         assertEquals(10, themes.map { it.atmosphere }.toSet().size)
+        assertEquals(
+            setOf(
+                "royal-navy",
+                "celestial-cyan",
+                "ruby-velvet",
+                "pearl-marble",
+                "emerald-palace",
+                "midnight-sapphire",
+                "carrara-marble",
+                "imperial-amethyst",
+                "imperial-bronze",
+                "black-onyx",
+            ),
+            ThemeAtmosphere.entries.map { it.slug }.toSet(),
+        )
+
+        val expectedNames = mapOf(
+            "royal-navy" to ("الأوبسيديان الملكي" to "Royal Obsidian"),
+            "celestial-cyan" to ("المحيط العميق" to "Deep Ocean"),
+            "emerald-palace" to ("الغابة المخملية" to "Velvet Forest"),
+            "imperial-amethyst" to ("الأرجواني الملكي" to "Royal Purple"),
+            "ruby-velvet" to ("العقيق الدموي" to "Blood Garnet"),
+            "carrara-marble" to ("التيتانيوم المتطور" to "Titanium Tech"),
+            "black-onyx" to ("الشمبانيا الذهبية" to "Golden Champagne"),
+            "imperial-bronze" to ("البترولي الفاخر" to "Luxury Petrol"),
+            "pearl-marble" to ("الورد المخملي" to "Velvet Rose"),
+            "midnight-sapphire" to ("النيلي الكهربائي" to "Electric Indigo"),
+        )
+        themes.forEach { theme ->
+            assertEquals("Name mismatch for ${theme.id}", expectedNames.getValue(theme.id), theme.arabicName to theme.englishName)
+        }
 
         // All ten app themes are dark; Ambient has its own independent preference.
         assertTrue(themes.all { !it.isLight })
 
-        // Exact ARGB token verification for all ten premium palettes
+        // Exact ARGB token verification for all ten palettes (Electric Indigo unchanged verbatim)
         val expectedHexTokens = mapOf(
             "royal-navy" to listOf(
-                0xFF060D1A, 0xFF0A1426, 0xFF060D1A, 0xFF112039, 0xFFF3F6FB, 0xFFB4C2D6,
-                0xFF8395B0, 0xFF0D192E, 0xFF0F1D35, 0xFFE2B857, 0xFF1D304D, 0xFFF4D483,
-                0xFF162947, 0xFFF07887, 0xFF59D6A0, 0xFF1B3459, 0xFFC99E3D,
+                0xFF0B0D12, 0xFF141923, 0xFF07090D, 0xFF1C2230, 0xFFF4F6FA, 0xFFC5CDDC,
+                0xFF8B96AB, 0xFF10131B, 0xFF171C27, 0xFF9AB4E8, 0xFF344057, 0xFFDCE6FA,
+                0xFF263044, 0xFFF07381, 0xFF5CD19C, 0xFF24324D, 0xFF6F8CC7,
             ),
             "emerald-palace" to listOf(
-                0xFF04120F, 0xFF10372C, 0xFF1A5945, 0xFF0E2A20, 0xFFF4FBF7, 0xFFC7E7D9,
-                0xFF8EAA98, 0xFF081D17, 0xFF103326, 0xFF36D6A0, 0xFF356C59, 0xFFA0F0D0,
-                0xFF174735, 0xFFE8797D, 0xFF66D49A, 0xFF1C8A64, 0xFF4BBE91,
+                0xFF07100C, 0xFF11251C, 0xFF0A1912, 0xFF162F23, 0xFFF2FAF6, 0xFFBEDBCD,
+                0xFF84A897, 0xFF0B1A13, 0xFF12271D, 0xFF4CC991, 0xFF2E5944, 0xFFB2F0D3,
+                0xFF204433, 0xFFEC7A7F, 0xFF63D69A, 0xFF1A573C, 0xFF44B07F,
             ),
             "black-onyx" to listOf(
-                0xFF080907, 0xFF1C1A14, 0xFF3B3020, 0xFF211D15, 0xFFF8F5EC, 0xFFD9D1C0,
-                0xFFA79A80, 0xFF12110D, 0xFF211C14, 0xFFD9B36C, 0xFF665438, 0xFFF0D8A4,
-                0xFF3A2E1C, 0xFFE97C6F, 0xFF7AC99B, 0xFF9D783D, 0xFFD9B36C,
+                0xFF0C0A08, 0xFF1E1912, 0xFF13100B, 0xFF262018, 0xFFFAF7F0, 0xFFDCD3C2,
+                0xFFA39780, 0xFF14110D, 0xFF1E1913, 0xFFDFC086, 0xFF594A35, 0xFFF7E8C6,
+                0xFF393023, 0xFFEC7D72, 0xFF70C999, 0xFF6E5631, 0xFFC7A66B,
             ),
             "ruby-velvet" to listOf(
-                0xFF10070B, 0xFF351321, 0xFF5A2035, 0xFF2A111E, 0xFFFFF5F6, 0xFFE8CDD4,
-                0xFFB895A2, 0xFF1B0C14, 0xFF321524, 0xFFF06A82, 0xFF71354B, 0xFFFFC0CE,
-                0xFF4B1C30, 0xFFFF7187, 0xFF72CEA2, 0xFFB83C61, 0xFFE05B79,
+                0xFF100709, 0xFF291016, 0xFF180A0D, 0xFF2D161C, 0xFFFDF3F4, 0xFFE2C2C7,
+                0xFFAE888F, 0xFF180B0E, 0xFF251217, 0xFFE8687B, 0xFF63323E, 0xFFFFC2CB,
+                0xFF45212A, 0xFFFF7082, 0xFF68CF9F, 0xFF6B2130, 0xFFC95065,
             ),
             "celestial-cyan" to listOf(
-                0xFF041116, 0xFF0B3039, 0xFF12515A, 0xFF0D2931, 0xFFF2FEFF, 0xFFC0E5E8,
-                0xFF82B7BE, 0xFF071D24, 0xFF0D333C, 0xFF36C6C9, 0xFF286A73, 0xFFA1F0EE,
-                0xFF14505B, 0xFFFF7E91, 0xFF65D8AE, 0xFF0D8796, 0xFF2FB4B9,
+                0xFF050D1A, 0xFF0B2240, 0xFF08172E, 0xFF102744, 0xFFF0F8FF, 0xFFBDD8F0,
+                0xFF80A3C4, 0xFF081529, 0xFF0D2038, 0xFF38C2EB, 0xFF244E78, 0xFFA6E8FA,
+                0xFF17375E, 0xFFF27A8A, 0xFF59D4A5, 0xFF124A7A, 0xFF2DA3CC,
             ),
             "imperial-amethyst" to listOf(
-                0xFF0B0714, 0xFF28163E, 0xFF48265F, 0xFF241532, 0xFFFBF6FF, 0xFFDCCCE8,
-                0xFFA998B9, 0xFF170D24, 0xFF2C1A3D, 0xFFB58AFF, 0xFF60447A, 0xFFE0C9FF,
-                0xFF41265A, 0xFFF07E98, 0xFF6DCDA5, 0xFF7847B0, 0xFFA36BD2,
+                0xFF0C0814, 0xFF1E1330, 0xFF130D21, 0xFF231938, 0xFFF7F3FF, 0xFFD3C6E8,
+                0xFF9A8AB5, 0xFF130D1F, 0xFF1D152E, 0xFFB18CFA, 0xFF4D3970, 0xFFE2D1FF,
+                0xFF342552, 0xFFF27996, 0xFF65CFA6, 0xFF4A2B7A, 0xFF956EE0,
             ),
             "carrara-marble" to listOf(
-                0xFF090C11, 0xFF202A36, 0xFF3B4655, 0xFF1B232D, 0xFFF7F8FA, 0xFFCED3DA,
-                0xFF929DA9, 0xFF111821, 0xFF222D39, 0xFFB9C8D9, 0xFF566579, 0xFFE5EDF5,
-                0xFF344456, 0xFFE77A83, 0xFF72C79D, 0xFF6E849C, 0xFFA3B4C7,
+                0xFF0A0D10, 0xFF192028, 0xFF10141A, 0xFF202933, 0xFFF4F7FA, 0xFFC7D0DA,
+                0xFF8E9AA8, 0xFF11161C, 0xFF192028, 0xFFA9C0D6, 0xFF455466, 0xFFE2ECF5,
+                0xFF2D3947, 0xFFE87A82, 0xFF68CC9D, 0xFF3C4D61, 0xFF87A2BC,
             ),
             "imperial-bronze" to listOf(
-                0xFF100A08, 0xFF382016, 0xFF60351F, 0xFF2B1A12, 0xFFFFF8F2, 0xFFE5D2BB,
-                0xFFB29A7F, 0xFF1B100B, 0xFF362015, 0xFFE69A62, 0xFF795039, 0xFFFFD0A8,
-                0xFF4C2B19, 0xFFE97C6F, 0xFF7AC99B, 0xFFA85B31, 0xFFD07C49,
+                0xFF061111, 0xFF0E2827, 0xFF0A1D1C, 0xFF13302F, 0xFFEFF9F8, 0xFFBBDAD8,
+                0xFF7FA6A4, 0xFF091A19, 0xFF0F2726, 0xFF4BBFB3, 0xFF2B5957, 0xFFAEEBE4,
+                0xFF1B403E, 0xFFEC7C7E, 0xFF63D1A0, 0xFF15524F, 0xFF3D9E95,
             ),
             "midnight-sapphire" to listOf(
                 0xFF07091B, 0xFF171D4B, 0xFF293A75, 0xFF171C3A, 0xFFF5F6FF, 0xFFCDD2F4,
@@ -168,9 +200,9 @@ class ThemeSystemTest {
                 0xFF2D3973, 0xFFEF7889, 0xFF68D2A2, 0xFF4659CC, 0xFF7788F0,
             ),
             "pearl-marble" to listOf(
-                0xFF10090D, 0xFF35202A, 0xFF53333D, 0xFF2A1922, 0xFFFFF5F5, 0xFFE8CDD4,
-                0xFFB895A2, 0xFF1A1017, 0xFF35212B, 0xFFE6A4A0, 0xFF754D5A, 0xFFF8D0C9,
-                0xFF4C2E3A, 0xFFFF7187, 0xFF72CEA2, 0xFFB86E78, 0xFFD58D91,
+                0xFF10090E, 0xFF281722, 0xFF1A0E16, 0xFF2B1B26, 0xFFFCF4F6, 0xFFDFC7CE,
+                0xFFA88D96, 0xFF170E14, 0xFF23151F, 0xFFE29EB2, 0xFF5F3E53, 0xFFF9D5DF,
+                0xFF402938, 0xFFF5768C, 0xFF6ACDA1, 0xFF663450, 0xFFC98298,
             ),
         )
 
@@ -198,6 +230,7 @@ class ThemeSystemTest {
             assertTrue("${theme.id}: textSecondary on card", contrastRatio(p.textSecondary, p.card) >= 4.0f)
             assertTrue("${theme.id}: onAccent on accent", contrastRatio(p.onAccent, p.accent) >= 4.5f)
             assertTrue("${theme.id}: onDanger on danger", contrastRatio(p.onDanger, p.danger) >= 4.0f)
+            assertTrue("${theme.id}: onSuccess on success", contrastRatio(p.onSuccess, p.success) >= 4.0f)
             assertTrue("${theme.id}: accentText on card", contrastRatio(p.accentText, p.card) >= 3.5f)
             assertTrue("${theme.id}: accentText on background", contrastRatio(p.accentText, p.background) >= 3.5f)
         }
@@ -208,9 +241,9 @@ class ThemeSystemTest {
     fun `UserPreferencesDataStore persists global app theme independently from screensaver ambient theme`() = runTest {
         val store = UserPreferencesDataStore(context)
 
-        // Fresh UserPreferences defaults to Royal Navy
-        assertEquals("royal-navy", com.liquidtv.app.domain.model.UserPreferences().appTheme)
-        assertEquals("royal-navy", store.getAppTheme().first())
+        // Fresh UserPreferences defaults to Electric Indigo (midnight-sapphire)
+        assertEquals("midnight-sapphire", com.liquidtv.app.domain.model.UserPreferences().appTheme)
+        assertEquals("midnight-sapphire", store.getAppTheme().first())
         val initialAmbient = store.getAmbientTheme().first()
 
         // Persisting every SONIX theme leaves ambient theme untouched
@@ -221,11 +254,22 @@ class ThemeSystemTest {
             assertEquals(initialAmbient, prefs.theme)
         }
 
-        // Unknown / corrupted ID falls back safely to Royal Navy
+        // Unknown / corrupted ID falls back safely to Electric Indigo
         store.setAppTheme("non_existent_theme")
-        assertEquals("royal-navy", store.getAppTheme().first())
-        assertEquals("royal-navy", AppThemeCatalog.resolve(null).id)
-        assertEquals("royal-navy", AppThemeCatalog.resolve("  ").id)
+        assertEquals("midnight-sapphire", store.getAppTheme().first())
+        assertEquals("midnight-sapphire", AppThemeCatalog.resolve(null).id)
+        assertEquals("midnight-sapphire", AppThemeCatalog.resolve("  ").id)
+        store.setAppTheme(AppThemeCatalog.DEFAULT_THEME_ID)
+    }
+
+    @Test
+    fun `Existing saved user theme selection is preserved and not overridden by new default`() = runTest {
+        val store = UserPreferencesDataStore(context)
+        store.setAppTheme("emerald-palace")
+
+        val freshStoreInstance = UserPreferencesDataStore(context)
+        assertEquals("emerald-palace", freshStoreInstance.getAppTheme().first())
+        assertEquals("emerald-palace", freshStoreInstance.userPreferences.first().appTheme)
         store.setAppTheme(AppThemeCatalog.DEFAULT_THEME_ID)
     }
 
@@ -265,17 +309,18 @@ class ThemeSystemTest {
             }
         }
 
-        composeRule.waitUntil(timeoutMillis = 5_000) { activeThemeId == "royal-navy" }
+        composeRule.waitUntil(timeoutMillis = 5_000) { activeThemeId == "midnight-sapphire" }
         composeRule.waitForIdle()
-        assertEquals("royal-navy", activeThemeId)
+        assertEquals("midnight-sapphire", activeThemeId)
         assertFalse(activeIsLight)
+        assertEquals(0xFF07091B.toInt(), activeBgArgb)
 
-        // Open the new "الثيمات" tab in Settings
+        // Open the "الثيمات" tab in Settings
         composeRule.onNodeWithTag("settings_section_themes").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("الثيم المفعّل حالياً", substring = true).assertIsDisplayed()
 
-        // Select Rose Gold Noir (stable stored ID: pearl-marble)
+        // Select Velvet Rose (stable stored ID: pearl-marble)
         composeRule.onNodeWithTag("settings_content_list")
             .performScrollToNode(hasTestTag("theme_card_pearl-marble"))
         composeRule.onNodeWithTag("theme_card_pearl-marble").performClick()
@@ -286,7 +331,7 @@ class ThemeSystemTest {
 
         assertEquals("pearl-marble", activeThemeId)
         assertFalse(activeIsLight)
-        assertEquals(0xFF10090D.toInt(), activeBgArgb)
+        assertEquals(0xFF10090E.toInt(), activeBgArgb)
         composeRule.onNodeWithTag("settings_content_list")
             .performScrollToNode(hasTestTag("theme_card_pearl-marble"))
         composeRule.onNodeWithTag("theme_card_pearl-marble")
@@ -299,7 +344,7 @@ class ThemeSystemTest {
         composeRule.onNodeWithTag("theme_active_badge_pearl-marble", useUnmergedTree = true)
             .assertIsDisplayed()
 
-        // Switch immediately to Dark theme "مخمل العقيق" (Ruby Velvet)
+        // Switch immediately to Dark theme "العقيق الدموي" (Blood Garnet)
         composeRule.onNodeWithTag("settings_content_list")
             .performScrollToNode(hasTestTag("theme_card_ruby-velvet"))
         composeRule.onNodeWithTag("theme_card_ruby-velvet").performClick()
@@ -310,14 +355,14 @@ class ThemeSystemTest {
 
         assertEquals("ruby-velvet", activeThemeId)
         assertFalse(activeIsLight)
-        assertEquals(0xFF10070B.toInt(), activeBgArgb)
+        assertEquals(0xFF100709.toInt(), activeBgArgb)
         composeRule.onNodeWithTag("settings_content_list")
             .performScrollToNode(hasTestTag("theme_card_ruby-velvet"))
         composeRule.onNodeWithTag("theme_card_ruby-velvet")
             .assertIsDisplayed()
             .assertIsSelected()
 
-        // Scroll to the end and verify Black Onyx (#10, sortOrder 19) is selectable
+        // Switch to "الشمبانيا الذهبية" (Golden Champagne, stable ID: black-onyx)
         composeRule.onNodeWithTag("settings_content_list")
             .performScrollToNode(hasTestTag("theme_card_black-onyx"))
         composeRule.onNodeWithTag("theme_card_black-onyx").performClick()
@@ -327,7 +372,7 @@ class ThemeSystemTest {
         composeRule.waitForIdle()
 
         assertEquals("black-onyx", activeThemeId)
-        assertEquals(0xFF080907.toInt(), activeBgArgb)
+        assertEquals(0xFF0C0A08.toInt(), activeBgArgb)
         composeRule.onNodeWithTag("settings_content_list")
             .performScrollToNode(hasTestTag("theme_card_black-onyx"))
         composeRule.onNodeWithTag("theme_card_black-onyx")

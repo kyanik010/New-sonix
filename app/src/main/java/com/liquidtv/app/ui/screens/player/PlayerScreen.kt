@@ -31,15 +31,25 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -97,6 +107,7 @@ fun PlayerScreen(
                     hasVideoTracksInStream = s.hasVideoTracksInStream,
                     hasSelectedVideoTrack = s.hasSelectedVideoTrack,
                     hasRenderedFirstFrame = s.hasRenderedFirstFrame,
+                    hasSeekableDuration = s.durationMs > 0L,
                     externalAudio = s.externalAudio,
                 )
             }
@@ -107,6 +118,7 @@ fun PlayerScreen(
 
     val screenFocusRequester = remember { FocusRequester() }
     val playPauseFocusRequester = remember { FocusRequester() }
+    val timelineFocusRequester = remember { FocusRequester() }
     var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
 
     var focusedActionText by remember { mutableStateOf<String?>("تشغيل / إيقاف مؤقت") }
@@ -523,10 +535,16 @@ fun PlayerScreen(
                     }
 
                     // شريط الوقت (VOD فقط) - معزول لتجنب إعادة تركيب المشغّل كل ثانية
+                    val canFocusTimeline = uiState.mediaType != MediaType.LIVE && uiState.hasSeekableDuration
+                    val timelineTarget = if (canFocusTimeline) timelineFocusRequester else null
                     if (uiState.mediaType != MediaType.LIVE) {
                         PlayerVodTimelineBar(
                             stateFlow = viewModel.state,
                             onSeekTo = { viewModel.seekTo(it) },
+                            focusRequester = timelineFocusRequester,
+                            downFocusRequester = playPauseFocusRequester,
+                            onFocused = { focusedActionText = "شريط التقدم" },
+                            onUserInteraction = { interactionCounter++ },
                         )
                     }
 
@@ -549,6 +567,7 @@ fun PlayerScreen(
                             PlayerControlButton(
                                 icon = Icons.AutoMirrored.Filled.ArrowBack,
                                 description = "رجوع إلى القائمة",
+                                upFocusRequester = timelineTarget,
                                 onFocused = { focusedActionText = "رجوع" },
                                 onClick = handleExit,
                             )
@@ -556,6 +575,7 @@ fun PlayerScreen(
                             PlayerControlButton(
                                 icon = Icons.Filled.SkipPrevious,
                                 description = "السابق",
+                                upFocusRequester = timelineTarget,
                                 onFocused = { focusedActionText = "السابق" },
                                 onClick = {
                                     viewModel.previousChannel()
@@ -568,6 +588,7 @@ fun PlayerScreen(
                                 description = if (uiState.isPlaying) "إيقاف مؤقت" else "تشغيل",
                                 isPrimary = true,
                                 focusRequester = playPauseFocusRequester,
+                                upFocusRequester = timelineTarget,
                                 onFocused = {
                                     focusedActionText = if (uiState.isPlaying) "إيقاف مؤقت" else "تشغيل"
                                 },
@@ -575,11 +596,13 @@ fun PlayerScreen(
                                     if (uiState.isPlaying) viewModel.pause() else viewModel.play()
                                     interactionCounter++
                                 },
+                                modifier = Modifier.testTag("player_play_pause_button"),
                             )
 
                             PlayerControlButton(
                                 icon = Icons.Filled.SkipNext,
                                 description = "التالي",
+                                upFocusRequester = timelineTarget,
                                 onFocused = { focusedActionText = "التالي" },
                                 onClick = {
                                     viewModel.nextChannel()
@@ -591,6 +614,7 @@ fun PlayerScreen(
                                 PlayerControlButton(
                                     icon = Icons.Filled.LiveTv,
                                     description = "دليل القنوات",
+                                    upFocusRequester = timelineTarget,
                                     onFocused = { focusedActionText = "دليل القنوات" },
                                     onClick = {
                                         viewModel.openChannelGuide()
@@ -603,6 +627,7 @@ fun PlayerScreen(
                             PlayerControlButton(
                                 icon = Icons.Filled.Subtitles,
                                 description = "الصوت والترجمة",
+                                upFocusRequester = timelineTarget,
                                 onFocused = { focusedActionText = "الصوت والترجمة" },
                                 onClick = {
                                     viewModel.openTrackSheet()
@@ -622,6 +647,7 @@ fun PlayerScreen(
                                 icon = Icons.Filled.GraphicEq,
                                 description = "الصوت الخارجي",
                                 iconTint = extActiveTint,
+                                upFocusRequester = timelineTarget,
                                 onFocused = { focusedActionText = "الصوت الخارجي" },
                                 onClick = {
                                     viewModel.openExternalAudioSheet()
@@ -635,6 +661,7 @@ fun PlayerScreen(
                                     icon = if (uiState.channel?.isFavorite == true) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                                     description = if (uiState.channel?.isFavorite == true) "إزالة من المفضلة" else "إضافة للمفضلة",
                                     iconTint = if (uiState.channel?.isFavorite == true) colors.danger else colors.text,
+                                    upFocusRequester = timelineTarget,
                                     onFocused = {
                                         focusedActionText = if (uiState.channel?.isFavorite == true) "إزالة من المفضلة" else "إضافة للمفضلة"
                                     },
@@ -648,6 +675,7 @@ fun PlayerScreen(
                             PlayerControlButton(
                                 icon = Icons.Filled.NightlightRound,
                                 description = "الوضع المحيطي",
+                                upFocusRequester = timelineTarget,
                                 onFocused = { focusedActionText = "الوضع المحيطي" },
                                 onClick = onAmbientMode,
                             )
@@ -708,6 +736,7 @@ private fun PlayerControlButton(
     isPrimary: Boolean = false,
     iconTint: Color = Color.Unspecified,
     focusRequester: FocusRequester? = null,
+    upFocusRequester: FocusRequester? = null,
     onFocused: () -> Unit = {},
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -738,8 +767,8 @@ private fun PlayerControlButton(
                 scaleY = s
             }
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .then(if (upFocusRequester != null) Modifier.focusProperties { up = upFocusRequester } else Modifier)
             .clip(CircleShape)
-            .focusable(interactionSource = interactionSource)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .then(
                 if (isFocused) {
@@ -834,6 +863,7 @@ private data class PlayerChromeSnapshot(
     val hasVideoTracksInStream: Boolean,
     val hasSelectedVideoTrack: Boolean,
     val hasRenderedFirstFrame: Boolean,
+    val hasSeekableDuration: Boolean,
     val externalAudio: ExternalAudioUiState,
 ) {
     companion object {
@@ -854,6 +884,7 @@ private data class PlayerChromeSnapshot(
             hasVideoTracksInStream = s.hasVideoTracksInStream,
             hasSelectedVideoTrack = s.hasSelectedVideoTrack,
             hasRenderedFirstFrame = s.hasRenderedFirstFrame,
+            hasSeekableDuration = s.durationMs > 0L,
             externalAudio = s.externalAudio,
         )
     }
@@ -876,9 +907,14 @@ private fun PlayerSubtitleOverlayHost(
 }
 
 @Composable
-private fun PlayerVodTimelineBar(
+internal fun PlayerVodTimelineBar(
     stateFlow: StateFlow<PlayerUiState>,
     onSeekTo: (Long) -> Unit,
+    focusRequester: FocusRequester = remember { FocusRequester() },
+    downFocusRequester: FocusRequester? = null,
+    seekStepMs: Long = 10_000L,
+    onFocused: () -> Unit = {},
+    onUserInteraction: () -> Unit = {},
 ) {
     val colors = AppTheme.colors
     val progress by remember(stateFlow) {
@@ -889,43 +925,144 @@ private fun PlayerVodTimelineBar(
     if (durationMs <= 0L) return
 
     var sliderDrag by remember { mutableStateOf<Float?>(null) }
-    val shownPosition = sliderDrag?.toLong() ?: currentPositionMs
+    var optimisticPositionMs by remember(durationMs) { mutableStateOf<Long?>(null) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val isFocused by interactionSource.collectIsFocusedAsState()
 
-    Row(
-        modifier = Modifier
-            .widthIn(max = 620.dp)
-            .fillMaxWidth()
-            .background(colors.panel.copy(alpha = 0.84f), RoundedCornerShape(16.dp))
-            .border(1.dp, colors.border.copy(alpha = 0.50f), RoundedCornerShape(16.dp))
-            .padding(horizontal = 14.dp, vertical = 0.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(
-            text = formatDuration(shownPosition),
-            style = LiquidTypography.LabelSmall,
-            color = colors.text,
-        )
-        Slider(
-            value = (sliderDrag ?: currentPositionMs.toFloat()),
-            onValueChange = { sliderDrag = it },
-            onValueChangeFinished = {
-                sliderDrag?.let { onSeekTo(it.toLong()) }
-                sliderDrag = null
-            },
-            valueRange = 0f..durationMs.toFloat().coerceAtLeast(1f),
-            colors = SliderDefaults.colors(
-                thumbColor = colors.accent,
-                activeTrackColor = colors.accent,
-                inactiveTrackColor = colors.border.copy(alpha = 0.45f),
-            ),
-            modifier = Modifier.weight(1f),
-        )
-        Text(
-            text = formatDuration(durationMs),
-            style = LiquidTypography.LabelSmall,
-            color = colors.text,
-        )
+    LaunchedEffect(currentPositionMs) {
+        optimisticPositionMs = null
+    }
+
+    LaunchedEffect(isFocused) {
+        if (isFocused) onFocused()
+    }
+
+    val maxDurationFloat = durationMs.toFloat().coerceAtLeast(1f)
+    val shownPosition = (sliderDrag?.toLong() ?: optimisticPositionMs ?: currentPositionMs)
+        .coerceIn(0L, durationMs)
+
+    fun performStepSeek(deltaMs: Long) {
+        val basePos = (sliderDrag?.toLong() ?: optimisticPositionMs ?: currentPositionMs)
+            .coerceIn(0L, durationMs)
+        val target = (basePos + deltaMs).coerceIn(0L, durationMs)
+        sliderDrag = null
+        optimisticPositionMs = target
+        onSeekTo(target)
+        onUserInteraction()
+    }
+
+    // Video timelines stay LTR even inside RTL UI so Right=Forward and Left=Rewind match thumb motion.
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Row(
+            modifier = Modifier
+                .widthIn(max = 620.dp)
+                .fillMaxWidth()
+                .focusRequester(focusRequester)
+                .focusProperties {
+                    if (downFocusRequester != null) {
+                        down = downFocusRequester
+                    }
+                }
+                .onPreviewKeyEvent { keyEvent ->
+                    val nativeCode = keyEvent.nativeKeyEvent.keyCode
+                    val isRight = keyEvent.key == Key.DirectionRight || nativeCode == KeyEvent.KEYCODE_DPAD_RIGHT
+                    val isLeft = keyEvent.key == Key.DirectionLeft || nativeCode == KeyEvent.KEYCODE_DPAD_LEFT
+                    val isDown = keyEvent.key == Key.DirectionDown || nativeCode == KeyEvent.KEYCODE_DPAD_DOWN
+                    val isUp = keyEvent.key == Key.DirectionUp || nativeCode == KeyEvent.KEYCODE_DPAD_UP
+                    val isCenter = keyEvent.key == Key.DirectionCenter ||
+                        keyEvent.key == Key.Enter ||
+                        nativeCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+                        nativeCode == KeyEvent.KEYCODE_ENTER
+
+                    when (keyEvent.type) {
+                        KeyEventType.KeyDown -> when {
+                            isRight -> {
+                                val step = if (keyEvent.nativeKeyEvent.repeatCount >= 3) seekStepMs * 3L else seekStepMs
+                                performStepSeek(step)
+                                true
+                            }
+                            isLeft -> {
+                                val step = if (keyEvent.nativeKeyEvent.repeatCount >= 3) seekStepMs * 3L else seekStepMs
+                                performStepSeek(-step)
+                                true
+                            }
+                            isDown -> {
+                                onUserInteraction()
+                                if (downFocusRequester != null) {
+                                    runCatching { downFocusRequester.requestFocus() }
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                            isUp -> {
+                                onUserInteraction()
+                                true
+                            }
+                            isCenter -> {
+                                onUserInteraction()
+                                true
+                            }
+                            else -> false
+                        }
+                        KeyEventType.KeyUp -> isRight || isLeft || isDown || isUp || isCenter
+                        else -> false
+                    }
+                }
+                .clip(RoundedCornerShape(16.dp))
+                .background(colors.panel.copy(alpha = if (isFocused) 0.94f else 0.84f), RoundedCornerShape(16.dp))
+                .border(
+                    width = if (isFocused) 2.5.dp else 1.dp,
+                    color = if (isFocused) colors.focus else colors.border.copy(alpha = 0.50f),
+                    shape = RoundedCornerShape(16.dp),
+                )
+                .focusable(interactionSource = interactionSource)
+                .semantics {
+                    stateDescription = if (isFocused) "focused" else "unfocused"
+                }
+                .testTag("player_vod_timeline_bar")
+                .padding(horizontal = 14.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = formatDuration(shownPosition),
+                style = LiquidTypography.LabelSmall,
+                color = if (isFocused) colors.focus else colors.text,
+                modifier = Modifier.testTag("player_vod_current_time"),
+            )
+            Slider(
+                value = (sliderDrag ?: shownPosition.toFloat()).coerceIn(0f, maxDurationFloat),
+                onValueChange = {
+                    sliderDrag = it.coerceIn(0f, maxDurationFloat)
+                    onUserInteraction()
+                },
+                onValueChangeFinished = {
+                    sliderDrag?.let {
+                        val target = it.toLong().coerceIn(0L, durationMs)
+                        optimisticPositionMs = target
+                        onSeekTo(target)
+                    }
+                    sliderDrag = null
+                },
+                valueRange = 0f..maxDurationFloat,
+                colors = SliderDefaults.colors(
+                    thumbColor = if (isFocused) colors.focus else colors.accent,
+                    activeTrackColor = if (isFocused) colors.focus else colors.accent,
+                    inactiveTrackColor = colors.border.copy(alpha = if (isFocused) 0.70f else 0.45f),
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .focusProperties { canFocus = false }
+                    .testTag("player_vod_timeline_slider"),
+            )
+            Text(
+                text = formatDuration(durationMs),
+                style = LiquidTypography.LabelSmall,
+                color = colors.text,
+                modifier = Modifier.testTag("player_vod_duration_time"),
+            )
+        }
     }
 }
 

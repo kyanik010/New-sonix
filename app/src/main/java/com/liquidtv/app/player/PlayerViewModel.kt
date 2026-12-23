@@ -342,13 +342,25 @@ class PlayerViewModel @Inject constructor(
         ) {
             val player = activePlayer ?: return
             if (!isListenerEventForActiveSession(player)) return
-            refreshActiveSubtitleCue(newPosition.positionMs)
+            val clampedPos = newPosition.positionMs.coerceAtLeast(0L)
+            val dur = player.duration.coerceAtLeast(0L)
+            if (reason == Player.DISCONTINUITY_REASON_SEEK ||
+                reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT
+            ) {
+                _state.update {
+                    it.copy(
+                        currentPositionMs = clampedPos,
+                        durationMs = if (dur > 0L) dur else it.durationMs,
+                    )
+                }
+            }
+            refreshActiveSubtitleCue(clampedPos)
             if (_state.value.externalAudio.isAttached &&
                 _state.value.mediaType != MediaType.LIVE &&
                 reason == Player.DISCONTINUITY_REASON_SEEK
             ) {
                 externalAudioController.syncWithVideoPosition(
-                    videoPositionMs = newPosition.positionMs.coerceAtLeast(0L),
+                    videoPositionMs = clampedPos,
                     isVideoLive = false,
                     forceSeek = true,
                 )
@@ -1778,6 +1790,7 @@ class PlayerViewModel @Inject constructor(
         if (duration > 0L) {
             val target = (controller.currentPosition + deltaMs).coerceIn(0L, duration)
             controller.seekTo(target)
+            _state.update { it.copy(currentPositionMs = target, durationMs = duration) }
             refreshActiveSubtitleCue(target)
             if (_state.value.externalAudio.isAttached && _state.value.mediaType != MediaType.LIVE) {
                 externalAudioController.syncWithVideoPosition(
@@ -1790,8 +1803,12 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun seekTo(positionMs: Long) {
-        val clamped = positionMs.coerceAtLeast(0L)
-        activePlayer?.seekTo(clamped)
+        val controller = activePlayer ?: return
+        val duration = controller.duration.coerceAtLeast(0L)
+        if (duration <= 0L) return
+        val clamped = positionMs.coerceIn(0L, duration)
+        controller.seekTo(clamped)
+        _state.update { it.copy(currentPositionMs = clamped, durationMs = duration) }
         refreshActiveSubtitleCue(clamped)
         if (_state.value.externalAudio.isAttached && _state.value.mediaType != MediaType.LIVE) {
             externalAudioController.syncWithVideoPosition(
