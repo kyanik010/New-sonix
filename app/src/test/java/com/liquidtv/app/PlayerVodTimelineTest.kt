@@ -37,6 +37,7 @@ import androidx.media3.common.Tracks
 import androidx.test.core.app.ApplicationProvider
 import com.liquidtv.app.data.audio.ExternalAudioCatalogRepository
 import com.liquidtv.app.data.remote.StremioAddonClient
+import com.liquidtv.app.domain.model.AudioChannelBrand
 import com.liquidtv.app.domain.model.Category
 import com.liquidtv.app.domain.model.Channel
 import com.liquidtv.app.domain.model.ChannelEpgSummary
@@ -44,6 +45,7 @@ import com.liquidtv.app.domain.model.Country
 import com.liquidtv.app.domain.model.EpisodeItem
 import com.liquidtv.app.domain.model.ExternalAudioCatalogResult
 import com.liquidtv.app.domain.model.ExternalAudioChannel
+import com.liquidtv.app.domain.model.ExternalAudioStatus
 import com.liquidtv.app.domain.model.Language
 import com.liquidtv.app.domain.model.MediaType
 import com.liquidtv.app.domain.model.PlaylistInfo
@@ -359,7 +361,7 @@ class PlayerVodTimelineTest {
                     playerPos = target
                     Unit
                 }
-                "addListener", "removeListener", "stop", "clearMediaItems", "setMediaItem", "setMediaItems", "prepare", "setPlayWhenReady", "play", "pause" -> Unit
+                "addListener", "removeListener", "stop", "clearMediaItems", "setMediaItem", "setMediaItems", "prepare", "setPlayWhenReady", "play", "pause", "setTrackSelectionParameters" -> Unit
                 else -> when (method.returnType) {
                     Boolean::class.javaPrimitiveType -> false
                     Int::class.javaPrimitiveType -> 0
@@ -370,9 +372,38 @@ class PlayerVodTimelineTest {
             }
         } as Player
 
+        val movieChannel = Channel(
+            id = "movie-1",
+            mediaType = MediaType.MOVIE,
+            name = "Test Movie",
+            streamUrl = "http://stream.local/movie/1.mp4",
+            containerExtension = "mp4",
+            durationSec = 120,
+        )
+        val liveChannel = Channel(
+            id = "live-1",
+            mediaType = MediaType.LIVE,
+            name = "Test Live",
+            streamUrl = "http://stream.local/live/1.ts",
+            containerExtension = "ts",
+        )
+        val externalAudioChannel = ExternalAudioChannel(
+            id = "ext-1",
+            name = "Arabic Commentary",
+            number = "1",
+            streamUrl = "http://audio.local/1.m3u8",
+            brand = AudioChannelBrand.OTHER,
+            categoryName = "Commentary",
+        )
+
         val extAudio = TimelineTestExternalAudioController()
         val vm = PlayerViewModel(
-            channelRepository = TimelineTestChannelRepo(),
+            channelRepository = TimelineTestChannelRepo(
+                channelsById = mapOf(
+                    movieChannel.id to movieChannel,
+                    liveChannel.id to liveChannel,
+                ),
+            ),
             userPreferencesRepository = TimelineTestPrefsRepo(),
             addonPreferencesRepository = InMemoryAddonPreferencesRepository(),
             stremioAddonClient = StremioAddonClient(OkHttpClient(), context),
@@ -383,32 +414,69 @@ class PlayerVodTimelineTest {
             },
             externalAudioController = extAudio,
             context = context,
+            autoConnectMediaController = false,
         )
 
         try {
             vm.attachPlayerForTesting(playerProxy)
+            vm.loadItem(movieChannel.id, MediaType.MOVIE)
+            assertEquals(MediaType.MOVIE, vm.state.value.mediaType)
 
-            // Valid duration seekTo updates state immediately and clamps within [0, duration]
+            vm.selectExternalAudioChannel(externalAudioChannel)
+            assertTrue(vm.state.value.externalAudio.isAttached)
+            extAudio.syncCalls.clear()
+
+            // Valid duration seekTo updates state immediately, clamps within [0, duration], and syncs external audio
             vm.seekTo(50_000L)
             assertEquals(listOf(50_000L), recordedSeeks)
             assertEquals(50_000L, vm.state.value.currentPositionMs)
             assertEquals(120_000L, vm.state.value.durationMs)
+            assertEquals(listOf(SyncCall(50_000L, isVideoLive = false, forceSeek = true)), extAudio.syncCalls)
 
             vm.seekTo(999_000L)
             assertEquals(120_000L, recordedSeeks.last())
             assertEquals(120_000L, vm.state.value.currentPositionMs)
+            assertEquals(SyncCall(120_000L, isVideoLive = false, forceSeek = true), extAudio.syncCalls.last())
 
-            // seekBy updates position immediately and clamps cleanly
+            // seekBy updates position immediately, clamps cleanly, and syncs external audio
             vm.seekBy(-20_000L)
             assertEquals(100_000L, recordedSeeks.last())
             assertEquals(100_000L, vm.state.value.currentPositionMs)
+            assertEquals(SyncCall(100_000L, isVideoLive = false, forceSeek = true), extAudio.syncCalls.last())
 
-            // Invalid/unset duration prevents calling player.seekTo
+            vm.seekTo(-5_000L)
+            assertEquals(0L, recordedSeeks.last())
+            assertEquals(0L, vm.state.value.currentPositionMs)
+            assertEquals(SyncCall(0L, isVideoLive = false, forceSeek = true), extAudio.syncCalls.last())
+
+            // Invalid/unset duration prevents calling player.seekTo or syncing external audio
             recordedSeeks.clear()
+            extAudio.syncCalls.clear()
             playerDuration = C.TIME_UNSET
             vm.seekTo(30_000L)
             vm.seekBy(10_000L)
             assertTrue(recordedSeeks.isEmpty())
+            assertTrue(extAudio.syncCalls.isEmpty())
+            assertEquals(0L, vm.state.value.currentPositionMs)
+
+            playerDuration = 0L
+            vm.seekTo(30_000L)
+            vm.seekBy(10_000L)
+            assertTrue(recordedSeeks.isEmpty())
+            assertTrue(extAudio.syncCalls.isEmpty())
+            assertEquals(0L, vm.state.value.currentPositionMs)
+
+            // LIVE playback must not force-seek external audio on seekTo/seekBy
+            playerDuration = 120_000L
+            vm.loadItem(liveChannel.id, MediaType.LIVE)
+            assertEquals(MediaType.LIVE, vm.state.value.mediaType)
+            vm.selectExternalAudioChannel(externalAudioChannel)
+            assertTrue(vm.state.value.externalAudio.isAttached)
+            extAudio.syncCalls.clear()
+            vm.seekTo(40_000L)
+            assertEquals(40_000L, recordedSeeks.last())
+            assertEquals(40_000L, vm.state.value.currentPositionMs)
+            assertTrue(extAudio.syncCalls.isEmpty())
         } finally {
             vm.stopAndExit()
         }
@@ -483,9 +551,11 @@ private class TimelineTestSubscriptionRepo : SubscriptionRepository {
     override suspend fun getDecryptedXtreamPassword(subscriptionId: String): String? = null
 }
 
-private class TimelineTestChannelRepo : ChannelRepository {
-    override fun getAllChannels(): Flow<List<Channel>> = flowOf(emptyList())
-    override fun getMovies(): Flow<List<Channel>> = flowOf(emptyList())
+private class TimelineTestChannelRepo(
+    private val channelsById: Map<String, Channel> = emptyMap(),
+) : ChannelRepository {
+    override fun getAllChannels(): Flow<List<Channel>> = flowOf(channelsById.values.toList())
+    override fun getMovies(): Flow<List<Channel>> = flowOf(channelsById.values.filter { it.mediaType == MediaType.MOVIE })
     override fun getSeries(): Flow<List<SeriesItem>> = flowOf(emptyList())
     override fun getSeriesById(seriesId: String): Flow<SeriesItem?> = flowOf(null)
     override fun getEpisodesForSeries(seriesId: String): Flow<List<EpisodeItem>> = flowOf(emptyList())
@@ -502,7 +572,7 @@ private class TimelineTestChannelRepo : ChannelRepository {
     override fun getAllCountries(): Flow<List<Country>> = flowOf(emptyList())
     override fun getLockedCategoryNames(): Flow<Set<String>> = flowOf(emptySet())
     override suspend fun setCategoryLocked(categoryName: String, locked: Boolean) = Unit
-    override suspend fun getChannelById(id: String): Channel? = null
+    override suspend fun getChannelById(id: String): Channel? = channelsById[id]
     override suspend fun getEpisodeById(episodeId: String): EpisodeItem? = null
     override suspend fun toggleFavorite(channelId: String) = Unit
     override suspend fun toggleSeriesFavorite(seriesId: String) = Unit
@@ -516,22 +586,43 @@ private class TimelineTestChannelRepo : ChannelRepository {
     override fun getPlaylistInfo(): Flow<PlaylistInfo> = flowOf(PlaylistInfo())
 }
 
+private data class SyncCall(
+    val videoPositionMs: Long,
+    val isVideoLive: Boolean,
+    val forceSeek: Boolean,
+)
+
 private class TimelineTestExternalAudioController : ExternalAudioController {
-    override val engineState: StateFlow<ExternalAudioEngineState> = MutableStateFlow(ExternalAudioEngineState())
-    var syncCalls: Int = 0
+    private val _engineState = MutableStateFlow(ExternalAudioEngineState())
+    override val engineState: StateFlow<ExternalAudioEngineState> = _engineState.asStateFlow()
+    val syncCalls = mutableListOf<SyncCall>()
     override fun startSession() {}
-    override fun release() {}
+    override fun release() {
+        _engineState.value = ExternalAudioEngineState()
+    }
     override fun attach(
         channel: ExternalAudioChannel, initialVideoPositionMs: Long, isVideoLive: Boolean,
         initialOffsetMs: Long, volumePercent: Int, loudnessBoostEnabled: Boolean, startPaused: Boolean,
-    ) {}
+    ) {
+        _engineState.value = ExternalAudioEngineState(
+            channelId = channel.id,
+            status = ExternalAudioStatus.ACTIVE,
+            isPcmVerified = true,
+        )
+    }
     override fun pause() {}
     override fun resume() {}
     override fun setVolumePercent(percent: Int) {}
     override fun setLoudnessBoostEnabled(enabled: Boolean) {}
     override fun applySyncOffset(offsetMs: Long, videoPositionMs: Long, isVideoLive: Boolean) {}
     override fun syncWithVideoPosition(videoPositionMs: Long, isVideoLive: Boolean, videoLiveOffsetMs: Long, forceSeek: Boolean) {
-        syncCalls++
+        syncCalls += SyncCall(
+            videoPositionMs = videoPositionMs,
+            isVideoLive = isVideoLive,
+            forceSeek = forceSeek,
+        )
     }
-    override fun detach() {}
+    override fun detach() {
+        _engineState.value = ExternalAudioEngineState()
+    }
 }

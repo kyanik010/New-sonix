@@ -119,7 +119,7 @@ data class PlayerUiState(
 )
 
 @HiltViewModel
-class PlayerViewModel @Inject constructor(
+class PlayerViewModel private constructor(
     private val channelRepository: ChannelRepository,
     private val userPreferencesRepository: UserPreferencesRepository,
     private val addonPreferencesRepository: AddonPreferencesRepository,
@@ -128,8 +128,33 @@ class PlayerViewModel @Inject constructor(
     private val externalAudioCatalogRepository: ExternalAudioCatalogRepository,
     private val addonAudioCatalogRepository: AddonAudioCatalogRepository,
     private val externalAudioController: ExternalAudioController,
-    @ApplicationContext private val context: Context,
+    private val context: Context,
+    private val autoConnectMediaController: Boolean,
 ) : ViewModel() {
+
+    @Inject
+    constructor(
+        channelRepository: ChannelRepository,
+        userPreferencesRepository: UserPreferencesRepository,
+        addonPreferencesRepository: AddonPreferencesRepository,
+        stremioAddonClient: StremioAddonClient,
+        subscriptionRepository: SubscriptionRepository,
+        externalAudioCatalogRepository: ExternalAudioCatalogRepository,
+        addonAudioCatalogRepository: AddonAudioCatalogRepository,
+        externalAudioController: ExternalAudioController,
+        @ApplicationContext context: Context,
+    ) : this(
+        channelRepository = channelRepository,
+        userPreferencesRepository = userPreferencesRepository,
+        addonPreferencesRepository = addonPreferencesRepository,
+        stremioAddonClient = stremioAddonClient,
+        subscriptionRepository = subscriptionRepository,
+        externalAudioCatalogRepository = externalAudioCatalogRepository,
+        addonAudioCatalogRepository = addonAudioCatalogRepository,
+        externalAudioController = externalAudioController,
+        context = context,
+        autoConnectMediaController = true,
+    )
 
     constructor(
         channelRepository: ChannelRepository,
@@ -140,6 +165,7 @@ class PlayerViewModel @Inject constructor(
         externalAudioCatalogRepository: ExternalAudioCatalogRepository,
         externalAudioController: ExternalAudioController,
         context: Context,
+        autoConnectMediaController: Boolean = true,
     ) : this(
         channelRepository = channelRepository,
         userPreferencesRepository = userPreferencesRepository,
@@ -153,6 +179,7 @@ class PlayerViewModel @Inject constructor(
         ),
         externalAudioController = externalAudioController,
         context = context,
+        autoConnectMediaController = autoConnectMediaController,
     )
 
     private val _state = MutableStateFlow(PlayerUiState())
@@ -456,7 +483,9 @@ class PlayerViewModel @Inject constructor(
                 )
             }
         }
-        connectMediaController()
+        if (autoConnectMediaController) {
+            connectMediaController()
+        }
         observeChannelsAndPreferences()
         externalAudioController.setAddonStreamRefresher { ch ->
             addonAudioCatalogRepository.resolveStreamForChannel(ch, forceRefresh = true)
@@ -481,6 +510,13 @@ class PlayerViewModel @Inject constructor(
                 val future = MediaController.Builder(context, sessionToken).buildAsync()
                 controllerFuture = future
                 val controller = future.await()
+                if (!isActive || activePlayer != null) {
+                    MediaController.releaseFuture(future)
+                    if (controllerFuture === future) {
+                        controllerFuture = null
+                    }
+                    return@launch
+                }
                 val signal = CompletableDeferred<Unit>()
                 surfaceAttachedDeferred = signal
                 attachedSurfacePlayer = null
@@ -500,6 +536,8 @@ class PlayerViewModel @Inject constructor(
                         req.action.invoke()
                     }
                 }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
             } catch (e: Exception) {
                 SafeErrorHandler.logDiagnostic(TAG, "connect_playback_service", e)
                 _state.update {
@@ -540,6 +578,7 @@ class PlayerViewModel @Inject constructor(
     @VisibleForTesting
     internal fun attachPlayerForTesting(player: Player, waitForSurfaceAttach: Boolean = false) {
         controllerConnectJob?.cancel()
+        controllerConnectJob = null
         surfaceWaitJob?.cancel()
         surfaceWaitJob = null
         controllerFuture?.let { MediaController.releaseFuture(it) }
@@ -2867,6 +2906,8 @@ class PlayerViewModel @Inject constructor(
         activeSessionId = sessionIdGenerator.incrementAndGet()
         activeAttemptToken = 0L
         transitionInFlight = false
+        controllerConnectJob?.cancel()
+        controllerConnectJob = null
         loadItemJob?.cancel()
         retryJob?.cancel()
         surfaceWaitJob?.cancel()
