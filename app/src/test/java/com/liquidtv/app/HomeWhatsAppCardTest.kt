@@ -109,7 +109,8 @@ class HomeWhatsAppCardTest {
         composeRule.onNodeWithTag("home_whatsapp_icon", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("للاستفسار أو لتفعيل اشتراك IPTV").assertIsDisplayed()
         composeRule.onNodeWithText("+966548295936").assertIsDisplayed()
-        composeRule.onNodeWithText("+966 54 176 8572").assertIsDisplayed()
+        composeRule.onNodeWithText("+966541768572").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_whatsapp_secondary_number", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("home_whatsapp_secondary_icon", useUnmergedTree = true).assertIsDisplayed()
 
         // In RTL on wide/landscape: Status+Clock is on the left, WhatsApp card is in the middle, Logo+Version is on the right
@@ -184,6 +185,7 @@ class HomeWhatsAppCardTest {
             assertFalse("All catalog themes remain dark", theme.isLight)
         }
         var clicked = 0
+        var secondaryClicked = 0
         composeRule.setContent {
             LiquidTVTheme(theme = AppThemeCatalog.ImperialAmethyst) {
                 HomeHeader(
@@ -192,6 +194,7 @@ class HomeWhatsAppCardTest {
                     isCompact = false,
                     onSubscriptionsClick = {},
                     onWhatsAppClick = { clicked++ },
+                    onSecondaryWhatsAppClick = { secondaryClicked++ },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -199,6 +202,8 @@ class HomeWhatsAppCardTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("home_whatsapp_card").requestFocus().assertIsFocused().performClick()
         assertEquals(1, clicked)
+        composeRule.onNodeWithTag("home_whatsapp_secondary_number", useUnmergedTree = true).performClick()
+        assertEquals("The secondary number must have its own click action", 1, secondaryClicked)
     }
 
     @Test
