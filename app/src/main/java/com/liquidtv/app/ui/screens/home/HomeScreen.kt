@@ -621,28 +621,56 @@ internal fun WhatsAppContactCard(
             )
 
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    WhatsAppBrandIcon(
-                        modifier = Modifier
-                            .size(if (compact) 14.dp else 16.dp)
-                            .testTag("home_whatsapp_icon"),
-                    )
-                    Text(
-                        text = WHATSAPP_DISPLAY_NUMBER,
-                        style = LiquidTypography.TitleSmall.copy(
-                            fontFamily = CairoFontFamily,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = if (compact) 11.5.sp else 12.5.sp,
-                            lineHeight = if (compact) 14.sp else 15.sp,
-                            letterSpacing = 0.4.sp,
-                        ),
-                        color = Color.White,
-                        maxLines = 1,
-                        modifier = Modifier.testTag("home_whatsapp_number"),
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        WhatsAppBrandIcon(
+                            modifier = Modifier
+                                .size(if (compact) 14.dp else 16.dp)
+                                .testTag("home_whatsapp_icon"),
+                        )
+                        Text(
+                            text = WHATSAPP_DISPLAY_NUMBER,
+                            style = LiquidTypography.TitleSmall.copy(
+                                fontFamily = CairoFontFamily,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = if (compact) 11.5.sp else 12.5.sp,
+                                lineHeight = if (compact) 14.sp else 15.sp,
+                                letterSpacing = 0.4.sp,
+                            ),
+                            color = Color.White,
+                            maxLines = 1,
+                            modifier = Modifier.testTag("home_whatsapp_number"),
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        WhatsAppBrandIcon(
+                            modifier = Modifier
+                                .size(if (compact) 14.dp else 16.dp)
+                                .testTag("home_whatsapp_secondary_icon"),
+                        )
+                        Text(
+                            text = "+966 54 176 8572",
+                            style = LiquidTypography.TitleSmall.copy(
+                                fontFamily = CairoFontFamily,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = if (compact) 11.5.sp else 12.5.sp,
+                                lineHeight = if (compact) 14.sp else 15.sp,
+                                letterSpacing = 0.4.sp,
+                            ),
+                            color = Color.White,
+                            maxLines = 1,
+                            modifier = Modifier.testTag("home_whatsapp_secondary_number"),
+                        )
+                    }
                 }
             }
         }
