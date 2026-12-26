@@ -79,6 +79,8 @@ import java.util.Locale
 
 private const val WHATSAPP_DISPLAY_NUMBER = "+966548295936"
 private const val WHATSAPP_SUPPORT_URL = "https://wa.me/966548295936"
+private const val WHATSAPP_SECONDARY_DISPLAY_NUMBER = "+966541768572"
+private const val WHATSAPP_SECONDARY_SUPPORT_URL = "https://wa.me/966541768572"
 private val WHATSAPP_GREEN = Color(0xFF25D366)
 
 @Composable
@@ -386,6 +388,7 @@ internal fun HomeHeader(
     onSubscriptionsClick: () -> Unit,
     modifier: Modifier = Modifier,
     onWhatsAppClick: (() -> Unit)? = null,
+    onSecondaryWhatsAppClick: (() -> Unit)? = null,
 ) {
     val now = remember { Calendar.getInstance() }
     val timeFormat = remember { SimpleDateFormat("HH:mm", Locale.US) }
@@ -406,6 +409,13 @@ internal fun HomeHeader(
             onWhatsAppClick()
         } else {
             openWhatsAppChat(context)
+        }
+    }
+    val handleSecondaryWhatsAppClick: () -> Unit = {
+        if (onSecondaryWhatsAppClick != null) {
+            onSecondaryWhatsAppClick()
+        } else {
+            openWhatsAppChat(context, WHATSAPP_SECONDARY_SUPPORT_URL)
         }
     }
 
@@ -534,6 +544,7 @@ internal fun HomeHeader(
                 ) {
                     WhatsAppContactCard(
                         onClick = handleWhatsAppClick,
+                        onSecondaryClick = handleSecondaryWhatsAppClick,
                         compact = isTightInline,
                         modifier = Modifier.widthIn(
                             min = if (isTightInline) 168.dp else 206.dp,
@@ -562,6 +573,7 @@ internal fun HomeHeader(
                 ) {
                     WhatsAppContactCard(
                         onClick = handleWhatsAppClick,
+                        onSecondaryClick = handleSecondaryWhatsAppClick,
                         compact = true,
                         modifier = Modifier.widthIn(min = 196.dp, max = 290.dp),
                     )
@@ -574,6 +586,7 @@ internal fun HomeHeader(
 @Composable
 internal fun WhatsAppContactCard(
     onClick: () -> Unit,
+    onSecondaryClick: () -> Unit,
     compact: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -649,6 +662,11 @@ internal fun WhatsAppContactCard(
                         )
                     }
                     Row(
+                        modifier = Modifier.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onSecondaryClick,
+                        ),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
@@ -658,7 +676,7 @@ internal fun WhatsAppContactCard(
                                 .testTag("home_whatsapp_secondary_icon"),
                         )
                         Text(
-                            text = "+966 54 176 8572",
+                            text = WHATSAPP_SECONDARY_DISPLAY_NUMBER,
                             style = LiquidTypography.TitleSmall.copy(
                                 fontFamily = CairoFontFamily,
                                 fontWeight = FontWeight.ExtraBold,
