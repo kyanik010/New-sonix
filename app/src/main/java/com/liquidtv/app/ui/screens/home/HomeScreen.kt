@@ -662,11 +662,13 @@ internal fun WhatsAppContactCard(
                         )
                     }
                     Row(
-                        modifier = Modifier.clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = onSecondaryClick,
-                        ),
+                        modifier = Modifier
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = onSecondaryClick,
+                            )
+                            .testTag("home_whatsapp_secondary_row"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
