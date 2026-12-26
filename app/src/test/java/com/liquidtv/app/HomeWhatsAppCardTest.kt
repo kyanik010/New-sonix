@@ -202,7 +202,7 @@ class HomeWhatsAppCardTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("home_whatsapp_card").requestFocus().assertIsFocused().performClick()
         assertEquals(1, clicked)
-        composeRule.onNodeWithTag("home_whatsapp_secondary_number", useUnmergedTree = true).performClick()
+        composeRule.onNodeWithTag("home_whatsapp_secondary_row").performClick()
         assertEquals("The secondary number must have its own click action", 1, secondaryClicked)
     }
 
