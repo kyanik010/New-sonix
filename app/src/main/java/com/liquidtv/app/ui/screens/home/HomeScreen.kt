@@ -600,7 +600,7 @@ internal fun WhatsAppContactCard(
         Column(
             modifier = Modifier.padding(
                 horizontal = if (compact) 11.dp else 15.dp,
-                vertical = if (compact) 2.dp else 2.dp,
+                vertical = 1.dp,
             ),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(0.dp),
