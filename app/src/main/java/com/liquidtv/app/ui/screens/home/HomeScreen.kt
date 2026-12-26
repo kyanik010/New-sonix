@@ -600,10 +600,10 @@ internal fun WhatsAppContactCard(
         Column(
             modifier = Modifier.padding(
                 horizontal = if (compact) 11.dp else 15.dp,
-                vertical = if (compact) 2.dp else 3.dp,
+                vertical = if (compact) 2.dp else 2.dp,
             ),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(1.dp),
+            verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
             Text(
                 text = "للاستفسار أو لتفعيل اشتراك IPTV",
@@ -611,7 +611,7 @@ internal fun WhatsAppContactCard(
                     fontFamily = CairoFontFamily,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = if (compact) 9.5.sp else 11.sp,
-                    lineHeight = if (compact) 12.sp else 13.5.sp,
+                    lineHeight = if (compact) 11.sp else 12.sp,
                 ),
                 color = colors.text,
                 textAlign = TextAlign.Center,
@@ -623,7 +623,7 @@ internal fun WhatsAppContactCard(
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -640,7 +640,7 @@ internal fun WhatsAppContactCard(
                                 fontFamily = CairoFontFamily,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = if (compact) 11.5.sp else 12.5.sp,
-                                lineHeight = if (compact) 14.sp else 15.sp,
+                                lineHeight = if (compact) 13.sp else 14.sp,
                                 letterSpacing = 0.4.sp,
                             ),
                             color = Color.White,
@@ -663,7 +663,7 @@ internal fun WhatsAppContactCard(
                                 fontFamily = CairoFontFamily,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = if (compact) 11.5.sp else 12.5.sp,
-                                lineHeight = if (compact) 14.sp else 15.sp,
+                                lineHeight = if (compact) 13.sp else 14.sp,
                                 letterSpacing = 0.4.sp,
                             ),
                             color = Color.White,
