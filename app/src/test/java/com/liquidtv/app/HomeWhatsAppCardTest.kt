@@ -109,6 +109,8 @@ class HomeWhatsAppCardTest {
         composeRule.onNodeWithTag("home_whatsapp_icon", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("للاستفسار أو لتفعيل اشتراك IPTV").assertIsDisplayed()
         composeRule.onNodeWithText("+966548295936").assertIsDisplayed()
+        composeRule.onNodeWithText("+966 54 176 8572").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_whatsapp_secondary_icon", useUnmergedTree = true).assertIsDisplayed()
 
         // In RTL on wide/landscape: Status+Clock is on the left, WhatsApp card is in the middle, Logo+Version is on the right
         assertTrue(
@@ -126,8 +128,8 @@ class HomeWhatsAppCardTest {
         )
         // Compact card height check
         assertTrue(
-            "WhatsApp card height (${whatsappBounds.height.value}dp) must remain extra slim and compact (<= 42dp)",
-            whatsappBounds.height.value <= 42f,
+            "WhatsApp card height (${whatsappBounds.height.value}dp) must remain compact after adding the second contact row (<= 56dp)",
+            whatsappBounds.height.value <= 56f,
         )
         // Inside WhatsApp row: LTR forced even when parent is RTL -> icon is left of number
         assertTrue(
