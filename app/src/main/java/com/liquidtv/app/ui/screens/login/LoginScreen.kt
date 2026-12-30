@@ -38,7 +38,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
@@ -73,7 +72,7 @@ import com.liquidtv.app.data.sonix.SonixAssignedServer
 import com.liquidtv.app.domain.model.Subscription
 import com.liquidtv.app.domain.model.SubscriptionOrigin
 import com.liquidtv.app.ui.components.AppBackground
-import com.liquidtv.app.ui.components.LiquidGlassSurface
+import com.liquidtv.app.ui.components.AppSurface
 import com.liquidtv.app.ui.components.PlaylistBadgeChip
 import com.liquidtv.app.ui.components.PlaylistSubscriptionCard
 import com.liquidtv.app.ui.theme.AppTheme
@@ -396,12 +395,10 @@ fun LoginScreen(
 
                     // Feedback banner for playlist actions and Device ID copy
                     state.playlistMessage?.let { msg ->
-                        LiquidGlassSurface(
+                        AppSurface(
                             modifier = Modifier.testTag("playlist_feedback_banner"),
                             cornerRadius = 12.dp,
-                            glassAlpha = 0.22f,
-                            borderAlpha = 0.45f,
-                            glassColor = colors.success,
+                            surfaceColor = colors.success,
                             borderColor = colors.success,
                         ) {
                             Row(
@@ -612,10 +609,8 @@ private fun LoginTopBar(
                         lineHeight = (brandTextSize.value + 4f).sp,
                         fontWeight = FontWeight.ExtraBold,
                         letterSpacing = 1.sp,
-                        brush = Brush.linearGradient(
-                            listOf(colors.text, colors.accentText),
-                        ),
                     ),
+                    color = colors.text,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.testTag("login_brand_title"),
@@ -684,15 +679,13 @@ private fun CustomServersMainCard(
         else -> "تصفّح السيرفرات المتاحة من لوحة التحكم"
     }
 
-    LiquidGlassSurface(
+    AppSurface(
         modifier = modifier
             .fillMaxWidth()
             .testTag("custom_servers_card"),
         cornerRadius = 18.dp,
-        glassColor = colors.panel,
-        glassAlpha = 0.54f,
+        surfaceColor = colors.panel,
         borderColor = colors.border,
-        borderAlpha = 0.45f,
     ) {
         Column(
             modifier = Modifier
@@ -777,15 +770,13 @@ private fun ManualAdditionMainCard(
     modifier: Modifier = Modifier,
 ) {
     val colors = AppTheme.colors
-    LiquidGlassSurface(
+    AppSurface(
         modifier = modifier
             .fillMaxWidth()
             .testTag("manual_url_card"),
         cornerRadius = 18.dp,
-        glassColor = colors.panel,
-        glassAlpha = 0.54f,
+        surfaceColor = colors.panel,
         borderColor = colors.border,
-        borderAlpha = 0.45f,
     ) {
         Column(
             modifier = Modifier
@@ -805,8 +796,8 @@ private fun ManualAdditionMainCard(
                     modifier = Modifier
                         .size(if (isCompactCards) 32.dp else 36.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(colors.accentSecondary.copy(alpha = 0.16f))
-                        .border(1.dp, colors.accentSecondary.copy(alpha = 0.42f), RoundedCornerShape(10.dp)),
+                        .background(colors.card2)
+                        .border(1.dp, colors.accent2, RoundedCornerShape(10.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -987,7 +978,7 @@ private fun ServerCatalogDialog(
             }
             val dialogMaxHeight = (maxHeight - 12.dp).coerceAtLeast(220.dp).coerceAtMost(540.dp)
 
-            LiquidGlassSurface(
+            AppSurface(
                 modifier = Modifier
                     .widthIn(max = dialogMaxWidth)
                     .fillMaxWidth()
@@ -997,10 +988,8 @@ private fun ServerCatalogDialog(
                     }
                     .testTag("server_selector_list"),
                 cornerRadius = 20.dp,
-                glassColor = colors.panel,
-                glassAlpha = 0.96f,
+                surfaceColor = colors.panel,
                 borderColor = colors.accent,
-                borderAlpha = 0.68f,
             ) {
                 Column(
                     modifier = Modifier
@@ -1105,10 +1094,9 @@ private fun ServerCatalogDialog(
                     ) {
                         when {
                             sonix.isBlockedOrRevoked -> {
-                                LiquidGlassSurface(
+                                AppSurface(
                                     cornerRadius = 12.dp,
-                                    glassColor = colors.danger,
-                                    glassAlpha = 0.22f,
+                                    surfaceColor = colors.danger,
                                     borderColor = colors.danger,
                                     modifier = Modifier.testTag("panel_servers_blocked"),
                                 ) {
@@ -1122,10 +1110,9 @@ private fun ServerCatalogDialog(
                             }
 
                             sonix.isPanelExpired -> {
-                                LiquidGlassSurface(
+                                AppSurface(
                                     cornerRadius = 12.dp,
-                                    glassColor = colors.warning,
-                                    glassAlpha = 0.22f,
+                                    surfaceColor = colors.warning,
                                     borderColor = colors.warning,
                                     modifier = Modifier.testTag("panel_servers_expired"),
                                 ) {
@@ -1139,10 +1126,9 @@ private fun ServerCatalogDialog(
                             }
 
                             sonix.isCatalogLoading && displayServers.isEmpty() -> {
-                                LiquidGlassSurface(
+                                AppSurface(
                                     cornerRadius = 12.dp,
-                                    glassColor = colors.surface,
-                                    glassAlpha = 0.68f,
+                                    surfaceColor = colors.surface,
                                     borderColor = colors.border,
                                     modifier = Modifier.testTag("panel_servers_loading"),
                                 ) {
@@ -1168,10 +1154,9 @@ private fun ServerCatalogDialog(
                             }
 
                             !sonix.catalogError.isNullOrBlank() -> {
-                                LiquidGlassSurface(
+                                AppSurface(
                                     cornerRadius = 12.dp,
-                                    glassColor = colors.warning,
-                                    glassAlpha = 0.20f,
+                                    surfaceColor = colors.warning,
                                     borderColor = colors.warning,
                                     modifier = Modifier.testTag("panel_servers_error"),
                                 ) {
@@ -1196,10 +1181,9 @@ private fun ServerCatalogDialog(
                             }
 
                             displayServers.isEmpty() -> {
-                                LiquidGlassSurface(
+                                AppSurface(
                                     cornerRadius = 12.dp,
-                                    glassColor = colors.surface,
-                                    glassAlpha = 0.65f,
+                                    surfaceColor = colors.surface,
                                     borderColor = colors.border,
                                     modifier = Modifier.testTag("panel_servers_empty"),
                                 ) {
@@ -1384,7 +1368,7 @@ private fun ServerLoginFormDialog(
             }
             val dialogMaxHeight = (maxHeight - 8.dp).coerceAtLeast(240.dp).coerceAtMost(590.dp)
 
-            LiquidGlassSurface(
+            AppSurface(
                 modifier = Modifier
                     .widthIn(max = dialogMaxWidth)
                     .fillMaxWidth()
@@ -1394,10 +1378,8 @@ private fun ServerLoginFormDialog(
                     }
                     .testTag("server_login_form_dialog"),
                 cornerRadius = 20.dp,
-                glassColor = colors.panel,
-                glassAlpha = 0.96f,
+                surfaceColor = colors.panel,
                 borderColor = colors.accent,
-                borderAlpha = 0.68f,
             ) {
                 Column(
                     modifier = Modifier
@@ -1776,12 +1758,10 @@ private fun LoginStatusAndSubmitBlock(
     val colors = AppTheme.colors
 
     AnimatedVisibility(visible = state.isConnecting) {
-        LiquidGlassSurface(
+        AppSurface(
             modifier = Modifier.testTag("login_progress_card"),
             cornerRadius = 12.dp,
-            glassAlpha = 0.72f,
-            borderAlpha = 0.45f,
-            glassColor = colors.surface,
+            surfaceColor = colors.surface,
             borderColor = colors.accent,
         ) {
             Column(
@@ -1886,12 +1866,10 @@ private fun LoginStatusAndSubmitBlock(
 @Composable
 private fun LoginErrorBanner(message: String) {
     val colors = AppTheme.colors
-    LiquidGlassSurface(
+    AppSurface(
         modifier = Modifier.testTag("login_error_banner"),
         cornerRadius = 10.dp,
-        glassAlpha = 0.25f,
-        borderAlpha = 0.55f,
-        glassColor = colors.danger,
+        surfaceColor = colors.danger,
         borderColor = colors.danger,
     ) {
         Row(
@@ -1935,15 +1913,13 @@ private fun DeviceIdCompactCard(
         }
     }
 
-    LiquidGlassSurface(
+    AppSurface(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("device_id_compact_card"),
         cornerRadius = 14.dp,
-        glassColor = colors.surface,
-        glassAlpha = 0.68f,
+        surfaceColor = colors.surface,
         borderColor = colors.border,
-        borderAlpha = 0.52f,
     ) {
         Box(
             modifier = Modifier
@@ -2116,17 +2092,15 @@ private fun PlaylistsSection(
     val colors = AppTheme.colors
     val listScrollState = rememberScrollState()
 
-    LiquidGlassSurface(
+    AppSurface(
         modifier = modifier
             .fillMaxWidth()
             .focusRequester(focusRequester)
             .focusable()
             .testTag("playlists_main_card"),
         cornerRadius = 18.dp,
-        glassColor = colors.panel,
-        glassAlpha = 0.54f,
+        surfaceColor = colors.panel,
         borderColor = colors.border,
-        borderAlpha = 0.45f,
     ) {
         Column(
             modifier = Modifier

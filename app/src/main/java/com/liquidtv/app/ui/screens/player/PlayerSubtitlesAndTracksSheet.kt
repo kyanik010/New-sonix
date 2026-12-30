@@ -75,7 +75,7 @@ import com.liquidtv.app.domain.model.SubtitlePositionOption
 import com.liquidtv.app.domain.model.SubtitleStyleSettings
 import com.liquidtv.app.domain.model.TrackInfo
 import com.liquidtv.app.player.PlayerUiState
-import com.liquidtv.app.ui.components.LiquidGlassSurface
+import com.liquidtv.app.ui.components.AppSurface
 import com.liquidtv.app.ui.theme.AppTheme
 import com.liquidtv.app.ui.theme.LiquidTypography
 
@@ -405,10 +405,9 @@ private fun OnlineSearchTabContent(
         modifier = modifier.testTag("online_subtitle_search_list"),
     ) {
         item {
-            LiquidGlassSurface(
+            AppSurface(
                 cornerRadius = 14.dp,
-                glassColor = colors.surface,
-                glassAlpha = 0.25f,
+                surfaceColor = colors.surface,
                 borderColor = colors.border,
             ) {
                 Column(

@@ -34,7 +34,7 @@ import com.liquidtv.app.data.sonix.SonixSyncSnapshot
 import com.liquidtv.app.domain.model.SubscriptionOrigin
 import com.liquidtv.app.domain.model.SubscriptionStatus
 import com.liquidtv.app.domain.model.SubscriptionType
-import com.liquidtv.app.ui.components.GlassPanelMessageDialog
+import com.liquidtv.app.ui.components.PanelMessageDialog
 import com.liquidtv.app.ui.components.MaintenanceBannerStrip
 import com.liquidtv.app.ui.components.SonixBlockedAccessOverlay
 import com.liquidtv.app.ui.theme.AppThemeCatalog
@@ -93,7 +93,7 @@ class SonixControlIntegrationTest {
     @Test
     fun `SonixControlRepositoryImpl persists device token, authenticates subsequent calls, recovers from 401, and keeps LiquidTV theme isolated`() = runTest {
         val prefs = UserPreferencesDataStore(context)
-        prefs.setAppTheme("ruby-velvet")
+        prefs.setAppTheme("cobalt")
 
         // 1. Initial sync issues device_token + ignores any themes field from SONIX
         server.enqueue(
@@ -158,7 +158,7 @@ class SonixControlIntegrationTest {
         assertEquals("stx_token_initial", identityStore.getDeviceToken())
 
         // LiquidTV theme remains completely independent of SONIX-CONTROL themes
-        assertEquals("ruby-velvet", prefs.getAppTheme().first())
+        assertEquals("cobalt", prefs.getAppTheme().first())
         prefs.setAppTheme(AppThemeCatalog.DEFAULT_THEME_ID)
 
         // Debounced onAppForeground() within 45s does NOT spam extra requests
@@ -373,7 +373,7 @@ class SonixControlIntegrationTest {
     }
 
     @Test
-    fun `SonixBlockedAccessOverlay, MaintenanceBannerStrip, and GlassPanelMessageDialog render device code and acknowledge`() {
+    fun `SonixBlockedAccessOverlay, MaintenanceBannerStrip, and PanelMessageDialog render device code and acknowledge`() {
         var retried = false
         var ackedId: String? = null
 
@@ -391,7 +391,7 @@ class SonixControlIntegrationTest {
                         onRetrySync = { retried = true },
                     )
                     MaintenanceBannerStrip(message = "صيانة خفيفة")
-                    GlassPanelMessageDialog(
+                    PanelMessageDialog(
                         message = SonixMessage(
                             id = "m-99",
                             title = "تنبيه مهم",

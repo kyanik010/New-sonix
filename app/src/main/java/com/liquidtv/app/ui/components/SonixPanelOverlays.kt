@@ -1,9 +1,6 @@
 package com.liquidtv.app.ui.components
 
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -37,7 +34,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -75,15 +71,13 @@ fun SonixBlockedAccessOverlay(
                 .padding(24.dp),
             contentAlignment = Alignment.Center,
         ) {
-            LiquidGlassSurface(
+            AppSurface(
                 modifier = Modifier
                     .widthIn(max = 520.dp)
                     .fillMaxWidth(),
                 cornerRadius = 24.dp,
-                glassColor = colors.panel,
-                glassAlpha = 0.94f,
+                surfaceColor = colors.surface,
                 borderColor = colors.danger,
-                borderAlpha = 0.72f,
             ) {
                 Column(
                     modifier = Modifier
@@ -96,8 +90,8 @@ fun SonixBlockedAccessOverlay(
                         modifier = Modifier
                             .size(58.dp)
                             .clip(CircleShape)
-                            .background(colors.danger.copy(alpha = 0.18f))
-                            .border(1.dp, colors.danger.copy(alpha = 0.6f), CircleShape),
+                            .background(colors.card)
+                            .border(1.dp, colors.danger, CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
@@ -117,17 +111,15 @@ fun SonixBlockedAccessOverlay(
                     Text(
                         text = subtitle,
                         style = LiquidTypography.BodyMedium,
-                        color = colors.textSecondary,
+                        color = colors.muted,
                         textAlign = TextAlign.Center,
                     )
 
                     sonixState.deviceCode?.takeIf { it.isNotBlank() }?.let { code ->
-                        LiquidGlassSurface(
+                        AppSurface(
                             cornerRadius = 14.dp,
-                            glassColor = colors.surface,
-                            glassAlpha = 0.85f,
+                            surfaceColor = colors.card,
                             borderColor = colors.border,
-                            borderAlpha = 0.55f,
                         ) {
                             Column(
                                 modifier = Modifier
@@ -139,12 +131,12 @@ fun SonixBlockedAccessOverlay(
                                 Text(
                                     text = "معرّف الجهاز (Device ID)",
                                     style = LiquidTypography.LabelSmall,
-                                    color = colors.muted,
+                                    color = colors.muted2,
                                 )
                                 Text(
                                     text = code,
                                     style = LiquidTypography.TitleMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = colors.accentText,
+                                    color = colors.accent2,
                                     modifier = Modifier.testTag("blocked_device_code"),
                                 )
                             }
@@ -155,34 +147,24 @@ fun SonixBlockedAccessOverlay(
                         Text(
                             text = notice,
                             style = LiquidTypography.BodySmall,
-                            color = colors.textSecondary,
+                            color = colors.muted,
                             textAlign = TextAlign.Center,
                         )
                     }
 
                     val interaction = remember { MutableInteractionSource() }
                     val focused by interaction.collectIsFocusedAsState()
-                    val scaleState = animateFloatAsState(
-                        targetValue = if (focused) 1.04f else 1f,
-                        animationSpec = spring(stiffness = 460f),
-                        label = "blocked_retry_scale",
-                    )
 
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
-                            .graphicsLayer {
-                                val s = scaleState.value
-                                scaleX = s
-                                scaleY = s
-                            }
                             .focusRequester(focusRequester)
                             .clip(RoundedCornerShape(50))
-                            .background(Brush.linearGradient(listOf(colors.accent, colors.waveTwo)))
+                            .background(colors.accent)
                             .border(
-                                width = if (focused) 2.5.dp else 1.dp,
-                                color = if (focused) colors.focus else colors.border,
+                                width = if (focused) 2.dp else 1.dp,
+                                color = if (focused) colors.accent2 else colors.border,
                                 shape = RoundedCornerShape(50),
                             )
                             .clickable(
@@ -227,7 +209,7 @@ fun SonixBlockedAccessOverlay(
 }
 
 @Composable
-fun GlassPanelMessageDialog(
+fun PanelMessageDialog(
     message: SonixMessage?,
     onAcknowledge: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -235,8 +217,8 @@ fun GlassPanelMessageDialog(
     val colors = AppTheme.colors
     AnimatedVisibility(
         visible = message != null,
-        enter = fadeIn(animationSpec = spring(stiffness = 480f)),
-        exit = fadeOut(animationSpec = spring(stiffness = 480f)),
+        enter = fadeIn(),
+        exit = fadeOut(),
     ) {
         if (message == null) return@AnimatedVisibility
         val ackFocusRequester = remember(message.id) { FocusRequester() }
@@ -247,7 +229,7 @@ fun GlassPanelMessageDialog(
         val (badgeText, badgeColor, icon) = when (message.messageType.lowercase()) {
             "urgent" -> Triple("تنبيه عاجل", colors.danger, Icons.Filled.Warning)
             "warning" -> Triple("تنبيه مهم", colors.warning, Icons.Filled.Campaign)
-            else -> Triple("رسالة من الإدارة", colors.accentText, Icons.Filled.Info)
+            else -> Triple("رسالة من الإدارة", colors.accent2, Icons.Filled.Info)
         }
 
         Box(
@@ -257,16 +239,14 @@ fun GlassPanelMessageDialog(
                 .testTag("panel_message_dialog"),
             contentAlignment = Alignment.Center,
         ) {
-            LiquidGlassSurface(
+            AppSurface(
                 modifier = Modifier
                     .padding(horizontal = 20.dp)
                     .widthIn(max = 500.dp)
                     .fillMaxWidth(),
                 cornerRadius = 24.dp,
-                glassColor = colors.panel,
-                glassAlpha = 0.95f,
-                borderColor = badgeColor.copy(alpha = 0.7f),
-                borderAlpha = 0.8f,
+                surfaceColor = colors.surface,
+                borderColor = badgeColor,
             ) {
                 Column(
                     modifier = Modifier
@@ -280,8 +260,8 @@ fun GlassPanelMessageDialog(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
-                            .background(badgeColor.copy(alpha = 0.16f))
-                            .border(1.dp, badgeColor.copy(alpha = 0.5f), RoundedCornerShape(50))
+                            .background(colors.card)
+                            .border(1.dp, badgeColor, RoundedCornerShape(50))
                             .padding(horizontal = 12.dp, vertical = 5.dp),
                     ) {
                         Icon(icon, contentDescription = null, tint = badgeColor, modifier = Modifier.size(16.dp))
@@ -304,42 +284,32 @@ fun GlassPanelMessageDialog(
                             .fillMaxWidth()
                             .heightIn(max = 180.dp)
                             .clip(RoundedCornerShape(14.dp))
-                            .background(colors.surface.copy(alpha = 0.85f))
-                            .border(1.dp, colors.border.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                            .background(colors.card)
+                            .border(1.dp, colors.border, RoundedCornerShape(14.dp))
                             .padding(14.dp)
                             .verticalScroll(rememberScrollState()),
                     ) {
                         Text(
                             text = message.body,
                             style = LiquidTypography.BodyMedium,
-                            color = colors.textSecondary,
+                            color = colors.muted,
                             textAlign = TextAlign.Start,
                         )
                     }
 
                     val ackInteraction = remember { MutableInteractionSource() }
                     val focused by ackInteraction.collectIsFocusedAsState()
-                    val scaleState = animateFloatAsState(
-                        targetValue = if (focused) 1.04f else 1f,
-                        animationSpec = spring(stiffness = 480f),
-                        label = "ack_msg_scale",
-                    )
 
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
-                            .graphicsLayer {
-                                val s = scaleState.value
-                                scaleX = s
-                                scaleY = s
-                            }
                             .focusRequester(ackFocusRequester)
                             .clip(RoundedCornerShape(50))
-                            .background(Brush.linearGradient(listOf(colors.accent, colors.waveTwo)))
+                            .background(colors.accent)
                             .border(
-                                width = if (focused) 2.5.dp else 1.dp,
-                                color = if (focused) colors.focus else colors.accent.copy(alpha = 0.7f),
+                                width = if (focused) 2.dp else 1.dp,
+                                color = if (focused) colors.accent2 else colors.accent,
                                 shape = RoundedCornerShape(50),
                             )
                             .clickable(
@@ -375,16 +345,14 @@ fun MaintenanceBannerStrip(
     modifier: Modifier = Modifier,
 ) {
     val colors = AppTheme.colors
-    LiquidGlassSurface(
+    AppSurface(
         modifier = modifier
             .widthIn(max = 720.dp)
             .fillMaxWidth()
             .testTag("maintenance_banner"),
         cornerRadius = 14.dp,
-        glassColor = colors.warning,
-        glassAlpha = 0.22f,
+        surfaceColor = colors.card2,
         borderColor = colors.warning,
-        borderAlpha = 0.65f,
     ) {
         Row(
             modifier = Modifier

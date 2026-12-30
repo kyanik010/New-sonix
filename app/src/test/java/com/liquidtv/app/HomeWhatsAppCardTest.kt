@@ -187,7 +187,7 @@ class HomeWhatsAppCardTest {
         var clicked = 0
         var secondaryClicked = 0
         composeRule.setContent {
-            LiquidTVTheme(theme = AppThemeCatalog.ImperialAmethyst) {
+            LiquidTVTheme(theme = AppThemeCatalog.Cobalt) {
                 HomeHeader(
                     subscription = sampleSubscription,
                     clockVisible = true,

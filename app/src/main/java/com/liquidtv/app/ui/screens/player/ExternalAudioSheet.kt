@@ -84,7 +84,7 @@ import com.liquidtv.app.domain.model.ExternalAudioStatus
 import com.liquidtv.app.domain.model.ExternalAudioSyncStage
 import com.liquidtv.app.domain.model.ExternalAudioUiState
 import com.liquidtv.app.player.ExternalAudioSyncPolicy
-import com.liquidtv.app.ui.components.LiquidGlassSurface
+import com.liquidtv.app.ui.components.AppSurface
 import com.liquidtv.app.ui.theme.AppTheme
 import com.liquidtv.app.ui.theme.LiquidTypography
 import java.text.SimpleDateFormat
@@ -181,7 +181,7 @@ fun ExternalAudioSheet(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = if (colors.isLight) 0.28f else 0.38f))
+                .background(colors.dialogScrim)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -189,18 +189,14 @@ fun ExternalAudioSheet(
                 ),
         )
 
-        LiquidGlassSurface(
+        AppSurface(
             modifier = Modifier
                 .width(cardWidth)
                 .height(cardHeight)
                 .testTag("external_audio_sheet"),
             cornerRadius = 22.dp,
-            glassAlpha = if (colors.isLight) 0.88f else 0.76f,
-            glassColor = colors.panel,
-            borderAlpha = 0.74f,
+            surfaceColor = colors.panel,
             borderColor = colors.border,
-            highlightAlpha = 0.36f,
-            accentGlowColor = colors.accent,
         ) {
             val outerHPad = if (isShortViewport) 12.dp else 16.dp
             val outerVPad = if (isShortViewport) 8.dp else 12.dp

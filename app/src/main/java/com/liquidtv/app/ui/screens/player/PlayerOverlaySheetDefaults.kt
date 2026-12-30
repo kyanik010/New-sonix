@@ -27,7 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import com.liquidtv.app.ui.components.LiquidGlassSurface
+import com.liquidtv.app.ui.components.AppSurface
 import com.liquidtv.app.ui.theme.AppTheme
 
 object PlayerOverlaySheetDefaults {
@@ -82,15 +82,13 @@ fun PlayerOverlaySheetCard(
                 ),
         )
 
-        LiquidGlassSurface(
+        AppSurface(
             modifier = Modifier
                 .width(cardWidth)
                 .height(cardHeight)
                 .testTag(testTag),
             cornerRadius = PlayerOverlaySheetDefaults.SheetCornerRadius,
-            glassAlpha = 0.95f,
-            glassColor = colors.panel,
-            borderAlpha = 0.78f,
+            surfaceColor = colors.panel,
             borderColor = colors.border,
         ) {
             Column(

@@ -84,7 +84,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.liquidtv.app.domain.model.DefaultAddonsRegistry
 import com.liquidtv.app.domain.model.StremioAddon
 import com.liquidtv.app.ui.components.AppBackground
-import com.liquidtv.app.ui.components.LiquidGlassSurface
+import com.liquidtv.app.ui.components.AppSurface
 import com.liquidtv.app.ui.theme.AppTheme
 import com.liquidtv.app.ui.theme.LiquidTypography
 
@@ -237,12 +237,10 @@ fun AddonsScreen(
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut(),
             ) {
-                LiquidGlassSurface(
+                AppSurface(
                     cornerRadius = 12.dp,
-                    glassColor = colors.panel,
-                    glassAlpha = 0.28f,
+                    surfaceColor = colors.panel,
                     borderColor = colors.accent.copy(alpha = 0.65f),
-                    borderAlpha = 0.6f,
                     modifier = Modifier.testTag("addons_manual_url_section"),
                 ) {
                     Row(
@@ -300,12 +298,10 @@ fun AddonsScreen(
                 val bannerText = bannerError ?: bannerStatus.orEmpty()
                 val borderTint = if (isError) colors.danger else colors.accent
                 val bgTint = if (isError) colors.danger else colors.panel
-                LiquidGlassSurface(
+                AppSurface(
                     cornerRadius = 10.dp,
-                    glassColor = bgTint,
-                    glassAlpha = if (isError) 0.24f else 0.26f,
+                    surfaceColor = bgTint,
                     borderColor = borderTint,
-                    borderAlpha = 0.65f,
                     modifier = Modifier.testTag(if (isError) "addons_error_banner" else "addons_status_banner"),
                 ) {
                     Row(
@@ -624,22 +620,19 @@ private fun AddonTabPill(
     val colors = AppTheme.colors
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
-    LiquidGlassSurface(
+    AppSurface(
         modifier = modifier
             .height(36.dp)
             .clickable(interactionSource, null, onClick = onClick)
             .focusable(interactionSource = interactionSource),
         cornerRadius = 18.dp,
-        glassColor = if (selected) colors.selected else colors.surface,
-        glassAlpha = if (selected) 0.30f else 0.14f,
+        surfaceColor = if (selected) colors.selected else colors.surface,
         borderColor = when {
             isFocused -> colors.focus
             selected -> colors.accent
             else -> colors.border
         },
-        borderAlpha = if (selected || isFocused) 0.95f else 0.5f,
         isFocused = isFocused,
-        lightweight = true,
     ) {
         Box(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
@@ -671,16 +664,13 @@ private fun AddonCard(
     val colors = AppTheme.colors
     val isDefault = DefaultAddonsRegistry.isDefaultAddon(addon.id)
 
-    LiquidGlassSurface(
+    AppSurface(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("addon_card_${addon.id}"),
         cornerRadius = 14.dp,
-        glassColor = colors.card,
-        glassAlpha = 0.20f,
+        surfaceColor = colors.card,
         borderColor = if (addon.enabled || !isInstalledTab) colors.border else colors.muted,
-        borderAlpha = 0.55f,
-        lightweight = true,
     ) {
         Column(
             modifier = Modifier

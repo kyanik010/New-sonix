@@ -19,14 +19,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.liquidtv.app.domain.model.Country
 import com.liquidtv.app.ui.components.AppBackground
-import com.liquidtv.app.ui.components.LiquidGlassSurface
+import com.liquidtv.app.ui.components.AppSurface
 import com.liquidtv.app.ui.theme.AppTheme
 import com.liquidtv.app.ui.theme.LiquidTypography
 
@@ -96,12 +94,11 @@ fun CountriesScreen(
                                 style = LiquidTypography.HeadlineSmall,
                                 color = colors.textSecondary,
                             )
-                            LiquidGlassSurface(
+                            AppSurface(
                                 modifier = Modifier
                                     .clickable { viewModel.refresh() }
                                     .padding(horizontal = 24.dp, vertical = 12.dp),
                                 cornerRadius = 14.dp,
-                                glassAlpha = 0.85f,
                                 borderColor = colors.accent,
                             ) {
                                 Text("تحديث القائمة", style = LiquidTypography.LabelLarge, color = colors.accentText)
@@ -141,8 +138,8 @@ private fun CountryGridTile(
     val accentSeed = remember(country.name, colors) {
         val h = country.name.hashCode()
         listOf(
-            colors.accent, colors.waveOne, colors.waveTwo,
-            colors.success, colors.focus, colors.accentSecondary,
+            colors.accent, colors.accent2, colors.card2,
+            colors.success, colors.muted, colors.border2,
         )[(h and 0x7FFFFFFF) % 6]
     }
 
@@ -152,11 +149,11 @@ private fun CountryGridTile(
             .height(116.dp)
             .clip(RoundedCornerShape(18.dp))
             .background(
-                if (isFocused) colors.selected else colors.card.copy(alpha = if (colors.isLight) 0.94f else 0.86f)
+                if (isFocused) colors.card2 else colors.card
             )
             .border(
                 width = if (isFocused) 2.dp else 1.dp,
-                color = if (isFocused) colors.focus else colors.border.copy(alpha = if (colors.isLight) 0.72f else 0.48f),
+                color = if (isFocused) colors.accent2 else colors.border,
                 shape = RoundedCornerShape(18.dp),
             )
             .clickable(interactionSource, null, onClick = onClick)

@@ -1699,8 +1699,6 @@ private class RedesignFakeUserPreferencesRepository : UserPreferencesRepository 
 
     override val userPreferences: Flow<UserPreferences> = prefsFlow
     override val searchHistory: Flow<List<String>> = historyFlow
-    override fun getGlassIntensity(): Flow<Float> = prefsFlow.map { it.glassIntensity }
-    override fun getBlurIntensity(): Flow<Float> = prefsFlow.map { it.blurIntensity }
     override fun getAnimationIntensity(): Flow<Float> = prefsFlow.map { it.animationIntensity }
     override fun getAppTheme(): Flow<String> = prefsFlow.map { it.appTheme }
     override fun getAmbientTheme(): Flow<String> = prefsFlow.map { it.theme }
@@ -1712,8 +1710,6 @@ private class RedesignFakeUserPreferencesRepository : UserPreferencesRepository 
     override fun getRetryAttempts(): Flow<Int> = prefsFlow.map { it.maxRetries }
     override fun getLastSearchQuery(): Flow<String> = lastQueryFlow
 
-    override suspend fun setGlassIntensity(value: Float) { prefsFlow.update { it.copy(glassIntensity = value) } }
-    override suspend fun setBlurIntensity(value: Float) { prefsFlow.update { it.copy(blurIntensity = value) } }
     override suspend fun setAnimationIntensity(value: Float) { prefsFlow.update { it.copy(animationIntensity = value) } }
     override suspend fun setAppTheme(themeId: String) {
         val resolved = AppThemeCatalog.resolve(themeId).id

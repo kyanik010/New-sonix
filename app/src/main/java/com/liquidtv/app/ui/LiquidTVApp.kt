@@ -14,7 +14,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.liquidtv.app.ui.components.GlassPanelMessageDialog
+import com.liquidtv.app.ui.components.PanelMessageDialog
 import com.liquidtv.app.ui.components.MaintenanceBannerStrip
 import com.liquidtv.app.ui.components.SONIX_SPLASH_TOTAL_DURATION_MS
 import com.liquidtv.app.ui.components.SonixBlockedAccessOverlay
@@ -28,7 +28,7 @@ import com.liquidtv.app.ui.screens.home.HomeViewModel
 import com.liquidtv.app.ui.screens.login.LoginViewModel
 import com.liquidtv.app.ui.theme.AppTheme
 import com.liquidtv.app.updater.AppUpdateViewModel
-import com.liquidtv.app.updater.GlassUpdateDialog
+import com.liquidtv.app.updater.AppUpdateDialog
 import kotlinx.coroutines.delay
 
 /**
@@ -78,7 +78,7 @@ fun LiquidTVApp(
                         modifier = Modifier.fillMaxSize(),
                     )
                     if (isSplashFinished) {
-                        GlassUpdateDialog(
+                        AppUpdateDialog(
                             updateState = updateState,
                             onUpdateClick = { info -> updateViewModel.startDownload(info) },
                             onInstallClick = { updateViewModel.installCurrentUpdate() },
@@ -231,12 +231,12 @@ fun LiquidTVApp(
                     }
 
                     if (isSplashFinished) {
-                        GlassPanelMessageDialog(
+                        PanelMessageDialog(
                             message = sonixState.pendingMessages.firstOrNull(),
                             onAcknowledge = startupViewModel::acknowledgeMessage,
                         )
 
-                        GlassUpdateDialog(
+                        AppUpdateDialog(
                             updateState = updateState,
                             onUpdateClick = { info -> updateViewModel.startDownload(info) },
                             onInstallClick = { updateViewModel.installCurrentUpdate() },

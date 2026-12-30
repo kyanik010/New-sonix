@@ -315,8 +315,6 @@ private class FakeUserPreferencesRepository : UserPreferencesRepository {
     private val prefs = MutableStateFlow(UserPreferences())
     override val userPreferences: Flow<UserPreferences> = prefs.asStateFlow()
     override val searchHistory: Flow<List<String>> = flowOf(emptyList())
-    override fun getGlassIntensity(): Flow<Float> = flowOf(1f)
-    override fun getBlurIntensity(): Flow<Float> = flowOf(1f)
     override fun getAnimationIntensity(): Flow<Float> = flowOf(1f)
     override fun getAppTheme(): Flow<String> = flowOf("aurora")
     override fun getAmbientTheme(): Flow<String> = flowOf("aurora")
@@ -327,8 +325,6 @@ private class FakeUserPreferencesRepository : UserPreferencesRepository {
     override fun getStreamTimeout(): Flow<Int> = flowOf(15)
     override fun getRetryAttempts(): Flow<Int> = flowOf(3)
     override fun getLastSearchQuery(): Flow<String> = flowOf("")
-    override suspend fun setGlassIntensity(value: Float) = Unit
-    override suspend fun setBlurIntensity(value: Float) = Unit
     override suspend fun setAnimationIntensity(value: Float) = Unit
     override suspend fun setAppTheme(themeId: String) = Unit
     override suspend fun setAmbientTheme(theme: String) = Unit

@@ -1,6 +1,8 @@
 package com.liquidtv.app.ui.navigation
 
 import androidx.annotation.StringRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
@@ -17,12 +19,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -32,7 +28,7 @@ import com.liquidtv.app.ui.theme.AppTheme
 import com.liquidtv.app.ui.theme.LiquidTypography
 
 /**
- * Navigation destinations mapped to the Mirror Bubble nav bar.
+ * Navigation destinations mapped to the top navigation bar.
  */
 enum class NavDestination(
     @StringRes val labelRes: Int,
@@ -52,7 +48,7 @@ private val NAV_ITEMS = NavDestination.entries
 private val PillShape = RoundedCornerShape(50)
 
 /**
- * Floating Mirror Bubble navigation bar — calm Navy/Gold identity with zero-jank cached drawing.
+ * Flat top navigation bar using solid theme surface/card2/border tokens with zero glass sheen or gradients.
  */
 @Composable
 fun MirrorBubbleNavigation(
@@ -62,32 +58,15 @@ fun MirrorBubbleNavigation(
 ) {
     val scrollState = rememberScrollState()
     val colors = AppTheme.colors
-    val isLight = colors.isLight
 
     Box(
         modifier = modifier
             .padding(horizontal = 12.dp)
             .wrapContentWidth()
             .height(52.dp)
-            .drawWithCache {
-                val h = size.height
-                val cr = CornerRadius(h / 2f)
-                val pillFill = colors.panel.copy(alpha = if (isLight) 0.92f else 0.90f)
-                val borderColor = colors.border.copy(alpha = if (isLight) 0.72f else 0.65f)
-                val borderStroke = Stroke(width = 1.dp.toPx())
-                val topSheen = Brush.verticalGradient(
-                    colors = listOf(Color.White.copy(alpha = if (isLight) 0.25f else 0.08f), Color.Transparent),
-                    startY = 0f,
-                    endY = h * 0.40f,
-                )
-
-                onDrawBehind {
-                    drawRoundRect(color = pillFill, cornerRadius = cr)
-                    drawRoundRect(brush = topSheen, cornerRadius = cr)
-                    drawRoundRect(color = borderColor, cornerRadius = cr, style = borderStroke)
-                }
-            }
-            .clip(PillShape),
+            .clip(PillShape)
+            .background(colors.surface, PillShape)
+            .border(1.dp, colors.border, PillShape),
         contentAlignment = Alignment.CenterStart,
     ) {
         Row(
@@ -116,52 +95,39 @@ private fun NavTab(
     onSelected: () -> Unit,
 ) {
     val colors = AppTheme.colors
-    val isLight = colors.isLight
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
     val labelText = stringResource(destination.labelRes)
 
     val activeTint = when {
         isSelected -> colors.text
-        isFocused -> colors.focus
-        else -> colors.textSecondary
+        isFocused -> colors.accent2
+        else -> colors.muted
+    }
+
+    val tabBackground = when {
+        isSelected -> colors.card2
+        isFocused -> colors.card
+        else -> colors.surface
     }
 
     Box(
         modifier = Modifier
             .widthIn(min = if (isSelected) 110.dp else 46.dp)
             .height(44.dp)
-            .drawWithCache {
-                val w = size.width
-                val h = size.height
-                val cr = CornerRadius(h / 2f)
-                val showBubble = isSelected || isFocused
-                val activeFill = if (isSelected) {
-                    Brush.horizontalGradient(
-                        listOf(
-                            colors.selected.copy(alpha = if (isLight) 0.94f else 0.92f),
-                            colors.accent.copy(alpha = if (isLight) 0.22f else 0.18f),
-                        )
+            .clip(PillShape)
+            .background(tabBackground, PillShape)
+            .then(
+                if (isSelected || isFocused) {
+                    Modifier.border(
+                        width = if (isFocused) 2.dp else 1.dp,
+                        color = if (isFocused) colors.accent2 else colors.accent,
+                        shape = PillShape,
                     )
                 } else {
-                    null
-                }
-                val focusFill = colors.selected.copy(alpha = 0.65f)
-                val strokeColor = if (isFocused) colors.focus else colors.accent.copy(alpha = 0.72f)
-                val stroke = Stroke(width = if (isFocused) 1.8.dp.toPx() else 1.dp.toPx())
-
-                onDrawBehind {
-                    if (showBubble) {
-                        if (activeFill != null) {
-                            drawRoundRect(brush = activeFill, cornerRadius = cr, size = Size(w, h))
-                        } else {
-                            drawRoundRect(color = focusFill, cornerRadius = cr, size = Size(w, h))
-                        }
-                        drawRoundRect(color = strokeColor, cornerRadius = cr, style = stroke)
-                    }
-                }
-            }
-            .clip(PillShape)
+                    Modifier
+                },
+            )
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,

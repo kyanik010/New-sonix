@@ -1,13 +1,11 @@
 package com.liquidtv.app.ui.screens.home
 
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -67,7 +65,7 @@ import com.liquidtv.app.domain.model.SeriesItem
 import com.liquidtv.app.domain.model.Subscription
 import com.liquidtv.app.domain.model.SubscriptionStatus
 import com.liquidtv.app.ui.components.AppBackground
-import com.liquidtv.app.ui.components.LiquidGlassSurface
+import com.liquidtv.app.ui.components.AppSurface
 import com.liquidtv.app.ui.components.LiveBadge
 import com.liquidtv.app.ui.theme.AppTheme
 import com.liquidtv.app.ui.theme.CairoFontFamily
@@ -182,11 +180,9 @@ fun HomeScreen(
                                 .testTag("home_sync_error_card"),
                             contentAlignment = Alignment.Center,
                         ) {
-                            LiquidGlassSurface(
+                            AppSurface(
                                 cornerRadius = 24.dp,
-                                glassAlpha = 0.25f,
-                                borderAlpha = 0.45f,
-                                glassColor = colors.danger,
+                                surfaceColor = colors.danger,
                                 borderColor = colors.danger,
                             ) {
                                 Column(
@@ -239,10 +235,8 @@ fun HomeScreen(
                                 .testTag("home_empty_state_card"),
                             contentAlignment = Alignment.Center,
                         ) {
-                            LiquidGlassSurface(
+                            AppSurface(
                                 cornerRadius = 24.dp,
-                                glassAlpha = 0.22f,
-                                borderAlpha = 0.40f,
                             ) {
                                 Column(
                                     modifier = Modifier.padding(28.dp),
@@ -471,15 +465,13 @@ internal fun HomeHeader(
                     }
                     val subInteraction = remember { MutableInteractionSource() }
                     val subFocused by subInteraction.collectIsFocusedAsState()
-                    LiquidGlassSurface(
+                    AppSurface(
                         modifier = Modifier
                             .height(if (isTightInline) 40.dp else 44.dp)
                             .clickable(subInteraction, null, onClick = onSubscriptionsClick)
                             .focusable(interactionSource = subInteraction)
                             .testTag("home_subscription_pill"),
                         cornerRadius = 22.dp,
-                        glassAlpha = if (subFocused) 0.34f else 0.20f,
-                        borderAlpha = if (subFocused) 0.85f else 0.35f,
                         isFocused = subFocused,
                     ) {
                         Row(
@@ -595,17 +587,13 @@ internal fun WhatsAppContactCard(
     val isFocused by interactionSource.collectIsFocusedAsState()
     val borderTint = if (isFocused) colors.focus else colors.accent.copy(alpha = 0.72f)
 
-    LiquidGlassSurface(
+    AppSurface(
         modifier = modifier
             .focusable(interactionSource = interactionSource)
             .testTag("home_whatsapp_card"),
         cornerRadius = 14.dp,
-        glassAlpha = if (isFocused) 0.64f else 0.46f,
-        borderAlpha = if (isFocused) 0.92f else 0.58f,
-        highlightAlpha = 0.44f,
-        glassColor = colors.panel,
+        surfaceColor = colors.panel,
         borderColor = borderTint,
-        accentGlowColor = colors.accent,
         isFocused = isFocused,
         onClick = onClick,
         interactionSource = interactionSource,
@@ -820,13 +808,9 @@ private fun HeroPanel(
     val watchInteraction = remember { MutableInteractionSource() }
     val colors = AppTheme.colors
 
-    LiquidGlassSurface(
+    AppSurface(
         modifier = modifier,
         cornerRadius = 24.dp,
-        glassAlpha = 0.22f,
-        borderAlpha = 0.35f,
-        highlightAlpha = 0.45f,
-        accentGlowColor = colors.accent,
     ) {
         Box(
             modifier = Modifier
@@ -835,7 +819,7 @@ private fun HeroPanel(
                     Brush.horizontalGradient(
                         0.0f to Color.Transparent,
                         0.45f to Color.Transparent,
-                        1.0f to colors.panel.copy(alpha = if (colors.isLight) 0.42f else 0.55f),
+                        1.0f to colors.surface,
                     )
                 ),
         ) {
@@ -992,7 +976,7 @@ private fun HeroCategoryPill(group: String) {
     val colors = AppTheme.colors
     Box(
         modifier = Modifier
-            .background(colors.accent.copy(alpha = if (colors.isLight) 0.18f else 0.22f), RoundedCornerShape(50.dp))
+            .background(colors.card2, RoundedCornerShape(50.dp))
             .border(1.dp, colors.accent.copy(alpha = 0.55f), RoundedCornerShape(50.dp))
             .padding(horizontal = 10.dp, vertical = 3.dp),
     ) {
@@ -1030,36 +1014,26 @@ private fun GlassButton(
 ) {
     val colors = AppTheme.colors
     val isFocused by interactionSource.collectIsFocusedAsState()
-    val scaleState = animateFloatAsState(
-        targetValue = if (isFocused) 1.02f else 1f,
-        animationSpec = androidx.compose.animation.core.tween(durationMillis = 90),
-        label = "btn_scale",
-    )
     val fgColor = if (isPrimary) colors.onAccent else colors.text
 
     Box(
         modifier = modifier
             .heightIn(min = 48.dp)
-            .graphicsLayer {
-                val s = scaleState.value
-                scaleX = s
-                scaleY = s
-            }
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .focusable(interactionSource = interactionSource)
             .then(
                 if (isPrimary) Modifier
                     .background(colors.accent, RoundedCornerShape(50.dp))
                     .border(
-                        width = if (isFocused) 2.5.dp else 1.dp,
-                        color = if (isFocused) colors.focus else colors.border.copy(alpha = 0.5f),
+                        width = if (isFocused) 2.dp else 1.dp,
+                        color = if (isFocused) colors.accent2 else colors.accent,
                         shape = RoundedCornerShape(50.dp),
                     )
                 else Modifier
-                    .background(colors.surface.copy(alpha = if (isFocused) 0.95f else 0.82f), RoundedCornerShape(50.dp))
+                    .background(if (isFocused) colors.card2 else colors.surface, RoundedCornerShape(50.dp))
                     .border(
                         width = if (isFocused) 2.dp else 1.dp,
-                        color = if (isFocused) colors.focus else colors.border,
+                        color = if (isFocused) colors.accent2 else colors.border,
                         shape = RoundedCornerShape(50.dp),
                     )
             )
@@ -1091,10 +1065,7 @@ private fun ChannelRow(
                 modifier = Modifier
                     .width(4.dp)
                     .height(22.dp)
-                    .background(
-                        Brush.verticalGradient(listOf(colors.accent, colors.waveOne)),
-                        RoundedCornerShape(2.dp),
-                    ),
+                    .background(colors.accent, RoundedCornerShape(2.dp)),
             )
             Text(
                 text = title,
@@ -1134,10 +1105,7 @@ private fun SeriesRow(
                 modifier = Modifier
                     .width(4.dp)
                     .height(22.dp)
-                    .background(
-                        Brush.verticalGradient(listOf(colors.waveTwo, colors.accent)),
-                        RoundedCornerShape(2.dp),
-                    ),
+                    .background(colors.accent2, RoundedCornerShape(2.dp)),
             )
             Text(
                 text = title,
@@ -1152,17 +1120,14 @@ private fun SeriesRow(
             items(series, key = { it.id }, contentType = { "home_series" }) { item ->
                 val interactionSource = remember { MutableInteractionSource() }
                 val isFocused by interactionSource.collectIsFocusedAsState()
-                LiquidGlassSurface(
+                AppSurface(
                     modifier = Modifier
                         .width(156.dp)
                         .height(235.dp)
                         .clickable(interactionSource = interactionSource, indication = null) { onSeriesClick(item.id) }
                         .focusable(interactionSource = interactionSource),
                     cornerRadius = 18.dp,
-                    glassAlpha = if (isFocused) 0.34f else 0.18f,
-                    borderAlpha = if (isFocused) 0.90f else 0.28f,
                     isFocused = isFocused,
-                    lightweight = true,
                 ) {
                     Column(modifier = Modifier.fillMaxSize()) {
                         Box(
@@ -1223,10 +1188,7 @@ private fun CategoryRow(
                 modifier = Modifier
                     .width(4.dp)
                     .height(22.dp)
-                    .background(
-                        Brush.verticalGradient(listOf(colors.waveOne, colors.accent)),
-                        RoundedCornerShape(2.dp),
-                    ),
+                    .background(colors.accent, RoundedCornerShape(2.dp)),
             )
             Text(title, style = LiquidTypography.HeadlineSmall, color = colors.text)
         }
@@ -1250,17 +1212,14 @@ private fun MiniChannelCard(
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
 
-    LiquidGlassSurface(
+    AppSurface(
         modifier = Modifier
             .width(170.dp)
             .height(195.dp)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .focusable(interactionSource = interactionSource),
         cornerRadius = 18.dp,
-        glassAlpha = if (isFocused) 0.34f else 0.18f,
-        borderAlpha = if (isFocused) 0.90f else 0.28f,
         isFocused = isFocused,
-        lightweight = true,
     ) {
         Column(
             modifier = Modifier.fillMaxSize(),
@@ -1326,7 +1285,7 @@ private fun MiniCategoryCard(category: Category, onClick: () -> Unit) {
             .height(90.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(
-                if (isFocused) colors.selected else colors.card.copy(alpha = if (colors.isLight) 0.94f else 0.85f)
+                if (isFocused) colors.card2 else colors.card
             )
             .border(
                 width = if (isFocused) 2.dp else 1.dp,
@@ -1391,12 +1350,10 @@ private fun GlassErrorBanner(
     modifier: Modifier = Modifier,
 ) {
     val colors = AppTheme.colors
-    LiquidGlassSurface(
+    AppSurface(
         modifier = modifier,
         cornerRadius = 14.dp,
-        glassAlpha = 0.25f,
-        borderAlpha = 0.45f,
-        glassColor = colors.danger,
+        surfaceColor = colors.danger,
         borderColor = colors.danger,
     ) {
         Row(

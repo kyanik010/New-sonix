@@ -15,7 +15,7 @@ import com.liquidtv.app.data.security.PinHasher
 import com.liquidtv.app.ui.theme.LiquidTVTheme
 import com.liquidtv.app.updater.AppUpdateInfo
 import com.liquidtv.app.updater.AppUpdateManager
-import com.liquidtv.app.updater.GlassUpdateDialog
+import com.liquidtv.app.updater.AppUpdateDialog
 import com.liquidtv.app.updater.UpdateState
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -160,7 +160,7 @@ class SettingsEpgAndUpdaterTest {
     }
 
     @Test
-    fun `GlassUpdateDialog action buttons have equal width and at least 48dp height in Available and ReadyToInstall states`() {
+    fun `AppUpdateDialog action buttons have equal width and at least 48dp height in Available and ReadyToInstall states`() {
         val availableState = UpdateState.Available(
             AppUpdateInfo(
                 versionName = "1.2.0",
@@ -172,7 +172,7 @@ class SettingsEpgAndUpdaterTest {
         )
         composeRule.setContent {
             LiquidTVTheme {
-                GlassUpdateDialog(
+                AppUpdateDialog(
                     updateState = availableState,
                     onUpdateClick = {},
                     onInstallClick = {},
@@ -192,10 +192,10 @@ class SettingsEpgAndUpdaterTest {
     }
 
     @Test
-    fun `GlassUpdateDialog ReadyToInstall buttons fill width equally with at least 48dp height`() {
+    fun `AppUpdateDialog ReadyToInstall buttons fill width equally with at least 48dp height`() {
         composeRule.setContent {
             LiquidTVTheme {
-                GlassUpdateDialog(
+                AppUpdateDialog(
                     updateState = UpdateState.ReadyToInstall("/tmp/app-update.apk"),
                     onUpdateClick = {},
                     onInstallClick = {},

@@ -5,7 +5,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -55,8 +54,6 @@ private val CinemaEaseOut = CubicBezierEasing(0.16f, 1.0f, 0.30f, 1.0f)
 private val CinemaEaseInOut = CubicBezierEasing(0.42f, 0.0f, 0.22f, 1.0f)
 
 private val SplashObsidianBlack = Color(0xFF030307)
-private val BrandPurpleGlow = Color(0xFF7B3FE4)
-private val BrandBlueGlow = Color(0xFF2E6EF7)
 
 /**
  * Computed per-frame visual state for [SonixSplashOverlay].
@@ -205,47 +202,7 @@ fun SonixSplashOverlay(
             .testTag("sonix_splash_overlay"),
         contentAlignment = Alignment.Center,
     ) {
-        // Subtle brand purple & blue radial ambient glow backdrop (zero continuous loop)
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val minDim = size.minDimension
-            val glowAlpha = frame.ambientGlowAlpha
-            if (glowAlpha > 0.005f) {
-                val purpleCenter = Offset(
-                    x = size.width * (0.5f - 0.08f * (1f - frame.emblemCenterFraction)),
-                    y = size.height * 0.46f,
-                )
-                val blueCenter = Offset(
-                    x = size.width * (0.5f + 0.12f * (1f - frame.emblemCenterFraction)),
-                    y = size.height * 0.56f,
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            BrandPurpleGlow.copy(alpha = 0.24f * glowAlpha),
-                            BrandPurpleGlow.copy(alpha = 0.08f * glowAlpha),
-                            Color.Transparent,
-                        ),
-                        center = purpleCenter,
-                        radius = minDim * 0.62f,
-                    ),
-                    radius = minDim * 0.62f,
-                    center = purpleCenter,
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            BrandBlueGlow.copy(alpha = 0.20f * glowAlpha),
-                            BrandBlueGlow.copy(alpha = 0.06f * glowAlpha),
-                            Color.Transparent,
-                        ),
-                        center = blueCenter,
-                        radius = minDim * 0.58f,
-                    ),
-                    radius = minDim * 0.58f,
-                    center = blueCenter,
-                )
-            }
-        }
+        // Solid obsidian backdrop with zero decorative radial glow circles
 
         BoxWithConstraints(
             modifier = Modifier

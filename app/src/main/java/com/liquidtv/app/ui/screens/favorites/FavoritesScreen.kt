@@ -24,8 +24,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -34,7 +32,7 @@ import coil.compose.AsyncImage
 import com.liquidtv.app.domain.model.Channel
 import com.liquidtv.app.domain.model.MediaType
 import com.liquidtv.app.ui.components.AppBackground
-import com.liquidtv.app.ui.components.LiquidGlassSurface
+import com.liquidtv.app.ui.components.AppSurface
 import com.liquidtv.app.ui.components.LiveBadge
 import com.liquidtv.app.ui.theme.AppTheme
 import com.liquidtv.app.ui.theme.LiquidTypography
@@ -74,10 +72,9 @@ fun FavoritesScreen(
                     }
                 } else if (uiState.favorites.isEmpty() && uiState.recentlyWatched.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        LiquidGlassSurface(
+                        AppSurface(
                             modifier = Modifier.padding(24.dp),
                             cornerRadius = 20.dp,
-                            glassAlpha = 0.80f,
                             borderColor = colors.border,
                         ) {
                             Column(
@@ -199,18 +196,15 @@ private fun FavoriteChannelCard(
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
 
-    LiquidGlassSurface(
+    AppSurface(
         modifier = Modifier
             .width(170.dp)
             .height(190.dp)
             .clickable(interactionSource, null, onClick = onClick)
             .focusable(interactionSource = interactionSource),
         cornerRadius = 16.dp,
-        glassAlpha = if (isFocused) 0.90f else 0.78f,
-        borderAlpha = if (isFocused) 0.92f else 0.45f,
         borderColor = if (isFocused) colors.focus else colors.border,
         isFocused = isFocused,
-        lightweight = true,
     ) {
         Column(
             modifier = Modifier
@@ -222,7 +216,7 @@ private fun FavoriteChannelCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(95.dp)
-                    .background(colors.surface.copy(alpha = if (colors.isLight) 0.90f else 0.72f), RoundedCornerShape(10.dp))
+                    .background(colors.surface, RoundedCornerShape(10.dp))
                     .padding(6.dp),
                 contentAlignment = Alignment.Center,
             ) {

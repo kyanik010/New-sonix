@@ -19,7 +19,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -67,15 +66,13 @@ fun ParentalPinDialog(
                 .background(colors.dialogScrim),
             contentAlignment = Alignment.Center,
         ) {
-            LiquidGlassSurface(
+            AppSurface(
                 modifier = Modifier
                     .padding(24.dp)
                     .widthIn(min = 320.dp, max = 440.dp),
                 cornerRadius = 24.dp,
-                glassColor = colors.panel,
-                glassAlpha = 0.95f,
-                borderAlpha = 0.8f,
-                borderColor = colors.border,
+                surfaceColor = colors.surface,
+                borderColor = colors.border2,
             ) {
                 Column(
                     modifier = Modifier
@@ -199,16 +196,15 @@ private fun PinDialogButton(
             .height(48.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(
-                if (isPrimary) {
-                    Brush.horizontalGradient(listOf(colors.accent, colors.waveTwo))
-                } else {
-                    val bg = if (isFocused) colors.selected else colors.surface
-                    Brush.horizontalGradient(listOf(bg, bg))
+                when {
+                    isPrimary -> colors.accent
+                    isFocused -> colors.card2
+                    else -> colors.card
                 },
             )
             .border(
                 width = if (isFocused) 2.dp else 1.dp,
-                color = if (isFocused) colors.focus else colors.border,
+                color = if (isFocused) colors.accent2 else colors.border,
                 shape = RoundedCornerShape(14.dp),
             )
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)

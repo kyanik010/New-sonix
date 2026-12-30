@@ -42,7 +42,7 @@ import com.liquidtv.app.domain.model.Channel
 import com.liquidtv.app.domain.model.MediaType
 import com.liquidtv.app.domain.model.SeriesItem
 import com.liquidtv.app.ui.components.AppBackground
-import com.liquidtv.app.ui.components.LiquidGlassSurface
+import com.liquidtv.app.ui.components.AppSurface
 import com.liquidtv.app.ui.components.LiveBadge
 import com.liquidtv.app.ui.theme.AppTheme
 import com.liquidtv.app.ui.theme.LiquidTypography
@@ -78,13 +78,11 @@ fun SearchScreen(
                     .fillMaxSize()
                     .padding(top = if (isCompact) 76.dp else 88.dp, start = hPad, end = hPad),
             ) {
-                LiquidGlassSurface(
+                AppSurface(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(56.dp),
                     cornerRadius = 50.dp,
-                    glassAlpha = 0.85f,
-                    borderAlpha = 0.65f,
                     borderColor = colors.border,
                 ) {
                     Row(
@@ -164,16 +162,13 @@ fun SearchScreen(
                                         val interactionSource = remember { MutableInteractionSource() }
                                         val isFocused by interactionSource.collectIsFocusedAsState()
 
-                                        LiquidGlassSurface(
+                                        AppSurface(
                                             modifier = Modifier
                                                 .clickable(interactionSource, null) { viewModel.setQuery(historyItem) }
                                                 .focusable(interactionSource = interactionSource),
                                             cornerRadius = 20.dp,
-                                            glassAlpha = if (isFocused) 0.92f else 0.78f,
-                                            borderAlpha = if (isFocused) 0.90f else 0.45f,
                                             borderColor = if (isFocused) colors.focus else colors.border,
                                             isFocused = isFocused,
-                                            lightweight = true,
                                         ) {
                                             Row(
                                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
@@ -223,9 +218,8 @@ fun SearchScreen(
                             modifier = Modifier.fillMaxSize(),
                             contentAlignment = Alignment.Center,
                         ) {
-                            LiquidGlassSurface(
+                            AppSurface(
                                 cornerRadius = 20.dp,
-                                glassAlpha = 0.80f,
                                 borderColor = colors.border,
                             ) {
                                 Column(
@@ -292,18 +286,15 @@ private fun SearchResultGridCard(
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
 
-    LiquidGlassSurface(
+    AppSurface(
         modifier = Modifier
             .fillMaxWidth()
             .height(180.dp)
             .clickable(interactionSource, null, onClick = onClick)
             .focusable(interactionSource = interactionSource),
         cornerRadius = 16.dp,
-        glassAlpha = if (isFocused) 0.90f else 0.78f,
-        borderAlpha = if (isFocused) 0.92f else 0.45f,
         borderColor = if (isFocused) colors.focus else colors.border,
         isFocused = isFocused,
-        lightweight = true,
     ) {
         Column(
             modifier = Modifier
@@ -315,7 +306,7 @@ private fun SearchResultGridCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(90.dp)
-                    .background(colors.surface.copy(alpha = if (colors.isLight) 0.90f else 0.72f), RoundedCornerShape(10.dp))
+                    .background(colors.surface, RoundedCornerShape(10.dp))
                     .padding(6.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -371,18 +362,15 @@ private fun SeriesSearchGridCard(
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
 
-    LiquidGlassSurface(
+    AppSurface(
         modifier = Modifier
             .fillMaxWidth()
             .height(180.dp)
             .clickable(interactionSource, null, onClick = onClick)
             .focusable(interactionSource = interactionSource),
         cornerRadius = 16.dp,
-        glassAlpha = if (isFocused) 0.90f else 0.78f,
-        borderAlpha = if (isFocused) 0.92f else 0.45f,
         borderColor = if (isFocused) colors.focus else colors.border,
         isFocused = isFocused,
-        lightweight = true,
     ) {
         Column(
             modifier = Modifier
@@ -394,7 +382,7 @@ private fun SeriesSearchGridCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(90.dp)
-                    .background(colors.surface.copy(alpha = if (colors.isLight) 0.90f else 0.72f), RoundedCornerShape(10.dp)),
+                    .background(colors.surface, RoundedCornerShape(10.dp)),
                 contentAlignment = Alignment.Center,
             ) {
                 if (!series.coverUrl.isNullOrBlank()) {

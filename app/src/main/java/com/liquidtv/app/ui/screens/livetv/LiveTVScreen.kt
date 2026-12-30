@@ -42,7 +42,7 @@ import com.liquidtv.app.domain.model.ChannelEpgSummary
 import com.liquidtv.app.domain.model.ChannelFilter
 import com.liquidtv.app.domain.model.SortOrder
 import com.liquidtv.app.ui.components.AppBackground
-import com.liquidtv.app.ui.components.LiquidGlassSurface
+import com.liquidtv.app.ui.components.AppSurface
 import com.liquidtv.app.ui.components.LiveBadge
 import com.liquidtv.app.ui.theme.AppTheme
 import com.liquidtv.app.ui.theme.LiquidTypography
@@ -118,7 +118,7 @@ fun LiveTVScreen(
                 } else if (uiState.error != null && uiState.channels.isEmpty()) {
                     val colors = AppTheme.colors
                     Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        LiquidGlassSurface(cornerRadius = 20.dp, glassAlpha = 0.18f) {
+                        AppSurface(cornerRadius = 20.dp) {
                             Column(
                                 modifier = Modifier.padding(28.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -136,7 +136,7 @@ fun LiveTVScreen(
                         }
                     }
                 } else if (isWide) {
-                    // Wide TV / Tablet / Landscape 3-Pane Liquid Glass Layout (~20% / 34% / 46%):
+                    // Wide TV / Tablet / Landscape 3-Pane Flat Layout (~20% / 34% / 46%):
                     // Categories Sidebar | Channels List/Grid | Channel Info + EPG Preview
                     Row(
                         modifier = Modifier
@@ -160,14 +160,12 @@ fun LiveTVScreen(
                                 .fillMaxHeight(),
                         )
 
-                        LiquidGlassSurface(
+                        AppSurface(
                             modifier = Modifier
                                 .weight(0.6f)
                                 .fillMaxHeight()
                                 .testTag("live_channels_pane"),
                             cornerRadius = 20.dp,
-                            glassAlpha = 0.12f,
-                            borderAlpha = 0.20f,
                         ) {
                             LiveChannelsPane(
                                 channels = uiState.channels,
@@ -374,10 +372,8 @@ private fun LiveTVHeader(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
-                LiquidGlassSurface(
+                AppSurface(
                     cornerRadius = 10.dp,
-                    glassAlpha = 0.22f,
-                    borderAlpha = 0.28f,
                 ) {
                     Text(
                         text = "$channelsCount قناة متاحة",
@@ -453,10 +449,8 @@ private fun LiveTVHeader(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    LiquidGlassSurface(
+                    AppSurface(
                         cornerRadius = 10.dp,
-                        glassAlpha = 0.22f,
-                        borderAlpha = 0.28f,
                     ) {
                         Text(
                             text = "$channelsCount قناة متاحة",
@@ -476,12 +470,11 @@ private fun LiveTVHeader(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    LiquidGlassSurface(
+                    AppSurface(
                         modifier = Modifier
                             .height(38.dp)
                             .clickable(onClick = onOpenCategoriesSheet),
                         cornerRadius = 19.dp,
-                        glassAlpha = 0.28f,
                         borderColor = colors.accent,
                     ) {
                         Row(
@@ -538,18 +531,15 @@ private fun ViewModeIconButton(
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
     val btnSize = if (compact) 36.dp else 40.dp
-    LiquidGlassSurface(
+    AppSurface(
         modifier = modifier
             .size(btnSize)
             .clickable(interactionSource, null, onClick = onClick)
             .focusable(interactionSource = interactionSource),
         cornerRadius = btnSize / 2,
-        glassColor = if (selected) colors.selected else colors.surface,
-        glassAlpha = if (selected) 0.92f else 0.72f,
-        borderAlpha = if (isFocused) 0.95f else if (selected) 0.75f else 0.45f,
+        surfaceColor = if (selected) colors.selected else colors.surface,
         borderColor = if (isFocused) colors.focus else if (selected) colors.accent else colors.border,
         isFocused = isFocused,
-        lightweight = true,
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Icon(
@@ -576,11 +566,9 @@ private fun LiveCategoriesSidebar(
     modifier: Modifier = Modifier,
 ) {
     val colors = AppTheme.colors
-    LiquidGlassSurface(
+    AppSurface(
         modifier = modifier.testTag("live_categories_pane"),
         cornerRadius = 20.dp,
-        glassAlpha = 0.18f,
-        borderAlpha = 0.28f,
     ) {
         Column(
             modifier = Modifier
@@ -646,19 +634,16 @@ private fun CategorySidebarRow(
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
 
-    LiquidGlassSurface(
+    AppSurface(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = if (compact) 36.dp else 38.dp)
             .clickable(interactionSource, null, onClick = onClick)
             .focusable(interactionSource = interactionSource),
         cornerRadius = 11.dp,
-        glassColor = if (isSelected) colors.selected else colors.surface,
-        glassAlpha = if (isSelected) 0.92f else if (isFocused) 0.80f else 0.55f,
-        borderAlpha = if (isFocused) 0.95f else if (isSelected) 0.75f else 0.28f,
+        surfaceColor = if (isSelected) colors.selected else colors.surface,
         borderColor = if (isFocused) colors.focus else if (isSelected) colors.accent else colors.border,
         isFocused = isFocused,
-        lightweight = true,
     ) {
         Row(
             modifier = Modifier
@@ -782,11 +767,9 @@ private fun LiveChannelInfoEpgPane(
     modifier: Modifier = Modifier,
 ) {
     val colors = AppTheme.colors
-    LiquidGlassSurface(
+    AppSurface(
         modifier = modifier,
         cornerRadius = 20.dp,
-        glassAlpha = 0.20f,
-        borderAlpha = 0.28f,
     ) {
         if (channel == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -797,7 +780,7 @@ private fun LiveChannelInfoEpgPane(
                     modifier = Modifier.padding(16.dp),
                 )
             }
-            return@LiquidGlassSurface
+            return@AppSurface
         }
 
         Column(
@@ -901,10 +884,8 @@ private fun LiveChannelInfoEpgPane(
             }
 
             // EPG Current & Next
-            LiquidGlassSurface(
+            AppSurface(
                 cornerRadius = 14.dp,
-                glassAlpha = 0.16f,
-                borderAlpha = 0.25f,
             ) {
                 Column(
                     modifier = Modifier
@@ -1007,9 +988,8 @@ private fun CompactSelectedEpgStrip(
 ) {
     val current = epg.current ?: return
     val colors = AppTheme.colors
-    LiquidGlassSurface(
+    AppSurface(
         cornerRadius = 14.dp,
-        glassAlpha = 0.22f,
         borderColor = colors.accent.copy(alpha = 0.65f),
         onClick = onPlayClick,
     ) {
@@ -1052,18 +1032,15 @@ private fun CompactFilterChip(
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
     val chipHeight = if (compact) 32.dp else 34.dp
-    LiquidGlassSurface(
+    AppSurface(
         modifier = modifier
             .height(chipHeight)
             .clickable(interactionSource, null, onClick = onClick)
             .focusable(interactionSource = interactionSource),
         cornerRadius = chipHeight / 2,
-        glassColor = if (selected) colors.selected else colors.surface,
-        glassAlpha = if (selected) 0.92f else if (isFocused) 0.80f else 0.65f,
-        borderAlpha = if (isFocused) 0.95f else if (selected) 0.75f else 0.35f,
+        surfaceColor = if (selected) colors.selected else colors.surface,
         borderColor = if (isFocused) colors.focus else if (selected) colors.accent else colors.border,
         isFocused = isFocused,
-        lightweight = true,
     ) {
         Box(
             modifier = Modifier.padding(horizontal = if (compact) 10.dp else 11.dp, vertical = 4.dp),
@@ -1092,7 +1069,7 @@ private fun LiveTVGridCard(
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
 
-    LiquidGlassSurface(
+    AppSurface(
         modifier = Modifier
             .fillMaxWidth()
             .height(if (compactHeight) 136.dp else 156.dp)
@@ -1100,12 +1077,9 @@ private fun LiveTVGridCard(
             .clickable(interactionSource, null, onClick = onClick)
             .focusable(interactionSource = interactionSource),
         cornerRadius = 16.dp,
-        glassColor = if (isSelected) colors.selected else colors.card,
-        glassAlpha = if (isFocused || isSelected) 0.88f else 0.72f,
-        borderAlpha = if (isFocused || isSelected) 0.92f else 0.38f,
+        surfaceColor = if (isSelected) colors.selected else colors.card,
         borderColor = if (isFocused) colors.focus else if (isSelected) colors.accent else colors.border,
         isFocused = isFocused,
-        lightweight = true,
     ) {
         Column(
             modifier = Modifier.fillMaxSize(),
@@ -1201,7 +1175,7 @@ private fun LiveTVListRow(
         String.format(Locale.US, "%03d", channel.channelNumber ?: index)
     }
 
-    LiquidGlassSurface(
+    AppSurface(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = if (compactHeight) 42.dp else 44.dp)
@@ -1209,12 +1183,9 @@ private fun LiveTVListRow(
             .clickable(interactionSource, null, onClick = onClick)
             .focusable(interactionSource = interactionSource),
         cornerRadius = 12.dp,
-        glassColor = if (isSelected) colors.selected else colors.surface,
-        glassAlpha = if (isFocused || isSelected) 0.90f else 0.65f,
-        borderAlpha = if (isFocused) 0.95f else if (isSelected) 0.72f else 0.30f,
+        surfaceColor = if (isSelected) colors.selected else colors.surface,
         borderColor = if (isFocused) colors.focus else if (isSelected) colors.accent else colors.border,
         isFocused = isFocused,
-        lightweight = true,
     ) {
         Row(
             modifier = Modifier

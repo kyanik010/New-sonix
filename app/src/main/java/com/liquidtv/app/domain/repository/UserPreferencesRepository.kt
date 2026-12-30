@@ -6,8 +6,6 @@ import kotlinx.coroutines.flow.Flow
 interface UserPreferencesRepository {
     val userPreferences: Flow<UserPreferences>
     val searchHistory: Flow<List<String>>
-    fun getGlassIntensity(): Flow<Float>
-    fun getBlurIntensity(): Flow<Float>
     fun getAnimationIntensity(): Flow<Float>
     fun getAppTheme(): Flow<String>
     fun getAmbientTheme(): Flow<String>
@@ -19,8 +17,6 @@ interface UserPreferencesRepository {
     fun getRetryAttempts(): Flow<Int>
     fun getLastSearchQuery(): Flow<String>
 
-    suspend fun setGlassIntensity(value: Float)
-    suspend fun setBlurIntensity(value: Float)
     suspend fun setAnimationIntensity(value: Float)
     suspend fun setAppTheme(themeId: String)
     suspend fun setAmbientTheme(theme: String)

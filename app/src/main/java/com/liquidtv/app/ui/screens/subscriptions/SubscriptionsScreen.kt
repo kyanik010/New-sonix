@@ -21,13 +21,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.liquidtv.app.domain.model.Subscription
 import com.liquidtv.app.ui.components.AppBackground
-import com.liquidtv.app.ui.components.LiquidGlassSurface
+import com.liquidtv.app.ui.components.AppSurface
 import com.liquidtv.app.ui.components.PlaylistActionPill
 import com.liquidtv.app.ui.components.PlaylistSubscriptionCard
 import com.liquidtv.app.ui.components.SonixDeviceStatusBanner
@@ -88,11 +87,8 @@ fun SubscriptionsScreen(
                         Column {
                             Text(
                                 text = "قوائم التشغيل",
-                                style = LiquidTypography.HeadlineMedium.copy(
-                                    brush = Brush.linearGradient(
-                                        listOf(colors.text, colors.accentText),
-                                    ),
-                                ),
+                                style = LiquidTypography.HeadlineMedium,
+                                color = colors.text,
                             )
                             Text(
                                 text = "إدارة قوائم URL عادي والسيرفرات المخصصة",
@@ -117,11 +113,9 @@ fun SubscriptionsScreen(
                 )
 
                 state.message?.let { msg ->
-                    LiquidGlassSurface(
+                    AppSurface(
                         cornerRadius = 14.dp,
-                        glassAlpha = 0.22f,
-                        borderAlpha = 0.45f,
-                        glassColor = colors.success,
+                        surfaceColor = colors.success,
                         borderColor = colors.success,
                     ) {
                         Row(
@@ -140,11 +134,9 @@ fun SubscriptionsScreen(
                 }
 
                 state.error?.let { err ->
-                    LiquidGlassSurface(
+                    AppSurface(
                         cornerRadius = 14.dp,
-                        glassAlpha = 0.25f,
-                        borderAlpha = 0.5f,
-                        glassColor = colors.danger,
+                        surfaceColor = colors.danger,
                         borderColor = colors.danger,
                     ) {
                         Row(
@@ -163,10 +155,9 @@ fun SubscriptionsScreen(
                 }
 
                 if (state.subscriptions.isEmpty()) {
-                    LiquidGlassSurface(
+                    AppSurface(
                         modifier = Modifier.fillMaxWidth(),
                         cornerRadius = 24.dp,
-                        glassAlpha = 0.18f,
                     ) {
                         Column(
                             modifier = Modifier

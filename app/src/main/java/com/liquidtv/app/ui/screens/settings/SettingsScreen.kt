@@ -28,9 +28,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -45,7 +43,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.liquidtv.app.R
 import com.liquidtv.app.BuildConfig
 import com.liquidtv.app.ui.components.AppBackground
-import com.liquidtv.app.ui.components.LiquidGlassSurface
+import com.liquidtv.app.ui.components.AppSurface
 import com.liquidtv.app.ui.components.ParentalPinDialog
 import com.liquidtv.app.ui.theme.AppTheme
 import com.liquidtv.app.ui.theme.AppThemeCatalog
@@ -131,19 +129,15 @@ fun SettingsScreen(
             ) {
                 Text(
                     text = "الإعدادات",
-                    style = (if (isCompactHeight) LiquidTypography.TitleLarge else LiquidTypography.HeadlineMedium).copy(
-                        brush = Brush.linearGradient(
-                            listOf(colors.text, colors.accentText),
-                        ),
-                    ),
+                    style = if (isCompactHeight) LiquidTypography.TitleLarge else LiquidTypography.HeadlineMedium,
+                    color = colors.text,
                     modifier = Modifier.padding(vertical = if (isCompactHeight) 2.dp else 6.dp),
                 )
 
                 uiState.successMessage?.let { msg ->
-                    LiquidGlassSurface(
+                    AppSurface(
                         cornerRadius = 12.dp,
-                        glassAlpha = 0.28f,
-                        glassColor = colors.success,
+                        surfaceColor = colors.success,
                         borderColor = colors.success,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -163,10 +157,9 @@ fun SettingsScreen(
                 }
 
                 uiState.error?.let { err ->
-                    LiquidGlassSurface(
+                    AppSurface(
                         cornerRadius = 12.dp,
-                        glassAlpha = 0.28f,
-                        glassColor = colors.danger,
+                        surfaceColor = colors.danger,
                         borderColor = colors.danger,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -398,19 +391,16 @@ private fun SettingsSectionTab(
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
 
-    LiquidGlassSurface(
+    AppSurface(
         modifier = modifier
             .height(if (compactHeight) 42.dp else 48.dp)
             .clickable(interactionSource, null, onClick = onClick)
             .focusable(interactionSource = interactionSource)
             .testTag("settings_section_${section.name.lowercase()}"),
         cornerRadius = 14.dp,
-        glassColor = if (isSelected) colors.selected else colors.surface,
-        glassAlpha = if (isSelected) 0.18f else if (isFocused) 0.14f else 0.08f,
-        borderAlpha = if (isFocused) 0.95f else if (isSelected) 0.85f else 0.45f,
+        surfaceColor = if (isSelected) colors.selected else colors.surface,
         borderColor = if (isSelected) colors.accent else colors.border,
         isFocused = isFocused,
-        lightweight = true,
     ) {
         Row(
             modifier = Modifier
@@ -446,19 +436,16 @@ private fun SettingsSectionPill(
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
 
-    LiquidGlassSurface(
+    AppSurface(
         modifier = Modifier
             .height(48.dp)
             .clickable(interactionSource, null, onClick = onClick)
             .focusable(interactionSource = interactionSource)
             .testTag("settings_section_${section.name.lowercase()}"),
         cornerRadius = 24.dp,
-        glassColor = if (isSelected) colors.selected else colors.surface,
-        glassAlpha = if (isSelected) 0.18f else if (isFocused) 0.14f else 0.08f,
-        borderAlpha = if (isFocused) 0.95f else if (isSelected) 0.85f else 0.45f,
+        surfaceColor = if (isSelected) colors.selected else colors.surface,
         borderColor = if (isSelected) colors.accent else colors.border,
         isFocused = isFocused,
-        lightweight = true,
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -496,13 +483,11 @@ private fun SettingsDetailPane(
     modifier: Modifier = Modifier,
 ) {
     val colors = AppTheme.colors
-    LiquidGlassSurface(
+    AppSurface(
         modifier = modifier,
         cornerRadius = 22.dp,
-        glassColor = colors.panel,
-        glassAlpha = 0.16f,
+        surfaceColor = colors.panel,
         borderColor = colors.border,
-        borderAlpha = 0.55f,
     ) {
         key(selectedSection) {
             val listState = rememberLazyListState()
@@ -851,7 +836,7 @@ private fun SettingsDetailPane(
                             }
                             SettingsSection.Appearance -> {
                                 item {
-                                    SettingHeader("المظهر وتجربة الزجاج السائل", "تخصيص سمة الخلفية وعرض الساعة")
+                                    SettingHeader("المظهر والثيمات", "تخصيص سمة التطبيق وعرض الساعة")
                                 }
                                 item {
                                     SettingItemTile(
@@ -888,7 +873,7 @@ private fun SettingsDetailPane(
                             }
                             SettingsSection.Ambient -> {
                                 item {
-                                    SettingHeader("وضع التوقف السينمائي", "شاشة انتظار أنيقة بتصميم الزجاج السائل")
+                                    SettingHeader("وضع التوقف السينمائي", "شاشة انتظار بسيطة وخفيفة")
                                 }
                                 item {
                                     SettingItemTile(
@@ -944,9 +929,7 @@ private fun SettingsDetailPane(
                                                 Box(
                                                     modifier = Modifier
                                                         .background(
-                                                            Brush.linearGradient(
-                                                                listOf(colors.accent, colors.waveTwo),
-                                                            ),
+                                                            colors.accent,
                                                             RoundedCornerShape(50),
                                                         )
                                                         .padding(horizontal = 14.dp, vertical = 8.dp),
@@ -988,7 +971,7 @@ private fun SettingsDetailPane(
                                 item {
                                     SettingItemTile(
                                         title = "إصدار التطبيق",
-                                        subtitle = "v${BuildConfig.VERSION_NAME} (بناء ${BuildConfig.VERSION_CODE}) • إصدار الزجاج السائل",
+                                        subtitle = "v${BuildConfig.VERSION_NAME} (بناء ${BuildConfig.VERSION_CODE})",
                                         action = {},
                                         onClick = {},
                                     )
@@ -1025,23 +1008,20 @@ private fun ThemeSelectionCard(
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
 
-    LiquidGlassSurface(
+    AppSurface(
         modifier = modifier
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .focusable(interactionSource = interactionSource)
             .semantics { selected = isSelected }
             .testTag("theme_card_${theme.id}"),
         cornerRadius = 18.dp,
-        glassColor = activeColors.card,
-        glassAlpha = if (isSelected) 0.18f else 0.12f,
+        surfaceColor = activeColors.card,
         borderColor = when {
             isFocused -> activeColors.focus
             isSelected -> activeColors.accent
             else -> activeColors.border
         },
-        borderAlpha = if (isSelected || isFocused) 0.95f else 0.55f,
         isFocused = isFocused,
-        lightweight = true,
     ) {
         Column(
             modifier = Modifier
@@ -1065,34 +1045,8 @@ private fun ThemeSelectionCard(
                     val w = size.width
                     val h = size.height
 
-                    // Background gradient
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            0.0f to p.backgroundTop,
-                            0.5f to p.background,
-                            1.0f to p.backgroundBottom,
-                        ),
-                    )
-
-                    // Wave One ribbon
-                    val wave1 = Path().apply {
-                        moveTo(0f, h * 0.62f)
-                        cubicTo(w * 0.30f, h * 0.44f, w * 0.68f, h * 0.84f, w, h * 0.54f)
-                        lineTo(w, h)
-                        lineTo(0f, h)
-                        close()
-                    }
-                    drawPath(wave1, color = p.waveOne.copy(alpha = 0.42f))
-
-                    // Wave Two ribbon
-                    val wave2 = Path().apply {
-                        moveTo(0f, h * 0.78f)
-                        cubicTo(w * 0.36f, h * 0.94f, w * 0.70f, h * 0.60f, w, h * 0.75f)
-                        lineTo(w, h)
-                        lineTo(0f, h)
-                        close()
-                    }
-                    drawPath(wave2, color = p.waveTwo.copy(alpha = 0.32f))
+                    // Solid background
+                    drawRect(color = p.background)
 
                     // Mini top nav pill
                     val navW = w * 0.54f
@@ -1100,7 +1054,7 @@ private fun ThemeSelectionCard(
                     val navX = (w - navW) / 2f
                     val navY = h * 0.10f
                     drawRoundRect(
-                        color = p.panel.copy(alpha = 0.12f),
+                        color = p.surface,
                         topLeft = Offset(navX, navY),
                         size = Size(navW, navH),
                         cornerRadius = CornerRadius(navH / 2f),
@@ -1125,13 +1079,13 @@ private fun ThemeSelectionCard(
                     val sideW = w * 0.25f
                     val sideX = w - sideW - w * 0.06f
                     drawRoundRect(
-                        color = p.panel.copy(alpha = 0.92f),
+                        color = p.surface,
                         topLeft = Offset(sideX, bodyTop),
                         size = Size(sideW, bodyH),
                         cornerRadius = CornerRadius(6.dp.toPx()),
                     )
                     drawRoundRect(
-                        color = p.selected.copy(alpha = 0.24f),
+                        color = p.card2,
                         topLeft = Offset(sideX + 4.dp.toPx(), bodyTop + 6.dp.toPx()),
                         size = Size(sideW - 8.dp.toPx(), bodyH * 0.28f),
                         cornerRadius = CornerRadius(4.dp.toPx()),
@@ -1141,7 +1095,7 @@ private fun ThemeSelectionCard(
                     val cardW = w * 0.56f
                     val cardX = w * 0.06f
                     drawRoundRect(
-                        color = p.card.copy(alpha = 0.14f),
+                        color = p.card,
                         topLeft = Offset(cardX, bodyTop),
                         size = Size(cardW, bodyH),
                         cornerRadius = CornerRadius(8.dp.toPx()),
@@ -1161,7 +1115,7 @@ private fun ThemeSelectionCard(
                         cornerRadius = CornerRadius(2.dp.toPx()),
                     )
                     drawRoundRect(
-                        color = p.textSecondary.copy(alpha = 0.8f),
+                        color = p.muted,
                         topLeft = Offset(cardX + cardW * 0.38f, bodyTop + bodyH * 0.44f),
                         size = Size(cardW * 0.50f, 3.dp.toPx()),
                         cornerRadius = CornerRadius(2.dp.toPx()),
@@ -1264,13 +1218,13 @@ private fun ThemeSelectionCard(
                 }
             }
 
-            // Palette Color Swatches (background, surface, card, accent, waveOne, waveTwo)
+            // Palette Color Swatches (background, surface, card, card2, accent, accent2)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                listOf(p.background, p.surface, p.card, p.accent, p.waveOne, p.waveTwo).forEach { swatch ->
+                listOf(p.background, p.surface, p.card, p.card2, p.accent, p.accent2).forEach { swatch ->
                     Box(
                         modifier = Modifier
                             .size(16.dp)
@@ -1314,19 +1268,16 @@ private fun SettingItemTile(
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
 
-    LiquidGlassSurface(
+    AppSurface(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(interactionSource, null, onClick = onClick)
             .focusable(interactionSource = interactionSource)
             .let { m -> if (testTag != null) m.testTag(testTag) else m },
         cornerRadius = 16.dp,
-        glassColor = if (isFocused) colors.selected else colors.card,
-        glassAlpha = if (isFocused) 0.18f else 0.12f,
-        borderAlpha = if (isFocused) 0.95f else 0.50f,
+        surfaceColor = if (isFocused) colors.selected else colors.card,
         borderColor = if (isFocused) colors.focus else colors.border,
         isFocused = isFocused,
-        lightweight = true,
     ) {
         Row(
             modifier = Modifier

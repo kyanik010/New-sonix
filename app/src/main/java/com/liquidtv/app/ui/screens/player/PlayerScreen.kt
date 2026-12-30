@@ -33,7 +33,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -70,7 +69,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import com.liquidtv.app.player.ExternalAudioSyncPolicy
 import com.liquidtv.app.player.PlayerViewModel
-import com.liquidtv.app.ui.components.LiquidGlassSurface
+import com.liquidtv.app.ui.components.AppSurface
 import com.liquidtv.app.ui.theme.AppTheme
 import com.liquidtv.app.ui.theme.LiquidTypography
 import kotlinx.coroutines.delay
@@ -405,10 +404,8 @@ fun PlayerScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center,
             ) {
-                LiquidGlassSurface(
+                AppSurface(
                     cornerRadius = 24.dp,
-                    glassAlpha = 0.88f,
-                    borderAlpha = 0.65f,
                     borderColor = colors.border,
                 ) {
                     Row(
@@ -435,18 +432,16 @@ fun PlayerScreen(
             }
         }
 
-        // Error Glass Overlay
+        // Error Overlay
         if (uiState.isError) {
             Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center,
             ) {
-                LiquidGlassSurface(
+                AppSurface(
                     modifier = Modifier.widthIn(min = 300.dp, max = 520.dp).padding(20.dp),
                     cornerRadius = 24.dp,
-                    glassAlpha = 0.94f,
-                    glassColor = colors.panel,
-                    borderAlpha = 0.85f,
+                    surfaceColor = colors.panel,
                     borderColor = colors.danger,
                 ) {
                     Column(
@@ -549,13 +544,10 @@ fun PlayerScreen(
                     }
 
                     // شريط الأدوات (مباشرة تحت شريط الوقت)
-                    LiquidGlassSurface(
+                    AppSurface(
                         modifier = Modifier.wrapContentWidth(),
                         cornerRadius = 40.dp,
-                        glassAlpha = 0.88f,
-                        borderAlpha = 0.65f,
                         borderColor = colors.border,
-                        lightweight = true,
                     ) {
                         Row(
                             modifier = Modifier
@@ -773,20 +765,16 @@ private fun PlayerControlButton(
             .then(
                 if (isFocused) {
                     Modifier
-                        .background(
-                            brush = Brush.linearGradient(
-                                colors = listOf(colors.accent, colors.accentSecondary)
-                            )
-                        )
-                        .border(BorderStroke(3.5.dp, colors.focus), CircleShape)
+                        .background(colors.accent)
+                        .border(BorderStroke(3.dp, colors.accent2), CircleShape)
                 } else if (isPrimary) {
                     Modifier
-                        .background(colors.accent.copy(alpha = 0.90f))
-                        .border(BorderStroke(1.5.dp, colors.focus.copy(alpha = 0.55f)), CircleShape)
+                        .background(colors.accent)
+                        .border(BorderStroke(1.dp, colors.accent2), CircleShape)
                 } else {
                     Modifier
-                        .background(colors.surface.copy(alpha = 0.88f))
-                        .border(BorderStroke(1.dp, colors.border.copy(alpha = 0.65f)), CircleShape)
+                        .background(colors.surface)
+                        .border(BorderStroke(1.dp, colors.border), CircleShape)
                 }
             ),
         contentAlignment = Alignment.Center,

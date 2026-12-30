@@ -33,7 +33,7 @@ import coil.compose.AsyncImage
 import com.liquidtv.app.domain.model.Category
 import com.liquidtv.app.domain.model.SeriesItem
 import com.liquidtv.app.ui.components.AppBackground
-import com.liquidtv.app.ui.components.LiquidGlassSurface
+import com.liquidtv.app.ui.components.AppSurface
 import com.liquidtv.app.ui.theme.AppTheme
 import com.liquidtv.app.ui.theme.LiquidColors
 import com.liquidtv.app.ui.theme.LiquidTypography
@@ -95,19 +95,14 @@ fun SeriesScreen(
                         Text(
                             text = uiState.selectedCategory
                                 ?: if (uiState.favoritesOnly) "المسلسلات المفضلة" else "المسلسلات",
-                            style = (if (isCompactHeight) LiquidTypography.TitleMedium else LiquidTypography.TitleLarge).copy(
-                                brush = Brush.linearGradient(
-                                    listOf(colors.text, colors.accentText),
-                                ),
-                            ),
+                            style = if (isCompactHeight) LiquidTypography.TitleMedium else LiquidTypography.TitleLarge,
+                            color = colors.text,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
-                        LiquidGlassSurface(
+                        AppSurface(
                             cornerRadius = 12.dp,
-                            glassAlpha = 0.22f,
-                            borderAlpha = 0.28f,
                         ) {
                             Text(
                                 text = "${uiState.series.size} مسلسل متاح",
@@ -123,12 +118,11 @@ fun SeriesScreen(
 
                     if (!isWide) {
                         Spacer(Modifier.width(8.dp))
-                        LiquidGlassSurface(
+                        AppSurface(
                             modifier = Modifier
                                 .height(38.dp)
                                 .clickable { showCategoriesSheet = true },
                             cornerRadius = 19.dp,
-                            glassAlpha = 0.28f,
                             borderColor = colors.accent,
                         ) {
                             Row(
@@ -175,7 +169,7 @@ fun SeriesScreen(
                     }
                 } else if (uiState.error != null && uiState.series.isEmpty()) {
                     Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        LiquidGlassSurface(cornerRadius = 20.dp, glassAlpha = 0.18f) {
+                        AppSurface(cornerRadius = 20.dp) {
                             Column(
                                 modifier = Modifier.padding(28.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -323,11 +317,9 @@ private fun SeriesCategoriesSidebar(
     modifier: Modifier = Modifier,
 ) {
     val colors = AppTheme.colors
-    LiquidGlassSurface(
+    AppSurface(
         modifier = modifier,
         cornerRadius = 20.dp,
-        glassAlpha = 0.18f,
-        borderAlpha = 0.28f,
     ) {
         Column(
             modifier = Modifier
@@ -392,19 +384,16 @@ private fun SeriesSidebarRow(
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
 
-    LiquidGlassSurface(
+    AppSurface(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = if (compact) 36.dp else 38.dp)
             .clickable(interactionSource, null, onClick = onClick)
             .focusable(interactionSource = interactionSource),
         cornerRadius = 11.dp,
-        glassColor = if (isSelected) colors.selected else colors.surface,
-        glassAlpha = if (isSelected) 0.92f else if (isFocused) 0.80f else 0.55f,
-        borderAlpha = if (isFocused) 0.95f else if (isSelected) 0.75f else 0.28f,
+        surfaceColor = if (isSelected) colors.selected else colors.surface,
         borderColor = if (isFocused) colors.focus else if (isSelected) colors.accent else colors.border,
         isFocused = isFocused,
-        lightweight = true,
     ) {
         Row(
             modifier = Modifier
@@ -445,10 +434,9 @@ private fun SeriesGridArea(
     val colors = AppTheme.colors
     if (seriesList.isEmpty()) {
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
-            LiquidGlassSurface(
+            AppSurface(
                 modifier = Modifier.padding(24.dp),
                 cornerRadius = 20.dp,
-                glassAlpha = 0.18f,
             ) {
                 Column(
                     modifier = Modifier.padding(28.dp),
@@ -496,18 +484,15 @@ private fun SeriesFilterPill(
     val colors = AppTheme.colors
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
-    LiquidGlassSurface(
+    AppSurface(
         modifier = Modifier
             .height(36.dp)
             .clickable(interactionSource, null, onClick = onClick)
             .focusable(interactionSource = interactionSource),
         cornerRadius = 18.dp,
-        glassColor = if (selected) colors.selected else colors.surface,
-        glassAlpha = if (selected) 0.92f else if (isFocused) 0.80f else 0.65f,
-        borderAlpha = if (isFocused) 0.95f else if (selected) 0.75f else 0.35f,
+        surfaceColor = if (selected) colors.selected else colors.surface,
         borderColor = if (isFocused) colors.focus else if (selected) colors.accent else colors.border,
         isFocused = isFocused,
-        lightweight = true,
     ) {
         Box(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -533,18 +518,15 @@ private fun SeriesCinemaPosterCard(
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
 
-    LiquidGlassSurface(
+    AppSurface(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(interactionSource, null, onClick = onClick)
             .focusable(interactionSource = interactionSource),
         cornerRadius = 16.dp,
-        glassColor = colors.card,
-        glassAlpha = if (isFocused) 0.94f else 0.80f,
-        borderAlpha = if (isFocused) 0.95f else 0.40f,
+        surfaceColor = colors.card,
         borderColor = if (isFocused) colors.focus else colors.border,
         isFocused = isFocused,
-        lightweight = true,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             // Strict 2:3 Cinema Poster Ratio — never squashed

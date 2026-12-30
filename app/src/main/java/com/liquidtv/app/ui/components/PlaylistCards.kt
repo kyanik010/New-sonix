@@ -54,15 +54,13 @@ fun SonixDeviceStatusBanner(
         SonixAccessStatus.UNKNOWN -> colors.muted
     }
 
-    LiquidGlassSurface(
+    AppSurface(
         modifier = modifier
             .fillMaxWidth()
             .testTag("sonix_device_status_banner"),
         cornerRadius = 16.dp,
-        glassColor = colors.panel,
-        glassAlpha = 0.84f,
-        borderColor = statusColor.copy(alpha = 0.5f),
-        borderAlpha = 0.7f,
+        surfaceColor = colors.surface,
+        borderColor = statusColor,
     ) {
         Column(
             modifier = Modifier
@@ -160,16 +158,13 @@ fun PlaylistSubscriptionCard(
         SubscriptionStatus.DISCONNECTED -> colors.muted
     }
 
-    LiquidGlassSurface(
+    AppSurface(
         modifier = modifier
             .fillMaxWidth()
             .testTag("subscription_card_${subscription.id}"),
         cornerRadius = 18.dp,
-        glassColor = if (subscription.isActive) colors.selected else colors.card,
-        glassAlpha = if (subscription.isActive) 0.90f else 0.78f,
-        borderAlpha = if (subscription.isActive) 0.85f else 0.42f,
+        surfaceColor = if (subscription.isActive) colors.card2 else colors.card,
         borderColor = if (subscription.isActive) colors.accent else colors.border,
-        lightweight = true,
     ) {
         Column(
             modifier = Modifier
@@ -395,13 +390,13 @@ fun PlaylistActionPill(
             .background(
                 when {
                     isPrimary -> colors.accent
-                    isFocused -> colors.selected
-                    else -> colors.surface.copy(alpha = 0.80f)
+                    isFocused -> colors.card2
+                    else -> colors.surface
                 },
             )
             .border(
                 width = if (isFocused) 2.dp else 1.dp,
-                color = if (isFocused) colors.focus else if (isPrimary) colors.border.copy(alpha = 0.5f) else colors.border,
+                color = if (isFocused) colors.accent2 else if (isPrimary) colors.accent else colors.border,
                 shape = RoundedCornerShape(50),
             )
             .clickable(

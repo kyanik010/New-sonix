@@ -72,7 +72,7 @@ import com.liquidtv.app.domain.model.ChannelEpgSummary
 import com.liquidtv.app.domain.model.MediaType
 import com.liquidtv.app.player.PlayerUiState
 import com.liquidtv.app.player.PlayerViewModel
-import com.liquidtv.app.ui.components.LiquidGlassSurface
+import com.liquidtv.app.ui.components.AppSurface
 import com.liquidtv.app.ui.components.LiveBadge
 import com.liquidtv.app.ui.theme.AppTheme
 import com.liquidtv.app.ui.theme.LiquidTypography
@@ -91,16 +91,13 @@ fun PlayerChannelInfoOverlay(
     modifier: Modifier = Modifier,
 ) {
     val colors = AppTheme.colors
-    LiquidGlassSurface(
+    AppSurface(
         modifier = modifier
             .widthIn(min = 280.dp, max = 560.dp)
             .testTag("player_channel_info_overlay"),
         cornerRadius = 20.dp,
-        glassAlpha = 0.88f,
-        glassColor = colors.panel,
-        borderAlpha = 0.65f,
+        surfaceColor = colors.panel,
         borderColor = colors.border,
-        lightweight = true,
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -473,16 +470,13 @@ fun MiniChannelGuideOverlay(
                     modifier = Modifier.fillMaxSize(),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    LiquidGlassSurface(
+                    AppSurface(
                         modifier = Modifier
                             .weight(if (showPreviewPane) 0.56f else 1f)
                             .fillMaxHeight(),
                         cornerRadius = 20.dp,
-                        glassAlpha = 0.84f,
-                        glassColor = colors.panel,
-                        borderAlpha = 0.55f,
+                        surfaceColor = colors.panel,
                         borderColor = colors.border,
-                        lightweight = true,
                     ) {
                         if (filteredChannels.isEmpty()) {
                             Box(
@@ -684,14 +678,11 @@ private fun MiniGuidePreviewCard(
     modifier: Modifier = Modifier,
 ) {
     val colors = AppTheme.colors
-    LiquidGlassSurface(
+    AppSurface(
         modifier = modifier.testTag("mini_guide_preview_card"),
         cornerRadius = 20.dp,
-        glassAlpha = 0.82f,
-        glassColor = colors.panel,
-        borderAlpha = 0.55f,
+        surfaceColor = colors.panel,
         borderColor = colors.border,
-        lightweight = true,
     ) {
         Column(
             modifier = Modifier

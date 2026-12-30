@@ -15,13 +15,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.layout.ContentScale
@@ -31,7 +26,8 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.liquidtv.app.ambient.AmbientViewModel
-import com.liquidtv.app.ui.components.LiquidGlassSurface
+import com.liquidtv.app.ui.components.AppSurface
+import com.liquidtv.app.ui.theme.AppTheme
 import com.liquidtv.app.ui.theme.LiquidColors
 import com.liquidtv.app.ui.theme.LiquidTypography
 import java.text.SimpleDateFormat
@@ -45,6 +41,7 @@ fun AmbientScreen(
     viewModel: AmbientViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val colors = AppTheme.colors
     val focusRequester = remember { FocusRequester() }
     val view = LocalView.current
 
@@ -80,6 +77,7 @@ fun AmbientScreen(
         }
     }
 
+    // Gentle drift prevents burn-in on TV panels with zero radial shader allocations
     val infiniteTransition = rememberInfiniteTransition(label = "ambientMotion")
     val phase1State = infiniteTransition.animateFloat(
         initialValue = 0f,
@@ -100,38 +98,18 @@ fun AmbientScreen(
         label = "phase2",
     )
 
-    val (startColor, midColor, accentOrbColor) = when (uiState.theme.lowercase()) {
-        "aurora" -> Triple(
-            LiquidColors.AmbientAuroraStart,
-            Color(0xFF04292B),
-            LiquidColors.AmbientAuroraGreen,
-        )
-        "ocean" -> Triple(
-            LiquidColors.AmbientOceanStart,
-            Color(0xFF001F3F),
-            LiquidColors.AmbientOceanBlue,
-        )
-        "cosmic" -> Triple(
-            LiquidColors.AmbientCosmicStart,
-            Color(0xFF1E0B36),
-            LiquidColors.AmbientCosmicPurple,
-        )
-        "minimal" -> Triple(
-            LiquidColors.AmbientMinimalStart,
-            Color(0xFF000000),
-            Color(0xFF222222),
-        )
-        else -> Triple(
-            LiquidColors.AmbientMidnightStart,
-            Color(0xFF0A1020),
-            LiquidColors.AccentBlueDark,
-        )
+    val ambientBackground = when (uiState.theme.lowercase()) {
+        "aurora" -> LiquidColors.AmbientAuroraStart
+        "ocean" -> LiquidColors.AmbientOceanStart
+        "cosmic" -> LiquidColors.AmbientCosmicStart
+        "minimal" -> LiquidColors.AmbientMinimalStart
+        else -> colors.background
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(ambientBackground)
             .focusRequester(focusRequester)
             .focusable()
             .clickable(
@@ -148,64 +126,6 @@ fun AmbientScreen(
                 }
             },
     ) {
-        // Single GPU-cached canvas avoids per-frame Compose recompositions & radial Brush allocations
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .drawWithCache {
-                    val bgColors = listOf(midColor, startColor, Color.Black)
-                    val orb1SizePx = 320.dp.toPx()
-                    val orb1Radius = orb1SizePx * 0.5f
-                    val orb1Brush = Brush.radialGradient(
-                        colors = listOf(accentOrbColor.copy(alpha = 0.5f), Color.Transparent),
-                        center = Offset(orb1Radius, orb1Radius),
-                        radius = orb1Radius,
-                    )
-                    val orb2SizePx = 400.dp.toPx()
-                    val orb2Radius = orb2SizePx * 0.5f
-                    val orb2Brush = Brush.radialGradient(
-                        colors = listOf(LiquidColors.AccentViolet.copy(alpha = 0.45f), Color.Transparent),
-                        center = Offset(orb2Radius, orb2Radius),
-                        radius = orb2Radius,
-                    )
-
-                    onDrawBehind {
-                        val p1 = phase1State.value
-                        val p2 = phase2State.value
-
-                        drawRect(
-                            brush = Brush.radialGradient(
-                                colors = bgColors,
-                                center = Offset(900f + sin(p1) * 200f, 500f + cos(p2) * 150f),
-                                radius = 1200f,
-                            ),
-                        )
-
-                        val orb1X = (200f + cos(p1) * 180f).dp.toPx()
-                        val orb1Y = (150f + sin(p2) * 120f).dp.toPx()
-                        translate(left = orb1X, top = orb1Y) {
-                            drawCircle(
-                                brush = orb1Brush,
-                                radius = orb1Radius,
-                                center = Offset(orb1Radius, orb1Radius),
-                                alpha = 0.35f,
-                            )
-                        }
-
-                        val orb2X = size.width - orb2SizePx + (-160f + sin(p2) * 140f).dp.toPx()
-                        val orb2Y = size.height - orb2SizePx + (-100f + cos(p1) * 100f).dp.toPx()
-                        translate(left = orb2X, top = orb2Y) {
-                            drawCircle(
-                                brush = orb2Brush,
-                                radius = orb2Radius,
-                                center = Offset(orb2Radius, orb2Radius),
-                                alpha = 0.28f,
-                            )
-                        }
-                    }
-                },
-        )
-
         if (uiState.favoriteChannels.isNotEmpty()) {
             val featured = uiState.favoriteChannels.firstOrNull { !it.logoUrl.isNullOrBlank() }
             if (featured != null) {
@@ -216,14 +136,12 @@ fun AmbientScreen(
                             translationX = (-120f + sin(phase1State.value) * 40f).dp.toPx()
                             translationY = (cos(phase2State.value) * 30f).dp.toPx()
                         }
-                        .alpha(0.45f),
+                        .alpha(0.65f),
                 ) {
-                    LiquidGlassSurface(
+                    AppSurface(
                         cornerRadius = 24.dp,
-                        glassAlpha = 0.45f,
-                        borderAlpha = 0.25f,
-                        glassColor = Color(0xFF0E1624),
-                        borderColor = Color.White,
+                        surfaceColor = colors.card,
+                        borderColor = colors.border,
                     ) {
                         AsyncImage(
                             model = featured.logoUrl,
@@ -252,12 +170,12 @@ fun AmbientScreen(
                 Text(
                     text = currentTime,
                     style = LiquidTypography.ClockLarge,
-                    color = Color.White.copy(alpha = 0.88f),
+                    color = colors.text,
                 )
                 Text(
                     text = currentDate,
                     style = LiquidTypography.ClockSmall,
-                    color = Color.White.copy(alpha = 0.55f),
+                    color = colors.muted,
                 )
             }
         }
@@ -268,17 +186,15 @@ fun AmbientScreen(
                 .windowInsetsPadding(WindowInsets.statusBars)
                 .padding(24.dp),
         ) {
-            LiquidGlassSurface(
+            AppSurface(
                 cornerRadius = 20.dp,
-                glassAlpha = 0.45f,
-                borderAlpha = 0.20f,
-                glassColor = Color(0xFF0E1624),
-                borderColor = Color.White,
+                surfaceColor = colors.surface,
+                borderColor = colors.border,
             ) {
                 Text(
                     text = "اضغط في أي مكان للعودة",
                     style = LiquidTypography.LabelSmall,
-                    color = Color.White.copy(alpha = 0.55f),
+                    color = colors.muted,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 )
             }

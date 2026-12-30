@@ -22,7 +22,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
@@ -30,7 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.liquidtv.app.domain.model.Category
 import com.liquidtv.app.ui.components.AppBackground
-import com.liquidtv.app.ui.components.LiquidGlassSurface
+import com.liquidtv.app.ui.components.AppSurface
 import com.liquidtv.app.ui.components.ParentalPinDialog
 import com.liquidtv.app.ui.theme.AppTheme
 import com.liquidtv.app.ui.theme.LiquidColors
@@ -123,11 +122,10 @@ fun CategoriesScreen(
                                 style = LiquidTypography.HeadlineSmall,
                                 color = colors.textSecondary,
                             )
-                            LiquidGlassSurface(
+                            AppSurface(
                                 modifier = Modifier
                                     .clickable { viewModel.refresh() },
                                 cornerRadius = 14.dp,
-                                glassAlpha = 0.28f,
                                 borderColor = colors.accent,
                             ) {
                                 Text(
@@ -202,16 +200,13 @@ private fun HeaderQuickPill(
     val colors = AppTheme.colors
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
-    LiquidGlassSurface(
+    AppSurface(
         modifier = Modifier
             .height(48.dp)
             .clickable(interactionSource, null, onClick = onClick)
             .focusable(interactionSource = interactionSource),
         cornerRadius = 24.dp,
-        glassAlpha = if (isFocused) 0.34f else 0.18f,
-        borderAlpha = if (isFocused) 0.90f else 0.30f,
         isFocused = isFocused,
-        lightweight = true,
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -243,7 +238,7 @@ private fun CategoryGridTile(
             .height(132.dp)
             .clip(RoundedCornerShape(18.dp))
             .background(
-                if (isFocused) colors.selected else colors.card.copy(alpha = if (colors.isLight) 0.94f else 0.86f)
+                if (isFocused) colors.card2 else colors.card
             )
             .border(
                 width = if (isFocused) 2.dp else 1.dp,

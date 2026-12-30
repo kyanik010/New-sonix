@@ -25,8 +25,6 @@ class UserPreferencesDataStore @Inject constructor(
 ) : UserPreferencesRepository {
 
     private object Keys {
-        val GLASS_INTENSITY = floatPreferencesKey("glass_intensity")
-        val BLUR_INTENSITY = floatPreferencesKey("blur_intensity")
         val ANIMATION_INTENSITY = floatPreferencesKey("animation_intensity")
         val APP_THEME = stringPreferencesKey("app_theme")
         val AMBIENT_THEME = stringPreferencesKey("ambient_theme")
@@ -76,8 +74,6 @@ class UserPreferencesDataStore @Inject constructor(
             val screensaverMin = (prefs[Keys.SCREENSAVER_TIMEOUT] ?: 5).coerceIn(1, 60)
             val pinHash = prefs[Keys.PARENTAL_PIN_HASH]
             UserPreferences(
-                glassIntensity = (prefs[Keys.GLASS_INTENSITY] ?: 0.8f).coerceIn(0.2f, 1.0f),
-                blurIntensity = (prefs[Keys.BLUR_INTENSITY] ?: 0.6f).coerceIn(0f, 1.0f),
                 animationIntensity = (prefs[Keys.ANIMATION_INTENSITY] ?: 1.0f).coerceIn(0f, 1.5f),
                 appTheme = AppThemeCatalog.resolve(prefs[Keys.APP_THEME]).id,
                 theme = prefs[Keys.AMBIENT_THEME] ?: "midnight_glass",
@@ -108,12 +104,6 @@ class UserPreferencesDataStore @Inject constructor(
                 ?.take(20)
                 ?: emptyList()
         }
-
-    override fun getGlassIntensity(): Flow<Float> =
-        store.data.safeMap(0.8f) { it[Keys.GLASS_INTENSITY] ?: 0.8f }
-
-    override fun getBlurIntensity(): Flow<Float> =
-        store.data.safeMap(0.6f) { it[Keys.BLUR_INTENSITY] ?: 0.6f }
 
     override fun getAnimationIntensity(): Flow<Float> =
         store.data.safeMap(1.0f) { it[Keys.ANIMATION_INTENSITY] ?: 1.0f }
@@ -148,12 +138,6 @@ class UserPreferencesDataStore @Inject constructor(
 
     override fun getLastSearchQuery(): Flow<String> =
         store.data.safeMap("") { it[Keys.LAST_SEARCH_QUERY] ?: "" }
-
-    override suspend fun setGlassIntensity(value: Float) =
-        store.edit { it[Keys.GLASS_INTENSITY] = value.coerceIn(0.2f, 1.0f) }
-
-    override suspend fun setBlurIntensity(value: Float) =
-        store.edit { it[Keys.BLUR_INTENSITY] = value.coerceIn(0f, 1.0f) }
 
     override suspend fun setAnimationIntensity(value: Float) =
         store.edit { it[Keys.ANIMATION_INTENSITY] = value.coerceIn(0f, 1.5f) }

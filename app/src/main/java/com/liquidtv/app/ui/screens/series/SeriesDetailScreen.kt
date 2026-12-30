@@ -36,7 +36,7 @@ import com.liquidtv.app.domain.model.EpisodeItem
 import com.liquidtv.app.domain.model.SeasonGroup
 import com.liquidtv.app.domain.model.SeriesItem
 import com.liquidtv.app.ui.components.AppBackground
-import com.liquidtv.app.ui.components.LiquidGlassSurface
+import com.liquidtv.app.ui.components.AppSurface
 import com.liquidtv.app.ui.theme.AppTheme
 import com.liquidtv.app.ui.theme.LiquidColors
 import com.liquidtv.app.ui.theme.LiquidTypography
@@ -206,10 +206,9 @@ fun SeriesDetailScreen(
                 } else if (state.currentSeasonEpisodes.isEmpty()) {
                     item {
                         val colors = AppTheme.colors
-                        LiquidGlassSurface(
+                        AppSurface(
                             modifier = Modifier.fillMaxWidth(),
                             cornerRadius = 18.dp,
-                            glassAlpha = 0.18f,
                         ) {
                             Column(
                                 modifier = Modifier
@@ -258,11 +257,9 @@ private fun SeriesHeroBanner(
     onPlayEpisode: (String) -> Unit,
 ) {
     val colors = AppTheme.colors
-    LiquidGlassSurface(
+    AppSurface(
         modifier = Modifier.fillMaxWidth(),
         cornerRadius = 24.dp,
-        glassAlpha = 0.20f,
-        borderAlpha = 0.34f,
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
             // Atmospheric backdrop
@@ -272,7 +269,7 @@ private fun SeriesHeroBanner(
                     contentDescription = null,
                     modifier = Modifier
                         .matchParentSize()
-                        .alpha(if (colors.isLight) 0.14f else 0.22f),
+                        .alpha(0.20f),
                     contentScale = ContentScale.Crop,
                 )
             }
@@ -282,8 +279,8 @@ private fun SeriesHeroBanner(
                     .background(
                         Brush.verticalGradient(
                             listOf(
-                                colors.card.copy(alpha = if (colors.isLight) 0.82f else 0.62f),
-                                colors.card.copy(alpha = if (colors.isLight) 0.96f else 0.92f),
+                                colors.card.copy(alpha = 0.72f),
+                                colors.card,
                             ),
                         ),
                     ),
@@ -346,7 +343,7 @@ private fun SeriesHeroBanner(
                                 MetaPill(text = date.take(4), tint = colors.textSecondary)
                             }
                             series.rating?.takeIf { it.isNotBlank() && it != "0" }?.let { rating ->
-                                MetaPill(text = "★ $rating", tint = if (colors.isLight) colors.warning else LiquidColors.AccentGold)
+                                MetaPill(text = "★ $rating", tint = LiquidColors.AccentGold)
                             }
                         }
 
@@ -476,7 +473,7 @@ private fun SeasonGlassCard(
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
 
-    LiquidGlassSurface(
+    AppSurface(
         modifier = Modifier
             .widthIn(min = 126.dp)
             .heightIn(min = 60.dp)
@@ -484,12 +481,9 @@ private fun SeasonGlassCard(
             .focusable(interactionSource = interactionSource)
             .testTag("season_card_${season.seasonNumber}"),
         cornerRadius = 16.dp,
-        glassColor = if (isSelected) colors.selected else colors.surface,
-        glassAlpha = if (isSelected) 0.92f else if (isFocused) 0.80f else 0.65f,
-        borderAlpha = if (isFocused) 0.95f else if (isSelected) 0.78f else 0.35f,
+        surfaceColor = if (isSelected) colors.selected else colors.surface,
         borderColor = if (isFocused) colors.focus else if (isSelected) colors.accent else colors.border,
         isFocused = isFocused,
-        lightweight = true,
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -527,19 +521,16 @@ private fun EpisodeCinemaRowCard(
     val progress = calculateEpisodeProgress(episode.resumePositionMs, episode.durationSec)
     val resumeLabel = formatResumeTimeAr(episode.resumePositionMs)
 
-    LiquidGlassSurface(
+    AppSurface(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(interactionSource, null, onClick = onClick)
             .focusable(interactionSource = interactionSource)
             .testTag("episode_card_${episode.id}"),
         cornerRadius = 18.dp,
-        glassColor = colors.card,
-        glassAlpha = if (isFocused) 0.92f else 0.76f,
-        borderAlpha = if (isFocused) 0.95f else 0.35f,
+        surfaceColor = colors.card,
         borderColor = if (isFocused) colors.focus else colors.border,
         isFocused = isFocused,
-        lightweight = true,
     ) {
         Column(
             modifier = Modifier
