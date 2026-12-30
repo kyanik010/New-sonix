@@ -31,7 +31,7 @@ class PlayerOverhaulUiTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun `PlayerChannelInfoOverlay renders channel number, name, group, LIVE badge, EPG current & next, and logo fallback`() {
+    fun `PlayerChannelInfoOverlay renders channel number, name, EPG current & next, and hides LIVE badge and group title`() {
         val now = System.currentTimeMillis()
         val channel = Channel(
             id = "ch-7",
@@ -66,8 +66,8 @@ class PlayerOverhaulUiTest {
         composeRule.onNodeWithTag("channel_info_number").assertIsDisplayed()
         composeRule.onNodeWithText("007").assertIsDisplayed()
         composeRule.onNodeWithText("beIN SPORTS 1 HD").assertIsDisplayed()
-        composeRule.onNodeWithText("Sports HD").assertIsDisplayed()
-        composeRule.onNodeWithText("مباشر").assertIsDisplayed()
+        composeRule.onNodeWithText("Sports HD").assertDoesNotExist()
+        composeRule.onNodeWithText("مباشر").assertDoesNotExist()
         composeRule.onNodeWithText("الآن: Champions League").assertIsDisplayed()
         composeRule.onNodeWithText("التالي: Highlights Show").assertIsDisplayed()
     }

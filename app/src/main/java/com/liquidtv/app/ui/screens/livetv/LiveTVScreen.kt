@@ -43,7 +43,6 @@ import com.liquidtv.app.domain.model.ChannelFilter
 import com.liquidtv.app.domain.model.SortOrder
 import com.liquidtv.app.ui.components.AppBackground
 import com.liquidtv.app.ui.components.AppSurface
-import com.liquidtv.app.ui.components.LiveBadge
 import com.liquidtv.app.ui.theme.AppTheme
 import com.liquidtv.app.ui.theme.LiquidTypography
 import com.liquidtv.app.ui.utils.wideCategoriesSidebarWidth
@@ -725,7 +724,6 @@ private fun LiveChannelsPane(
         ViewMode.LIST -> {
             val listState = rememberLazyListState()
             BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-                val showLiveBadgeInline = maxWidth >= 320.dp
                 val showPlayIcon = maxWidth >= 280.dp
 
                 LazyColumn(
@@ -743,7 +741,6 @@ private fun LiveChannelsPane(
                             channel = channel,
                             isSelected = channel.id == selectedChannelId,
                             compactHeight = compactHeight,
-                            showLiveBadgeInline = showLiveBadgeInline,
                             showPlayIcon = showPlayIcon,
                             onFocused = { onChannelFocused(channel) },
                             onClick = { onChannelClicked(channel) },
@@ -818,13 +815,6 @@ private fun LiveChannelInfoEpgPane(
                 } else {
                     Icon(Icons.Filled.Tv, null, tint = colors.accentText, modifier = Modifier.size(if (compactHeight) 34.dp else 44.dp))
                 }
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(8.dp),
-                ) {
-                    LiveBadge()
-                }
                 IconButton(
                     onClick = { onFavoriteToggle(channel) },
                     modifier = Modifier
@@ -839,30 +829,14 @@ private fun LiveChannelInfoEpgPane(
                 }
             }
 
-            // Channel title & metadata
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = channel.name,
-                    style = if (compactHeight) LiquidTypography.TitleMedium else LiquidTypography.TitleLarge,
-                    color = colors.text,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    channel.groupTitle?.takeIf { it.isNotBlank() }?.let { group ->
-                        Text(group, style = LiquidTypography.LabelSmall, color = colors.accentText, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    channel.country?.takeIf { it.isNotBlank() }?.let { country ->
-                        Text("• $country", style = LiquidTypography.LabelSmall, color = colors.muted, maxLines = 1)
-                    }
-                    channel.language?.takeIf { it.isNotBlank() }?.let { lang ->
-                        Text("• $lang", style = LiquidTypography.LabelSmall, color = colors.muted, maxLines = 1)
-                    }
-                }
-            }
+            // Channel title
+            Text(
+                text = channel.name,
+                style = if (compactHeight) LiquidTypography.TitleMedium else LiquidTypography.TitleLarge,
+                color = colors.text,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
 
             // Play CTA
             Button(
@@ -1000,7 +974,6 @@ private fun CompactSelectedEpgStrip(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            LiveBadge()
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "${channel.name} • ${current.title}",
@@ -1107,14 +1080,6 @@ private fun LiveTVGridCard(
                 } else {
                     Icon(Icons.Filled.Tv, null, tint = colors.accentText.copy(alpha = 0.55f), modifier = Modifier.size(34.dp))
                 }
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .padding(6.dp),
-                    contentAlignment = Alignment.TopStart,
-                ) {
-                    LiveBadge()
-                }
                 IconButton(
                     onClick = onFavoriteToggle,
                     modifier = Modifier
@@ -1130,24 +1095,17 @@ private fun LiveTVGridCard(
                 }
             }
 
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                contentAlignment = Alignment.CenterStart,
             ) {
                 Text(
                     text = channel.name,
                     style = LiquidTypography.TitleSmall,
                     color = colors.text,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = channel.groupTitle ?: channel.country ?: "عام",
-                    style = LiquidTypography.LabelSmall,
-                    color = if (isFocused || isSelected) colors.accentText else colors.muted,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -1161,7 +1119,6 @@ private fun LiveTVListRow(
     channel: Channel,
     isSelected: Boolean,
     compactHeight: Boolean,
-    showLiveBadgeInline: Boolean,
     showPlayIcon: Boolean,
     onFocused: () -> Unit,
     onClick: () -> Unit,
@@ -1231,43 +1188,15 @@ private fun LiveTVListRow(
                 }
             }
 
-            // Channel Name & Metadata always receive guaranteed flexible width
-            Column(
+            // Channel Name always receives full guaranteed flexible width
+            Text(
+                text = channel.name,
+                style = LiquidTypography.TitleSmall,
+                color = colors.text,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(0.dp),
-            ) {
-                Text(
-                    text = channel.name,
-                    style = LiquidTypography.TitleSmall,
-                    color = colors.text,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    channel.groupTitle?.takeIf { it.isNotBlank() }?.let {
-                        Text(
-                            text = it,
-                            style = LiquidTypography.LabelSmall,
-                            color = colors.accentText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    channel.language?.takeIf { it.isNotBlank() }?.let {
-                        Text(it, style = LiquidTypography.LabelSmall, color = colors.muted, maxLines = 1)
-                    }
-                    channel.country?.takeIf { it.isNotBlank() }?.let {
-                        Text(it, style = LiquidTypography.LabelSmall, color = colors.muted, maxLines = 1)
-                    }
-                }
-            }
-
-            if (showLiveBadgeInline) {
-                LiveBadge()
-            }
+            )
 
             IconButton(
                 onClick = onFavoriteToggle,

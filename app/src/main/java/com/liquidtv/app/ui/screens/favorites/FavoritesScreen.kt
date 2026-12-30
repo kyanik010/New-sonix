@@ -33,7 +33,6 @@ import com.liquidtv.app.domain.model.Channel
 import com.liquidtv.app.domain.model.MediaType
 import com.liquidtv.app.ui.components.AppBackground
 import com.liquidtv.app.ui.components.AppSurface
-import com.liquidtv.app.ui.components.LiveBadge
 import com.liquidtv.app.ui.theme.AppTheme
 import com.liquidtv.app.ui.theme.LiquidTypography
 
@@ -230,10 +229,8 @@ private fun FavoriteChannelCard(
                 } else {
                     Icon(Icons.Filled.Tv, null, tint = colors.muted, modifier = Modifier.size(34.dp))
                 }
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopEnd) {
-                    if (channel.mediaType == MediaType.LIVE) {
-                        LiveBadge()
-                    } else {
+                if (channel.mediaType != MediaType.LIVE) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopEnd) {
                         Box(
                             modifier = Modifier
                                 .background(colors.accent.copy(alpha = 0.92f), RoundedCornerShape(6.dp))
@@ -249,19 +246,18 @@ private fun FavoriteChannelCard(
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(top = 8.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
                 Text(
                     text = channel.name,
                     style = LiquidTypography.TitleSmall,
                     color = colors.text,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = channel.groupTitle ?: channel.country ?: "عام",
-                    style = LiquidTypography.LabelSmall,
-                    color = colors.muted,
-                    maxLines = 1,
+                    maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                 )
             }

@@ -73,7 +73,6 @@ import com.liquidtv.app.domain.model.MediaType
 import com.liquidtv.app.player.PlayerUiState
 import com.liquidtv.app.player.PlayerViewModel
 import com.liquidtv.app.ui.components.AppSurface
-import com.liquidtv.app.ui.components.LiveBadge
 import com.liquidtv.app.ui.theme.AppTheme
 import com.liquidtv.app.ui.theme.LiquidTypography
 import com.liquidtv.app.ui.utils.calculateEpgProgress
@@ -142,7 +141,7 @@ fun PlayerChannelInfoOverlay(
                             text = channel.name,
                             style = LiquidTypography.TitleMedium.copy(fontWeight = FontWeight.Bold),
                             color = colors.text,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
@@ -152,9 +151,7 @@ fun PlayerChannelInfoOverlay(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        if (mediaType == MediaType.LIVE) {
-                            LiveBadge()
-                        } else {
+                        if (mediaType != MediaType.LIVE) {
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(6.dp))
@@ -169,22 +166,12 @@ fun PlayerChannelInfoOverlay(
                             }
                         }
 
-                        if (!channel.groupTitle.isNullOrBlank()) {
-                            Text(
-                                text = channel.groupTitle,
-                                style = LiquidTypography.LabelMedium,
-                                color = colors.textSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
+                        val statusLabel = when {
+                            isBuffering -> "جاري التحميل"
+                            isPlaying -> "قيد التشغيل"
+                            else -> "متوقف مؤقتاً"
                         }
-
-                        val statusText = when {
-                            isBuffering -> "• جاري التحميل"
-                            isPlaying -> "• قيد التشغيل"
-                            else -> "• متوقف مؤقتاً"
-                        }
+                        val statusText = if (mediaType != MediaType.LIVE) "• $statusLabel" else statusLabel
                         Text(
                             text = statusText,
                             style = LiquidTypography.LabelSmall,
@@ -611,29 +598,16 @@ private fun MiniGuideChannelRow(
             size = 36.dp,
         )
 
-        Column(
+        Text(
+            text = channel.name,
+            style = LiquidTypography.BodyMedium.copy(
+                fontWeight = if (isPlaying || isFocused) FontWeight.Bold else FontWeight.Medium,
+            ),
+            color = colors.text,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = channel.name,
-                style = LiquidTypography.BodyMedium.copy(
-                    fontWeight = if (isPlaying || isFocused) FontWeight.Bold else FontWeight.Medium,
-                ),
-                color = colors.text,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (!channel.groupTitle.isNullOrBlank()) {
-                Text(
-                    text = channel.groupTitle,
-                    style = LiquidTypography.LabelSmall,
-                    color = colors.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
+        )
 
         if (channel.isFavorite) {
             Icon(
@@ -746,15 +720,6 @@ private fun MiniGuidePreviewCard(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (!channel.groupTitle.isNullOrBlank()) {
-                        Text(
-                            text = channel.groupTitle,
-                            style = LiquidTypography.BodySmall,
-                            color = colors.textSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
                 }
             }
 

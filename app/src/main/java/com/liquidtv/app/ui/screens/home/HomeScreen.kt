@@ -66,7 +66,6 @@ import com.liquidtv.app.domain.model.Subscription
 import com.liquidtv.app.domain.model.SubscriptionStatus
 import com.liquidtv.app.ui.components.AppBackground
 import com.liquidtv.app.ui.components.AppSurface
-import com.liquidtv.app.ui.components.LiveBadge
 import com.liquidtv.app.ui.theme.AppTheme
 import com.liquidtv.app.ui.theme.CairoFontFamily
 import com.liquidtv.app.ui.theme.LiquidColors
@@ -837,19 +836,13 @@ private fun HeroPanel(
                         HeroLogoBox(channel = channel, size = 76.dp)
                         Column(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.Center,
                         ) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                LiveBadge()
-                                channel.groupTitle?.let { group ->
-                                    HeroCategoryPill(group)
-                                }
-                            }
                             Text(
                                 text = channel.name,
                                 style = LiquidTypography.TitleLarge,
                                 color = colors.text,
-                                maxLines = 2,
+                                maxLines = 3,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
@@ -895,17 +888,11 @@ private fun HeroPanel(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            LiveBadge()
-                            channel.groupTitle?.let { group ->
-                                HeroCategoryPill(group)
-                            }
-                        }
                         Text(
                             text = channel.name,
                             style = LiquidTypography.DisplayMedium,
                             color = colors.text,
-                            maxLines = 2,
+                            maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
                         )
                         epg.current?.let { nowProg ->
@@ -916,10 +903,6 @@ private fun HeroPanel(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            channel.country?.let { InfoChip(it) }
-                            channel.language?.let { InfoChip(it) }
                         }
 
                         Spacer(Modifier.height(4.dp))
@@ -968,38 +951,6 @@ private fun HeroLogoBox(channel: Channel, size: Dp) {
         } else {
             Icon(Icons.Filled.LiveTv, null, tint = colors.accentText.copy(alpha = 0.6f), modifier = Modifier.size(size * 0.44f))
         }
-    }
-}
-
-@Composable
-private fun HeroCategoryPill(group: String) {
-    val colors = AppTheme.colors
-    Box(
-        modifier = Modifier
-            .background(colors.card2, RoundedCornerShape(50.dp))
-            .border(1.dp, colors.accent.copy(alpha = 0.55f), RoundedCornerShape(50.dp))
-            .padding(horizontal = 10.dp, vertical = 3.dp),
-    ) {
-        Text(
-            text = group,
-            style = LiquidTypography.LabelMedium,
-            color = colors.accentText,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@Composable
-private fun InfoChip(text: String) {
-    val colors = AppTheme.colors
-    Box(
-        modifier = Modifier
-            .background(colors.surface.copy(alpha = 0.85f), RoundedCornerShape(20.dp))
-            .border(1.dp, colors.border.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-    ) {
-        Text(text, style = LiquidTypography.LabelSmall, color = colors.textSecondary)
     }
 }
 
@@ -1246,9 +1197,7 @@ private fun MiniChannelCard(
                 } else {
                     Icon(Icons.Filled.LiveTv, null, tint = colors.accentText.copy(alpha = 0.55f), modifier = Modifier.size(36.dp))
                 }
-                if (channel.mediaType == MediaType.LIVE) {
-                    LiveBadge(modifier = Modifier.align(Alignment.TopStart))
-                } else {
+                if (channel.mediaType != MediaType.LIVE) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopStart)
@@ -1260,14 +1209,20 @@ private fun MiniChannelCard(
                 }
             }
 
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                contentAlignment = Alignment.CenterStart,
             ) {
-                Text(channel.name, style = LiquidTypography.TitleSmall, color = colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                channel.groupTitle?.let {
-                    Text(it, style = LiquidTypography.LabelSmall, color = colors.accentText, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+                Text(
+                    text = channel.name,
+                    style = LiquidTypography.TitleSmall,
+                    color = colors.text,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
